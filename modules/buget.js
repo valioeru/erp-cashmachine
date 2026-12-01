@@ -31,6 +31,8 @@ const db = require("../lib/db");
 const { esc, money, layout, table } = require("../lib/render");
 const { explicatia } = require("../lib/conturi");
 const { send, redirect } = require("../lib/router");
+// Rezultatul perioadei, citit corect din contul 121 (lib/rezultat-121.js).
+const R121 = require("../lib/rezultat-121");
 
 const nr = (v) => Number(v || 0);
 const eAdmin = (u) => Boolean(u && u.rol === "admin");
@@ -43,6 +45,28 @@ function luniAcoperite(deLa, panaLa) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b)) return 12;
   const zile = Math.max(1, Math.round((Date.parse(b) - Date.parse(a)) / 86400000) + 1);
   return Math.max(0.5, Math.min(12, zile / 30.44));
+}
+
+// Câte luni acoperă CIFRELE unei balanțe — nu antetul ei.
+//
+// CE A PĂȚIT VALI, 01.12.2026: a apăsat „Pornește de la 2026 anualizat" și
+// bugetul pe 2027 a ieșit de vreo douăsprezece ori mai mare. Balanța de
+// referință a lui 2026 era cea de octombrie, trasă din Conta pe O LUNĂ
+// („01.10.2026 → 31.10.2026"). Cifrele ei sunt însă cumulate de la 1 ianuarie:
+// se iau din „Total sume" minus soldul inițial (vezi `rulajul`). Anualizarea
+// citea perioada din antet — o lună — și înmulțea zece luni de cifre cu
+// 12 ÷ 1 în loc de 12 ÷ 10.
+//
+// Regula, aceeași ca în raportul de indicatori (`zileDeLaInceputDeAn` din
+// modules/rapoarte.js): când cifrele vin din „Total sume", perioada lor e de
+// la 1 ianuarie până la data balanței, orice ar scrie în antet. Doar balanța
+// care are numai „Rulaje perioadă" acoperă exact perioada din antet.
+function luniBalanta(b) {
+  if (!b) return 12;
+  const pana = String(b.pana || "").slice(0, 10);
+  const dinTotalSume = Boolean(b.cumulat && b.cumulat.dinTotalSume);
+  const deLa = dinTotalSume && /^\d{4}-\d{2}-\d{2}$/.test(pana) ? pana.slice(0, 4) + "-01-01" : b.de_la;
+  return luniAcoperite(deLa, pana);
 }
 
 // ---- categoriile implicite, după planul de conturi românesc ----------------
@@ -149,7 +173,9 @@ async function snapshoturileAnului(an) {
       continue;
     }
     const cumulat = await realizatPeCont(x.eticheta);
-    const total = [...cumulat.values()].reduce((s, y) => s + Math.abs(nr(y.val)), 0);
+    // Comparația se face pe rulajele BRUTE: netul grupei 71 poate și să scadă
+    // de la o lună la alta (stocul de produse finite a scăzut), rulajul nu.
+    const total = [...cumulat.values()].reduce((s, y) => s + Math.abs(nr(y.brut !== undefined ? y.brut : y.val)), 0);
     if (deUnde && total < maxim - 0.01) {
       ignorate.push({
         ...x,
@@ -199,12 +225,17 @@ function rulajul(x, areTotaluri) {
 
 async function realizatPeCont(eticheta) {
   const harta = new Map();
+  // Se ține minte de unde vin cifrele: din „Total sume" (cumulate de la
+  // 1 ianuarie) sau doar din „Rulaje perioadă". De asta depinde câte luni
+  // acoperă — vezi `luniBalanta`.
+  harta.dinTotalSume = false;
   if (!eticheta) return harta;
   const randuri = await db
-    .prepare("SELECT cont, denumire, si_d, si_c, r_d, r_c, ts_d, ts_c FROM balante_snapshot WHERE eticheta = ?")
+    .prepare("SELECT cont, denumire, si_d, si_c, r_d, r_c, ts_d, ts_c, sf_d, sf_c FROM balante_snapshot WHERE eticheta = ?")
     .all(eticheta)
     .catch(() => []);
   const areTotaluri = randuri.some((x) => nr(x.ts_d) !== 0 || nr(x.ts_c) !== 0);
+  harta.dinTotalSume = areTotaluri;
   for (const x of randuri) {
     const cont = String(x.cont || "").trim();
     const fel = felulContului(cont);
@@ -215,7 +246,11 @@ async function realizatPeCont(eticheta) {
     const r = rulajul(x, areTotaluri);
     // 709 („reduceri comerciale acordate") e un cont de venituri cu sold
     // debitor: scade din cifra de afaceri, nu se adună la ea.
-    const val = fel === "cheltuiala" ? r.d : cont.startsWith("709") ? -r.d : r.c;
+    // 609 („reduceri comerciale primite") e oglinda lui: cont de cheltuieli cu
+    // sold CREDITOR. Debitul lui e doar închiderea prin 121; adunat ca o
+    // cheltuială, ar fi mărit costurile în loc să le scadă.
+    const val =
+      fel === "cheltuiala" ? (cont.startsWith("609") ? -r.c : r.d) : cont.startsWith("709") ? -r.d : r.c;
     harta.set(cont, { cont, denumire: x.denumire || "", fel, val });
   }
   // Un cont sintetic rămas (ex. „607") când există și analiticele lui
@@ -228,7 +263,64 @@ async function realizatPeCont(eticheta) {
       }
     }
   }
+  stocurileNet(harta, randuri);
   return harta;
+}
+
+// VARIAȚIA STOCURILOR (grupa 71) SE IA NET, NU LA RULAJUL BRUT.
+//
+// Găsit pe 01.12.2026, odată cu anualizarea greșită: pagina arăta „rezultat
+// 2026" de 6.994.085,77 lei, iar contul 121 avea 2.009.119,03. Diferența stă
+// aproape toată în 711. Regula „venitul e rulajul creditor" merge la conturile
+// care se mișcă într-o singură parte (707 se creditează la vânzare și se
+// debitează doar la închidere). 711 se mișcă în AMÂNDOUĂ: se creditează când
+// produsul finit intră în stoc și se debitează când iese (descărcarea de
+// gestiune), plus închiderea. Rulajul lui creditor — 5.193.829,09 lei pe zece
+// luni — e toată producția la cost, nu un venit; venitul e doar cât a crescut
+// stocul, vreo 0,2 milioane.
+//
+// Din balanță nu se poate despărți descărcarea de închidere: sunt amândouă pe
+// debit. Se poate însă ști cât face netul, fiindcă totul se închide în 121:
+//
+//   net 71 = rezultatul perioadei (121) − (celelalte venituri − cheltuielile)
+//
+// Așa, veniturile minus cheltuielile din buget dau exact rezultatul din 121.
+// Regula se aplică doar când balanța are contul 121 și conturi 71x, și doar
+// dacă netul iese între −brut și +brut (altfel nepotrivirea vine din altă
+// parte și nu se ascunde în 71: se spune pe pagină).
+//
+// Fiecare cont 71x își ține și rulajul brut (`brut`), pentru explicația de pe
+// pagină și pentru alegerea balanței de referință, care compară rulaje brute.
+function stocurileNet(harta, randuri) {
+  harta.rezultat121 = null;
+  harta.stocuri = null;
+  harta.nepotrivire = 0;
+  const rez = R121.rezultatPerioadei(randuri);
+  if (!rez) return;
+  harta.rezultat121 = rez.rezultat;
+  let venituri = 0, cheltuieli = 0, brut71 = 0;
+  const c71 = [];
+  for (const x of harta.values()) {
+    if (x.fel === "cheltuiala") cheltuieli += nr(x.val);
+    else if (x.cont.startsWith("71")) { brut71 += nr(x.val); c71.push(x); }
+    else venituri += nr(x.val);
+  }
+  const faraStocuri = venituri - cheltuieli;
+  if (!c71.length || Math.abs(brut71) < 0.005) {
+    harta.nepotrivire = R121.BANI(rez.rezultat - faraStocuri - brut71);
+    return;
+  }
+  const net71 = rez.rezultat - faraStocuri;
+  if (Math.abs(net71) > Math.abs(brut71) + 0.01) {
+    harta.nepotrivire = R121.BANI(rez.rezultat - faraStocuri - brut71);
+    return;
+  }
+  const k = net71 / brut71;
+  for (const x of c71) {
+    x.brut = nr(x.val);
+    x.val = nr(x.val) * k;
+  }
+  harta.stocuri = { brut: R121.BANI(brut71), net: R121.BANI(net71) };
 }
 
 const LUNI = ["ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sep", "oct", "nov", "dec"];
@@ -376,7 +468,7 @@ async function tabloul(an) {
   const rAnte1 = (bAnte1 && bAnte1.cumulat) || new Map();
   const rCurent = (bCurent && bCurent.cumulat) || new Map();
 
-  const luniAnte1 = bAnte1 ? luniAcoperite(bAnte1.de_la, bAnte1.pana) : 12;
+  const luniAnte1 = luniBalanta(bAnte1);
   const factorAnte1 = luniAnte1 >= 11.5 ? 1 : 12 / luniAnte1;
 
   // Toate conturile de venit/cheltuială văzute în oricare din balanțe.
@@ -454,6 +546,12 @@ async function tabloul(an) {
     an,
     anii,
     balante: { ante2: bAnte2, ante1: bAnte1, curent: bCurent },
+    // Ce s-a făcut cu grupa 71 și cât e rezultatul din 121, pe fiecare an.
+    legatura121: [
+      [anii.doiAnteriori, rAnte2],
+      [anii.anterior, rAnte1],
+      [anii.curent, rCurent],
+    ].map(([anul, h]) => ({ an: anul, rezultat121: h.rezultat121 == null ? null : h.rezultat121, stocuri: h.stocuri || null, nepotrivire: nr(h.nepotrivire) })),
     balanteIgnorate: ignorate,
     luniAnte1,
     factorAnte1,
@@ -611,10 +709,23 @@ function register(router) {
           .join(" · ") || "nicio balanță"}.
         ${
           d.factorAnte1 !== 1
-            ? `Anualizarea lui ${d.anii.anterior} înmulțește cifra la zi cu ${(d.factorAnte1).toFixed(2).replace(".", ",")} — balanța acoperă ${d.luniAnte1.toFixed(1).replace(".", ",")} luni.`
+            ? `<span data-anualizare>Anualizarea lui ${d.anii.anterior} înmulțește cifra la zi cu ${(d.factorAnte1).toFixed(2).replace(".", ",")} — cifrele acoperă ${d.luniAnte1.toFixed(1).replace(".", ",")} luni${
+                d.balante.ante1 && d.balante.ante1.cumulat && d.balante.ante1.cumulat.dinTotalSume
+                  ? `, de la 01.01.${d.anii.anterior} până la ${esc(zi(d.balante.ante1.pana))} (sunt cumulate, chiar dacă balanța e trasă pe o singură lună)`
+                  : ""
+              }.</span>`
             : ""
         }
       </p>
+      ${
+        d.factorAnte1 > 3
+          ? `<p data-anualizare-nesigura style="font-size:13px;color:var(--danger);margin:-8px 0 14px;max-width:960px">
+               <strong>Anualizarea lui ${d.anii.anterior} e nesigură:</strong> cifrele acoperă doar ${d.luniAnte1.toFixed(1).replace(".", ",")} luni, deci
+               se înmulțesc cu ${(d.factorAnte1).toFixed(1).replace(".", ",")}. Câteva luni nu spun cum arată un an. Încarcă o balanță mai recentă
+               înainte să pornești bugetul de la ea.
+             </p>`
+          : ""
+      }
       ${
         d.balanteIgnorate.length
           ? `<p style="font-size:12px;color:var(--warn);margin:-8px 0 14px">
@@ -658,7 +769,7 @@ function register(router) {
             <span>%</span>
           </label>
           <button class="btn secondary" type="submit" name="prepopuleaza" value="1"
-                  onclick="return confirm('Pun în coloana bugetat cifrele din ${d.anii.anterior} anualizate, crescute cu procentul scris, peste ce e acum?')">
+                  onclick="return confirm('Pun în coloana bugetat cifrele din ${d.anii.anterior} anualizate, crescute cu procentul scris, peste ce e acum?\\n\\n${d.anii.anterior} anualizat, înainte de creștere:\\nvenituri ${esc(money(t.venituri.ante1Anualizat))}\\ncheltuieli ${esc(money(t.cheltuieli.ante1Anualizat))}\\n\\nCe e scris acum în coloana bugetat se pierde.')">
             Pornește de la ${d.anii.anterior} anualizat <span id="et-crestere"></span>
           </button>
           <span style="font-size:12px;color:var(--text-muted)">
@@ -674,6 +785,30 @@ function register(router) {
 
         <div class="form-actions"><button class="btn" type="submit">Salvează bugetul</button></div>
       </form>
+
+      ${(() => {
+        const cuStocuri = d.legatura121.filter((x) => x.stocuri);
+        const nepotrivite = d.legatura121.filter((x) => Math.abs(x.nepotrivire) > 1);
+        if (!cuStocuri.length && !nepotrivite.length) return "";
+        return `<div data-legatura-121 style="font-size:12px;color:var(--text-muted);max-width:960px;margin:14px 0">
+          ${
+            cuStocuri.length
+              ? `<p style="margin:0 0 6px"><strong>Variația stocurilor (conturile 71x) e socotită net.</strong>
+                   Contul 711 se creditează când produsul finit intră în stoc și se debitează când iese; rulajul lui brut e toată
+                   producția la cost, nu un venit. Aici intră doar diferența, astfel încât veniturile minus cheltuielile să dea
+                   rezultatul din contul 121:
+                   ${cuStocuri.map((x) => `<strong>${x.an}</strong>: rulaj brut ${esc(money(x.stocuri.brut))}, net ${esc(money(x.stocuri.net))}, rezultat în 121 ${esc(money(x.rezultat121))}`).join(" · ")}.</p>`
+              : ""
+          }
+          ${
+            nepotrivite.length
+              ? `<p style="margin:0;color:var(--warn)">Veniturile minus cheltuielile de aici nu dau rezultatul din contul 121 pe
+                   ${nepotrivite.map((x) => `<strong>${x.an}</strong> (diferență ${esc(money(x.nepotrivire))}; în 121: ${esc(money(x.rezultat121))})`).join(", ")}.
+                   În balanță sunt mișcări interne pe clasele 6 și 7 pe care nu le pot despărți de cele adevărate.</p>`
+              : ""
+          }
+        </div>`;
+      })()}
 
       <h2>Conturi neprinse de nicio categorie</h2>
       ${
@@ -1005,6 +1140,7 @@ module.exports = {
   balantaAnului,
   snapshoturileAnului,
   luniAcoperite,
+  luniBalanta,
   suma,
   seamanaAn,
   AN_IMPLICIT,
