@@ -457,6 +457,140 @@ const E26 = "TEST BUGET 2090";
   const pg = await cer("/buget/:an", { user: GABI, params: { an: String(AN) } });
   egal("un agent de vânzări nu vede bugetul", pg.cod, 403);
 
+  // --- balanța trasă pe O LUNĂ, cu cifre cumulate -----------------------------------
+  //
+  // CE A PĂȚIT VALI, 01.12.2026: „La buget a dat ceva aberant când am apăsat
+  // «pleacă de la 2026 anualizat»." Balanța de referință a lui 2026 era cea de
+  // octombrie, trasă din Conta pe o lună („01.10 → 31.10"). Cifrele ei vin din
+  // „Total sume", deci sunt cumulate de la 1 ianuarie — zece luni. Anualizarea
+  // citea perioada din antet (o lună) și înmulțea cu 12 ÷ 1.
+  const L_AN2 = 2094;
+  for (const s of [
+    `DELETE FROM buget_valori WHERE an = ${L_AN2}`,
+    `DELETE FROM buget_conturi WHERE categorie_id IN (SELECT id FROM buget_categorii WHERE an = ${L_AN2})`,
+    `DELETE FROM buget_categorii WHERE an = ${L_AN2}`,
+    // 2093, octombrie: „Rulaje perioadă" are doar luna (r_*), „Total sume" e
+    // cumulat de la 1 ianuarie (ts_*). Venituri: 1.000.000 în zece luni, din
+    // care 100.000 în octombrie. Clasele 6 și 7 se închid lunar: debit = credit.
+    `INSERT INTO balante_snapshot (eticheta, data_de_la, data_pana, cont, denumire, si_d, si_c, r_d, r_c, ts_d, ts_c) VALUES
+       ('TEST BUGET 2093 oct','2093-10-01','2093-10-31','607','Cheltuieli marfuri',0,0,60000,60000,600000,600000),
+       ('TEST BUGET 2093 oct','2093-10-01','2093-10-31','641','Salarii',0,0,20000,20000,200000,200000),
+       ('TEST BUGET 2093 oct','2093-10-01','2093-10-31','707','Venituri marfuri',0,0,100000,100000,1000000,1000000),
+       ('TEST BUGET 2093 oct','2093-10-01','2093-10-31','4111','Clienti',50000,0,119000,100000,1240000,1100000),
+       ('TEST BUGET 2093 oct','2093-10-01','2093-10-31','5121','Banca',10000,0,100000,90000,1010000,950000),
+       ('TEST BUGET 2093 oct','2093-10-01','2093-10-31','121','Profit si pierdere',0,0,80000,100000,800000,1000000)`,
+    // Soldul final al lui 121 = rezultatul celor zece luni (1.000.000 − 800.000).
+    `UPDATE balante_snapshot SET sf_c = 200000 WHERE eticheta = 'TEST BUGET 2093 oct' AND cont = '121'`,
+  ]) exec(s);
+  const L_r93 = await mod.realizatPeCont("TEST BUGET 2093 oct");
+  egal("balanța pe o lună: cifrele se iau din „Total sume”, deci sunt cele zece luni cumulate", [L_r93.get("707").val, L_r93.get("607").val, L_r93.dinTotalSume], [1000000, 600000, true]);
+  egal("balanța doar cu „Rulaje perioadă” nu e socotită cumulată din Total sume", (await mod.realizatPeCont(E26)).dinTotalSume, false);
+  const L_luni = (x) => Math.round(x * 10) / 10;
+  egal("câte luni acoperă cifrele: zece (de la 1 ianuarie), nu una (antetul); balanța fără Total sume, exact perioada din antet", [L_luni(mod.luniBalanta({ de_la: "2093-10-01", pana: "2093-10-31", cumulat: L_r93 })), L_luni(mod.luniBalanta({ de_la: "2093-10-01", pana: "2093-10-31", cumulat: new Map() })), mod.luniBalanta(null)], [10, 1, 12]);
+  const L_d9 = await mod.tabloul(L_AN2);
+  egal("tabloul vede balanța de octombrie ca zece luni", [L_d9.balante.ante1 && L_d9.balante.ante1.eticheta, L_luni(L_d9.luniAnte1)], ["TEST BUGET 2093 oct", 10]);
+  aproape("anualizarea: 1.000.000 în zece luni → 1.200.000 pe an, nu 12 milioane", L_d9.totaluri.venituri.ante1Anualizat, 1200000, 6000);
+  aproape("…și cheltuielile: 800.000 → 960.000", L_d9.totaluri.cheltuieli.ante1Anualizat, 960000, 5000);
+  await cer("/buget/:an/salveaza", { metoda: "post", params: { an: String(L_AN2) }, body: { prepopuleaza: "1", crestere: "10" } });
+  const L_d10 = await mod.tabloul(L_AN2);
+  aproape("butonul „Pornește de la … anualizat”, cu 10% creștere, scrie 1.320.000 la venituri", L_d10.totaluri.venituri.bugetat, 1320000, 7000);
+  if (L_d10.totaluri.venituri.bugetat > 2000000) rau("bugetul prepopulat e aberant", String(L_d10.totaluri.venituri.bugetat));
+  else ok("bugetul prepopulat nu mai e de douăsprezece ori mai mare");
+  const L_p9 = await cer("/buget/:an", { params: { an: String(L_AN2) } });
+  const L_t9 = L_p9.corp.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  if (!/cifrele acoperă 10,0 luni, de la 01\.01\.2093 până la 31\.10\.2093 \(sunt cumulate, chiar dacă balanța e trasă pe o singură lună\)/.test(L_t9)) rau("pagina nu spune câte luni acoperă cifrele", (L_t9.match(/Anualizarea[^.]*\.[^.]*\./) || [""])[0]);
+  else ok("pagina spune că cifrele acoperă zece luni, de la 1 ianuarie");
+  if (L_p9.corp.includes("data-anualizare-nesigura")) rau("avertismentul de anualizare nesigură apare la zece luni");
+  else ok("la zece luni nu apare avertismentul de anualizare nesigură");
+  // În pagină trebuie să fie „\n" scris (două semne), nu un rând nou adevărat:
+  // un rând nou în mijlocul unui text din onclick strică butonul.
+  const L_onclick = (L_p9.corp.match(/name="prepopuleaza"[^>]*onclick="([^"]*)"/) || [])[1] || "";
+  if (!L_onclick.includes("2093 anualizat, înainte de creștere:\\nvenituri 1.20") || /[\r\n]/.test(L_onclick)) rau("întrebarea de confirmare nu arată suma anualizată sau are un rând nou adevărat în ea", L_onclick.slice(0, 300));
+  else ok("întrebarea de confirmare a butonului arată veniturile și cheltuielile anualizate");
+  try { new Function(L_onclick.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")); ok("textul din onclick e JavaScript valid"); }
+  catch (e) { rau("textul din onclick nu e JavaScript valid", e.message); }
+  // O balanță care chiar acoperă doar două luni: anualizarea rămâne ×6, dar pagina avertizează.
+  const L_AN3 = 2096;
+  for (const s of [
+    `DELETE FROM buget_conturi WHERE categorie_id IN (SELECT id FROM buget_categorii WHERE an = ${L_AN3})`,
+    `DELETE FROM buget_categorii WHERE an = ${L_AN3}`,
+    `INSERT INTO balante_snapshot (eticheta, data_de_la, data_pana, cont, denumire, si_d, si_c, r_d, r_c, ts_d, ts_c) VALUES
+       ('TEST BUGET 2095 feb','2095-02-01','2095-02-28','607','Cheltuieli marfuri',0,0,60000,60000,120000,120000),
+       ('TEST BUGET 2095 feb','2095-02-01','2095-02-28','641','Salarii',0,0,20000,20000,40000,40000),
+       ('TEST BUGET 2095 feb','2095-02-01','2095-02-28','707','Venituri marfuri',0,0,100000,100000,200000,200000),
+       ('TEST BUGET 2095 feb','2095-02-01','2095-02-28','4111','Clienti',0,0,1,1,2,2),
+       ('TEST BUGET 2095 feb','2095-02-01','2095-02-28','5121','Banca',0,0,1,1,2,2),
+       ('TEST BUGET 2095 feb','2095-02-01','2095-02-28','121','Profit',0,0,1,1,2,2)`,
+  ]) exec(s);
+  const L_d11 = await mod.tabloul(L_AN3);
+  const L_p11 = await cer("/buget/:an", { params: { an: String(L_AN3) } });
+  if (Math.abs(L_d11.luniAnte1 - 1.9) > 0.2 || !L_p11.corp.includes("data-anualizare-nesigura")) rau("două luni de cifre: lipsește avertismentul sau lunile sunt greșite", String(L_d11.luniAnte1));
+  else ok("două luni de cifre: pagina avertizează că anualizarea e nesigură (×" + L_d11.factorAnte1.toFixed(1) + ")");
+  for (const s of [
+    `DELETE FROM buget_valori WHERE an IN (${L_AN2}, ${L_AN3})`,
+    `DELETE FROM buget_conturi WHERE categorie_id IN (SELECT id FROM buget_categorii WHERE an IN (${L_AN2}, ${L_AN3}))`,
+    `DELETE FROM buget_categorii WHERE an IN (${L_AN2}, ${L_AN3})`,
+  ]) exec(s);
+
+  // --- variația stocurilor (71x) se ia net; rezultatul se leagă cu 121 --------------
+  //
+  // Găsit pe 01.12.2026, pe cifrele lui Vali: pagina arăta rezultat 2026 de 6,99
+  // milioane, contul 121 avea 2,01. 711 se creditează la intrarea produsului finit
+  // în stoc și se debitează la ieșire; rulajul lui creditor e toată producția la
+  // cost. În fixtură: producție 500.000, descărcare 460.000 → net 40.000. 609 e
+  // cont de cheltuieli cu sold creditor (reduceri primite): scade costurile.
+  //   rezultat = 1.000.000 + 40.000 − 600.000 + 10.000 − 200.000 = 250.000
+  const V = (et, de, pana, r) => r.map((x) => `('${et}','${de}','${pana}','${x[0]}','${x[1]}',0,0,0,0,${x[2]},${x[3]},${x[4] || 0},${x[5] || 0})`).join(",");
+  const COL = "(eticheta, data_de_la, data_pana, cont, denumire, si_d, si_c, r_d, r_c, ts_d, ts_c, sf_d, sf_c)";
+  const conturi71 = (profit, extra) => [
+    ["707", "Venituri marfuri", 1000000, 1000000], ["711", "Variatia stocurilor", 500000, 500000],
+    ["607", "Cheltuieli marfuri", 600000, 600000], ["609", "Reduceri primite", 10000, 10000],
+    ["641", "Salarii", 200000, 200000], ["4111", "Clienti", 1, 1], ["5121", "Banca", 1, 1],
+  ].concat(profit == null ? [["401", "Furnizori", 1, 1]] : [["121", "Profit si pierdere", 800000, 1050000, 0, profit]]).concat(extra || []);
+  for (const s of [
+    `INSERT INTO balante_snapshot ${COL} VALUES ${V("TEST BUGET 71 net", "2097-10-01", "2097-10-31", conturi71(250000))}`,
+    `INSERT INTO balante_snapshot ${COL} VALUES ${V("TEST BUGET 71 fara 121", "2098-10-01", "2098-10-31", conturi71(null))}`,
+    `INSERT INTO balante_snapshot ${COL} VALUES ${V("TEST BUGET 71 nepotrivit", "2099-10-01", "2099-10-31", conturi71(2000000))}`,
+  ]) exec(s);
+  const b71 = await mod.realizatPeCont("TEST BUGET 71 net");
+  const sume = (h) => { let v = 0, c = 0; for (const x of h.values()) { if (x.fel === "venit") v += x.val; else c += x.val; } return [Math.round(v), Math.round(c), Math.round(v - c)]; };
+  egal("711 intră net (40.000), nu la rulajul brut (500.000); brutul rămâne ținut minte", [Math.round(b71.get("711").val), b71.get("711").brut, b71.stocuri], [40000, 500000, { brut: 500000, net: 40000 }]);
+  egal("609 (reduceri primite) scade cheltuielile, nu le mărește", b71.get("609").val, -10000);
+  egal("venituri − cheltuieli = rezultatul din contul 121, la leu", [sume(b71), b71.rezultat121, b71.nepotrivire], [[1040000, 790000, 250000], 250000, 0]);
+  const f71 = await mod.realizatPeCont("TEST BUGET 71 fara 121");
+  egal("balanță fără contul 121: 711 rămâne la rulajul brut, fără nimic inventat", [f71.get("711").val, f71.get("711").brut, f71.stocuri, f71.rezultat121], [500000, undefined, null, null]);
+  const n71 = await mod.realizatPeCont("TEST BUGET 71 nepotrivit");
+  egal("rezultat în 121 care nu se poate explica prin stocuri (netul ar trece de brut): 711 rămâne brut și nepotrivirea se spune", [n71.get("711").val, n71.stocuri, n71.nepotrivire], [500000, null, 2000000 - (1000000 + 500000 - 790000)]);
+  const s97 = await mod.snapshoturileAnului(2097);
+  egal("alegerea balanței de referință compară rulajele brute (netul poate scădea de la o lună la alta)", [s97.bune.length, Math.round(s97.bune[0].total)], [1, 1000000 + 500000 + 600000 + 10000 + 200000]);
+  const AN71 = 2098;
+  for (const s of [
+    `DELETE FROM buget_conturi WHERE categorie_id IN (SELECT id FROM buget_categorii WHERE an = ${AN71})`,
+    `DELETE FROM buget_categorii WHERE an = ${AN71}`,
+  ]) exec(s);
+  const d71 = await mod.tabloul(AN71);
+  aproape("în tablou: rezultatul lui 2097 (venituri − cheltuieli) e cel din 121", d71.totaluri.venituri.ante1 - d71.totaluri.cheltuieli.ante1, 250000, 0.5);
+  egal("categoria „Variația stocurilor” arată netul", Math.round(d71.venituri.find((x) => x.nume === "Variația stocurilor").ante1), 40000);
+  const p71 = await cer("/buget/:an", { params: { an: String(AN71) } });
+  const t71 = p71.corp.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  if (!/Variația stocurilor \(conturile 71x\) e socotită net\./.test(t71) || !/2097 : rulaj brut 500\.000,00 lei, net 40\.000,00 lei, rezultat în 121 250\.000,00 lei/.test(t71)) rau("pagina nu explică variația stocurilor luată net", (t71.match(/Variația stocurilor \(conturile[^.]*\.[\s\S]{0,400}/) || [""])[0].slice(0, 400));
+  else ok("pagina explică: rulaj brut, net și rezultatul din 121");
+  if (/nu dau rezultatul din contul 121 pe\s+2097/.test(t71)) rau("apare avertismentul de nepotrivire deși 2097 se leagă");
+  else ok("fără avertisment de nepotrivire când cifrele se leagă cu 121");
+  const AN72 = 2100;
+  for (const s of [
+    `DELETE FROM buget_conturi WHERE categorie_id IN (SELECT id FROM buget_categorii WHERE an = ${AN72})`,
+    `DELETE FROM buget_categorii WHERE an = ${AN72}`,
+  ]) exec(s);
+  const p72 = await cer("/buget/:an", { params: { an: String(AN72) } });
+  const t72 = p72.corp.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  if (!/nu dau rezultatul din contul 121 pe 2099 \(diferență 1\.290\.000,00 lei; în 121: 2\.000\.000,00 lei\)/.test(t72)) rau("nepotrivirea cu 121 nu e spusă pe pagină", (t72.match(/nu dau rezultatul[\s\S]{0,200}/) || [""])[0]);
+  else ok("când cifrele nu se leagă cu 121, pagina o spune cu suma");
+  for (const s of [
+    `DELETE FROM buget_conturi WHERE categorie_id IN (SELECT id FROM buget_categorii WHERE an IN (${AN71}, ${AN72}))`,
+    `DELETE FROM buget_categorii WHERE an IN (${AN71}, ${AN72})`,
+  ]) exec(s);
+
   // --- curățenie după noi ----------------------------------------------------------
   for (const s of [
     `DELETE FROM buget_valori WHERE an = ${AN}`,
