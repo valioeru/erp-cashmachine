@@ -156,6 +156,19 @@ function parti(html) {
   bine("pagina are căutarea și spune ce e sus", r.corp.includes('id="cauta-aprov"') && text(r.corp).includes("Așteaptă marfa —") && text(r.corp).includes("Închise — ultimele 200"));
   bine("cererea deschisă își păstrează acțiunile (intră în stoc, anulează), legătura spre comandă și clientul", /AP-TEST veche-deschisa[\s\S]{0,2500}\/depozit\/aprovizionare\/\d+\/primita/.test(r.corp) && r.corp.includes("AP-CMD-1") && r.corp.includes("AP-CLIENT Unu SRL"));
 
+  // Vali, 02.12.2026 (cu poza paginii „De aprovizionat"): „toate astea să fie
+  // accesibile și în depozit, direct când apeși pe meniu sus."
+  console.log("\nPe pagina de intrare în Depozit");
+  const rd = await cer("/depozit");
+  const dep = (rd.corp.match(/data-asteapta-pe-depozit>([\s\S]*?)<h2 id="comenzi-deschise"/) || ["", ""])[1];
+  bine("pagina Depozit se deschide și are lista „Așteaptă marfa”, înaintea comenzilor deschise", rd.cod === 200 && dep.length > 500 && rd.corp.indexOf('id="asteapta"') < rd.corp.indexOf('id="comenzi-deschise"'), rd.cod);
+  egal("…aceleași cereri, în aceeași ordine ca pe „De aprovizionat”", (dep.match(/AP-TEST ([a-z-]+)/g) || []).map((x) => x.replace("AP-TEST ", "")), p.deschise);
+  egal("…cu același număr în titlu", Number((dep.match(/data-aprov-deschise="(\d+)"/) || [])[1]), nDeschise);
+  bine("…cu butoanele lor (intră în stoc, anulează), căutarea și legătura spre comandă", /AP-TEST veche-deschisa[\s\S]{0,2500}\/depozit\/aprovizionare\/\d+\/primita/.test(dep) && /\/depozit\/aprovizionare\/\d+\/anuleaza/.test(dep) && dep.includes('id="cauta-aprov"') && dep.includes("AP-CMD-1"));
+  bine("…fără cele închise (rămân pe pagina lor, spre care e legătură)", !dep.includes("AP-TEST inchisa") && !dep.includes("data-aprov-inchise") && dep.includes('href="/depozit/aprovizionare"'));
+  bine("sus sunt legăturile care sar la „Așteaptă marfa” și la „Comenzi deschise”", /data-sari-la[^>]*><a href="#asteapta">/.test(rd.corp) && rd.corp.includes('href="#comenzi-deschise"'));
+  egal("căutarea e o singură dată pe pagină", rd.corp.split('id="cauta-aprov"').length - 1, 1);
+
   exec("UPDATE aprovizionari SET status = 'primita' WHERE produs_id IN (98421, 98423, 98424, 98425, 98427, 98428)");
   const r2 = await cer("/depozit/aprovizionare");
   const p2 = parti(r2.corp);
