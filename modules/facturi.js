@@ -1407,6 +1407,20 @@ function register(router) {
 
     const linii = await db.prepare("SELECT * FROM facturi_linii WHERE factura_id = ?").all(factura.id);
 
+    // Nu se validează o factură pentru marfă care n-a ieșit din depozit
+    // (Vali, 02.12.2026; lib/iesit-comanda.js). Factura întregii comenzi cere
+    // toată marfa scoasă; cea parțială, cât s-a facturat până acum.
+    if (factura.comanda_id) {
+      const IC = require("../lib/iesit-comanda");
+      const iesit = await IC.stare(factura.comanda_id).catch(() => null);
+      if (iesit && !iesit.scutita) {
+        const cmd = await db.prepare("SELECT factura_id FROM comenzi WHERE id = ?").get(factura.comanda_id).catch(() => null);
+        const intreaga = cmd && Number(cmd.factura_id) === Number(factura.id);
+        const lipsa = intreaga ? iesit.deScos.length > 0 : iesit.linii.some((l) => l.cere && l.facturat > l.iesit + IC.EPS);
+        if (lipsa) return redirect(ctx.res, `/facturi/${factura.id}?mesaj=${encodeURIComponent("N-am validat-o. " + IC.refuz(iesit))}`);
+      }
+    }
+
     // Scadența, dacă ciorna n-a primit-o (ciornele de dinainte de 17.11.2026,
     // sau o comandă fără termen pe care s-a pus între timp unul pe fișă):
     // data facturii + termenul comenzii. Pleacă în SmartBill ca dueDate.

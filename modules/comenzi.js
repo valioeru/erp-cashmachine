@@ -2063,6 +2063,8 @@ function register(router) {
     }
     const stocPeLinie = new Map(stoc.linii.map((l) => [Number(l.id), l]));
     const rezervareActiva = stoc.linii.find((l) => l.rezervare);
+    // Ce a ieșit din depozit pe comandă și ce se poate factura (lib/iesit-comanda.js).
+    const iesitDinDepozit = await require("../lib/iesit-comanda").stare(comanda.id).catch(() => null);
     const aprovizionari = await db
       .prepare(
         `SELECT a.*, p.denumire AS produs, ${require("../lib/um-cerere").SQL_UM} AS um_cerere
@@ -2286,6 +2288,7 @@ function register(router) {
           : `<p style="color:var(--text-muted);font-size:13px;margin-top:12px">Comanda așteaptă verificarea depozitului.</p>`
       }
       ${
+        require("../lib/iesit-comanda").rezumatHtml(iesitDinDepozit, esc) +
         (ctx.query.rezervare_eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.rezervare_eroare))}</div>` : "") +
         (ctx.query.rezervare_ok ? `<div class="flash" role="status">${esc(String(ctx.query.rezervare_ok))}</div>` : "") +
         (rezervareActiva
@@ -3314,6 +3317,28 @@ function register(router) {
       );
     }
 
+    // Nu se poate factura nimic până nu iese marfa din depozit (Vali,
+    // 02.12.2026; lib/iesit-comanda.js). Factura întreagă cere toată marfa
+    // scoasă din CT-Park pe comanda asta; dacă a ieșit doar o parte, omul e
+    // trimis la facturarea a ce a ieșit.
+    const IC = require("../lib/iesit-comanda");
+    const iesit = await IC.stare(comanda.id);
+    if (iesit && iesit.linii.length && !iesit.totFacturabil) {
+      return send(
+        ctx.res,
+        200,
+        layout({
+          user: ctx.user,
+          title: "Marfa n-a ieșit din depozit",
+          active: "/comenzi",
+          body: `<div data-refuz-iesire><p style="max-width:720px">${esc(IC.refuz(iesit))}</p>
+            ${iesit.cevaFacturabil ? `<form method="post" action="/comenzi/${comanda.id}/factureaza-partial" class="inline-form"><button class="btn" type="submit">Facturează ce a ieșit până acum</button></form>` : ""}
+            <a class="btn secondary" href="/stocuri/ct-park/iesire?comanda_id=${comanda.id}">Scoate marfa din depozit</a>
+            <a class="btn secondary" href="/comenzi/${comanda.id}">Înapoi la comandă</a></div>`,
+        })
+      );
+    }
+
     const linii = await db
       .prepare(`SELECT cl.*, p.denumire, p.cota_tva FROM comenzi_linii cl JOIN produse p ON p.id = cl.produs_id WHERE cl.comanda_id = ?`)
       .all(comanda.id);
@@ -3444,10 +3469,32 @@ function register(router) {
     if (!comanda) return redirect(ctx.res, "/comenzi");
     if (comanda.status === "anulata") return redirect(ctx.res, `/comenzi/${comanda.id}`);
 
+    // Facturabil = ce a ieșit din depozit pe comandă și nu e încă facturat
+    // (Vali, 02.12.2026; lib/iesit-comanda.js). Comanda de dinainte de regulă,
+    // deja plecată, merge pe drumul vechi (după acoperirea din stoc).
+    const ICp = require("../lib/iesit-comanda");
+    const iesitP = await ICp.stare(comanda.id);
+    const dupaIesiri = Boolean(iesitP && !iesitP.scutita);
+    if (dupaIesiri && !iesitP.cevaFacturabil) {
+      return send(
+        ctx.res,
+        200,
+        layout({
+          user: ctx.user,
+          title: "Nimic de facturat",
+          active: "/comenzi",
+          body: `<div data-refuz-iesire><p style="max-width:720px">${esc(iesitP.deScos.length ? ICp.refuz(iesitP) : "Tot ce a ieșit din depozit pe comanda asta e deja facturat.")}</p>
+                 <a class="btn secondary" href="/stocuri/ct-park/iesire?comanda_id=${comanda.id}">Scoate marfa din depozit</a>
+                 <a class="btn secondary" href="/comenzi/${comanda.id}">Înapoi la comandă</a></div>`,
+        })
+      );
+    }
+
     // Butonul nu se arată dacă clientul n-a acceptat parțial, dar asta e doar
     // HTML. Regula se ține aici: un POST trimis direct nu are voie să taie
-    // comanda în bucăți pe care clientul nu le-a cerut.
-    if (!livrare.acceptaPartial(comanda)) {
+    // comanda în bucăți pe care clientul nu le-a cerut. Marfa deja ieșită din
+    // depozit se facturează oricum: a plecat, deci trebuie să aibă factură.
+    if (!dupaIesiri && !livrare.acceptaPartial(comanda)) {
       return send(
         ctx.res,
         200,
@@ -3467,8 +3514,10 @@ function register(router) {
       );
     }
 
-    const { linii: potrivite } = await require("./warehouse").potrivire(comanda.id);
-    const deFacturat = potrivite.filter((l) => l.acoperit > 0.0001);
+    const { linii: potrivite } = dupaIesiri ? { linii: [] } : await require("./warehouse").potrivire(comanda.id);
+    const deFacturat = dupaIesiri
+      ? iesitP.linii.filter((l) => l.facturabil > 0.0001).map((l) => ({ id: l.id, produs_id: l.produs_id, denumire: l.denumire, acoperit: l.facturabil, pret_unitar: l.pret_unitar }))
+      : potrivite.filter((l) => l.acoperit > 0.0001);
     if (!deFacturat.length) {
       return send(
         ctx.res,

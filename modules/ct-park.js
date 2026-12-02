@@ -1697,12 +1697,16 @@ function consumIntern(b, destinatie) {
   return { motiv, solicitant };
 }
 
+// Comenzile pe care se poate scoate marfă: doar cele care nu sunt închise
+// (Vali, 02.12.2026: „când aleg să iasă pe comandă, să apară în listă doar
+// comenzi noi sau doar cele livrate parțial, practic ce nu e închis complet").
+// Cele livrate, anulate și ciornele nu mai apar.
 async function comenziDeschise() {
   return db
     .prepare(
       `SELECT c.id, c.numar, c.data, c.status, p.nume AS client
          FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-        WHERE c.status NOT IN ('anulata')
+        WHERE c.status NOT IN ('anulata', 'livrata', 'ciorna')
         ORDER BY c.id DESC LIMIT 300`
     )
     .all()
@@ -1849,6 +1853,10 @@ async function iesireIntreaga(user, b) {
 
   if (!scoase.length) return inapoi("Paleții bifați ieșiseră deja din depozit.");
 
+  // Marfa scoasă pe o comandă e de acum facturabilă și apare „gata de
+  // livrare" (Vali, 02.12.2026; lib/iesit-comanda.js).
+  if (comanda) await require("../lib/iesit-comanda").dupaIesire(comanda.id, user);
+
   // Livrarea pe o comandă de client: în loc de etichete, AVIZUL de însoțire
   // a mărfii (Vali, 03.11.2026), fără prețuri, cu tot ce a plecat acum.
   // Ieșirea s-a făcut deja; dacă avizul nu se poate emite, omul primește
@@ -1980,6 +1988,10 @@ async function iesirePartiala(user, id, b) {
     console.log(`[ct-park] scos din ${p.cod}: ${plecat} spre ${unde} de ${cine || "?"}`);
     mesaj = `A plecat ${plecat} spre ${unde}. Pe palet rămân ${r.cantitate ? r.cantitate.toLocaleString("ro-RO") + " " + (r.um || "") : r.produs_text || "—"}; paletul stă pe loc.`;
   }
+
+  // Ce a ieșit pe comandă e de acum facturabil și apare „gata de livrare"
+  // (Vali, 02.12.2026; lib/iesit-comanda.js).
+  if (comanda) await require("../lib/iesit-comanda").dupaIesire(comanda.id, user);
 
   // Pe o comandă de client, ce a plecat acum primește avizul de însoțire
   // (Vali, 03.11.2026) — doar ce a plecat, nu ce rămâne pe palet.
