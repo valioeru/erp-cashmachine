@@ -29,7 +29,9 @@
 // Ca să nu se mai poată: sub VERSIUNE stă amprenta foii de stil, iar
 // test-sw-versiune.js o recalculează la fiecare rulare. Dacă schimbi
 // style.css și uiți să ridici versiunea, cade testul, nu clientul.
-const VERSIUNE = "erp-v5";
+// v6, 02.12.2026: pictogramele aplicației sunt sigla neagră (lib/sigla.js);
+// fără versiune nouă, telefoanele ar fi rămas cu cele albastre din buzunar.
+const VERSIUNE = "erp-v6";
 // amprenta style.css: ad1b75da
 
 // Doar lucruri care nu se schimbă de la o oră la alta.
