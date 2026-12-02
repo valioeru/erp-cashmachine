@@ -1,6 +1,7 @@
 "use strict";
 const db = require("../lib/db");
 const { SUB_STOC } = require("../lib/stoc");
+const STOC = require("../lib/stoc");
 const { registerCrud } = require("../lib/crud");
 const { esc, money, layout, table, actionLinks, pretLei } = require("../lib/render");
 const { send, redirect } = require("../lib/router");
@@ -17,6 +18,9 @@ function register(router) {
     fields: [
       { name: "denumire", label: "Denumire depozit", required: true },
       { name: "locatie", label: "Locație" },
+      // Vali, 02.12.2026: gestiunile cu piese de barcă etc. nu se mai văd în
+      // stocuri. De aici se ascunde sau se arată la loc oricare (lib/stoc.js).
+      { name: "ascuns", label: "În paginile de stoc", type: "select", options: [{ value: "0", label: "se vede" }, { value: "1", label: "ascunsă (piese de barcă etc.)" }] },
     ],
   });
 
@@ -28,6 +32,9 @@ function register(router) {
     const cauta = String(ctx.query.q || "").trim();
     const depozitId = parseInt(ctx.query.depozit, 10) || 0;
     const doarAlerta = String(ctx.query.alerta || "") === "1";
+    // Gestiunile ascunse (depozite.ascuns) nu apar decât la cerere: cu
+    // „arată și gestiunile ascunse" sau când e aleasă chiar una dintre ele.
+    const cuAscunse = String(ctx.query.ascunse || "") === "1";
 
     const unde = [];
     const args = [];
@@ -42,6 +49,7 @@ function register(router) {
     // „Sub stoc minim" se filtreaza in SQL, nu dupa ce s-au adus randurile:
     // altfel ar fi aratat doar alertele dintre primele cateva mii de randuri.
     if (doarAlerta) unde.push("COALESCE(s.stoc, 0) <= COALESCE(p.stoc_minim, 0)");
+    if (!cuAscunse && !depozitId) unde.push(STOC.VIZIBIL);
     const clauza = unde.length ? "WHERE " + unde.join(" AND ") : "";
 
     const stocCurent = await db
@@ -57,7 +65,9 @@ function register(router) {
       )
       .all(...args);
 
-    const depozite = await db.prepare("SELECT id, denumire FROM depozite ORDER BY denumire").all();
+    const toateDepozitele = await db.prepare("SELECT id, denumire, COALESCE(ascuns, 0) AS ascuns FROM depozite ORDER BY denumire").all();
+    const ascunse = toateDepozitele.filter((d) => Number(d.ascuns) === 1);
+    const depozite = toateDepozitele.filter((d) => cuAscunse || Number(d.ascuns) !== 1 || Number(d.id) === depozitId);
 
     // Mișcările urmează aceleași filtre: dacă te uiți la o marfă, vrei să vezi
     // mișcările ei, nu ultimele 40 din toată firma.
@@ -71,6 +81,7 @@ function register(router) {
       undeM.push("d.id = ?");
       argsM.push(depozitId);
     }
+    if (!cuAscunse && !depozitId) undeM.push(STOC.VIZIBIL);
     const miscari = await db
       .prepare(
         `SELECT m.*, p.denumire AS produs, d.denumire AS depozit
@@ -99,8 +110,14 @@ function register(router) {
           doar sub stoc minim
         </label>
         <button class="btn small" type="submit">Caută</button>
+        ${cuAscunse ? '<input type="hidden" name="ascunse" value="1">' : ""}
         ${cauta || depozitId || doarAlerta ? `<a class="link-btn" href="/stocuri">Șterge filtrele</a>` : ""}
       </form>
+      ${ascunse.length
+        ? `<p data-gestiuni-ascunse style="margin:-4px 0 8px;font-size:12px;color:var(--text-muted)">${cuAscunse
+            ? `Se văd și gestiunile ascunse: ${esc(ascunse.map((d) => d.denumire).join(", "))}. <a href="/stocuri">Ascunde-le la loc</a>`
+            : `${ascunse.length === 1 ? "O gestiune e ascunsă" : ascunse.length + " gestiuni sunt ascunse"} din stocuri (${esc(ascunse.map((d) => d.denumire).join(", "))}). <a href="/stocuri?ascunse=1">Arată-le</a> · se schimbă din <a href="/depozite">Depozite</a>.`}</p>`
+        : ""}
       <p style="margin:-6px 0 10px;font-size:13px;color:var(--text-muted)">
         ${stocCurent.length}${stocCurent.length === 2000 ? "+" : ""}
         ${stocCurent.length === 1 ? "rând" : "rânduri"},

@@ -138,6 +138,7 @@ const CATEGORII = [
     descriere: "Marfă și execuție: stocuri, comenzi, ce e blocat.",
     rapoarte: [
       { href: "/rapoarte/stocuri", nume: "Situația stocurilor", desc: "Stoc curent pe produs și pe depozit, cu alertă la produsele sub stocul minim." },
+      { href: "/rapoarte/miscari-stoc", nume: "Mișcări de stoc pe produs", desc: "Ce a intrat și ce a ieșit din CT-Park pe fiecare produs, pe perioadă, cu defalcarea ieșirilor pe comenzi la click pe produs." },
       { href: "/rapoarte/comenzi", nume: "Comenzi pe status", desc: "Câte comenzi și ce valoare are fiecare stadiu, de la ce agent vin, pe perioada aleasă; plus cele mai vechi nefinalizate." },
       {
         href: "/rapoarte/comenzi-la-zi",
@@ -2347,7 +2348,8 @@ function register(router) {
         `SELECT p.id, p.denumire, p.cod, p.unitate_masura, p.stoc_minim, p.pret_achizitie,
                 COALESCE(s.stoc, 0) AS stoc
          FROM produse p
-         LEFT JOIN ${SUB_STOC_PRODUS} s ON s.produs_id = p.id
+         LEFT JOIN ${require("../lib/stoc").SUB_STOC_PRODUS_VIZIBIL} s ON s.produs_id = p.id
+         WHERE NOT ${require("../lib/stoc").DOAR_IN_ASCUNSE("p")}
          ORDER BY p.denumire`
       )
       .all();
@@ -2359,6 +2361,7 @@ function register(router) {
         `SELECT d.denumire AS depozit, COUNT(DISTINCT s.produs_id) AS produse,
                 COALESCE(SUM(s.stoc), 0) AS bucati
          FROM depozite d LEFT JOIN ${SUB_STOC} s ON s.depozit_id = d.id
+         WHERE ${require("../lib/stoc").VIZIBIL}
          GROUP BY d.id, d.denumire ORDER BY d.denumire`
       )
       .all();
