@@ -89,6 +89,8 @@ require("./modules/calculator").register(router);
 require("./modules/awb").register(router);
 require("./modules/pungi").register(router);
 require("./modules/cutii").register(router);
+require("./modules/generator-cutii").register(router);
+require("./modules/liste-preturi").register(router);
 require("./modules/calculator-stretch").register(router);
 require("./modules/dezvoltare").register(router);
 require("./modules/procurement").register(router);
