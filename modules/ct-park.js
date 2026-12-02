@@ -1989,13 +1989,17 @@ async function iesirePartiala(user, id, b) {
     mesaj = `A plecat ${plecat} spre ${unde}. Pe palet rămân ${r.cantitate ? r.cantitate.toLocaleString("ro-RO") + " " + (r.um || "") : r.produs_text || "—"}; paletul stă pe loc.`;
   }
 
+  // Recuperarea ieșirilor pentru marfa deja facturată (lib/recuperare-iesiri.js)
+  // scrie ieșirea, dar nu emite aviz și nu anunță pe nimeni: marfa a plecat
+  // demult. `faraAviz` e `true` doar din cod — un formular nu-l poate trimite.
+  const tacut = b.faraAviz === true;
   // Ce a ieșit pe comandă e de acum facturabil și apare „gata de livrare"
   // (Vali, 02.12.2026; lib/iesit-comanda.js).
-  if (comanda) await require("../lib/iesit-comanda").dupaIesire(comanda.id, user);
+  if (comanda && !tacut) await require("../lib/iesit-comanda").dupaIesire(comanda.id, user);
 
   // Pe o comandă de client, ce a plecat acum primește avizul de însoțire
   // (Vali, 03.11.2026) — doar ce a plecat, nu ce rămâne pe palet.
-  if (comanda) {
+  if (comanda && !tacut) {
     try {
       const ids = [...new Set(v.miscate.map((m) => Number(m.produs_id)).filter(Boolean))];
       const din = ids.length
@@ -2024,7 +2028,7 @@ async function iesirePartiala(user, id, b) {
       return { mesaj, avizEroare: e.message, comanda, paletGol: v.paletGol, iesireId };
     }
   }
-  return { mesaj, comanda: null, paletGol: v.paletGol, iesireId };
+  return { mesaj, comanda: tacut ? comanda : null, paletGol: v.paletGol, iesireId };
 }
 
 // ---- Prețul pus sau schimbat pe un palet din raft --------------------------
