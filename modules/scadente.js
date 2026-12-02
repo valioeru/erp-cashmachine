@@ -126,12 +126,14 @@ async function facturiCuSold(agentId) {
   const randuri = await db
     .prepare(
       `SELECT f.id, f.serie, f.numar, f.document_extern, f.data_emiterii, f.data_scadenta,
-              f.notificare_auto, f.partener_id,
+              f.notificare_auto, f.partener_id, f.firma_id,
+              fi.nume AS firma_nume, fi.culoare AS firma_culoare,
               p.nume AS client, p.email AS email_client, p.notificari_oprite,
               COALESCE(t.total, 0) AS total, COALESCE(pl.platit, 0) AS platit,
               (SELECT MAX(n.trimis_la) FROM notificari_facturi n WHERE n.factura_id = f.id) AS ultima_notificare
          FROM (SELECT * FROM facturi WHERE activ = 1) f
          JOIN parteneri p ON p.id = f.partener_id
+         LEFT JOIN firme fi ON fi.id = f.firma_id
          LEFT JOIN ${SUB_TOTAL} t ON t.factura_id = f.id
          LEFT JOIN ${SUB_PLATIT} pl ON pl.factura_id = f.id
         WHERE f.directie = 'vanzare' AND ${deschisa("f")} AND COALESCE(f.intercompany, 0) = 0
@@ -308,10 +310,14 @@ function compuneMesaj(f, firma) {
 }
 
 // Firma care semnează mesajul: cea marcată implicită, altfel prima din grup.
-async function dateFirma() {
+// O factură Warehouse All e semnată de Warehouse All, nu de Cash Machine:
+// clientul trebuie să recunoască firma căreia îi datorează banii.
+async function dateFirma(factura) {
+  if (factura && factura.firma_nume) return { nume: factura.firma_nume, telefon: "", email: "" };
   let r = null;
   try {
-    r = await db.prepare("SELECT nume FROM firme ORDER BY implicita DESC, id LIMIT 1").get();
+    if (factura && factura.firma_id) r = await db.prepare("SELECT nume FROM firme WHERE id = ?").get(factura.firma_id);
+    if (!r) r = await db.prepare("SELECT nume FROM firme ORDER BY implicita DESC, id LIMIT 1").get();
   } catch (e) {
     r = null;
   }
@@ -335,7 +341,7 @@ async function expeditorPentru(factura, userPreferat) {
 }
 
 async function trimiteNotificare(f, user, automat) {
-  const firma = await dateFirma();
+  const firma = await dateFirma(f);
   const mesaj = compuneMesaj(f, firma);
   const catre = String(f.email_client || "").trim();
   let status = "trimis";
@@ -435,12 +441,22 @@ function porneste() {
 // ------------------------------------------------------------------
 // Blocul pentru dashboard-ul agentului
 // ------------------------------------------------------------------
+// Firma care a emis factura, scurt: „Cash Machine SRL" → „Cash Machine".
+function numeFirma(n) {
+  return String(n || "").replace(/\s+S\.?\s?R\.?\s?L\.?\s*$/i, "").trim() || "—";
+}
+function celulaFirma(f) {
+  if (!f.firma_nume) return '<span style="color:var(--text-muted)">—</span>';
+  return `<span data-firma-factura="${Number(f.firma_id) || ""}" style="white-space:nowrap;font-size:12px;font-weight:600;color:${esc(f.firma_culoare || "inherit")}">${esc(numeFirma(f.firma_nume))}</span>`;
+}
+
 function randFactura(f, st, user) {
   const eAdmin = user.rol === "admin";
   if (f.neverificat) {
     const nr = f.document_extern || [f.serie, f.numar].filter(Boolean).join(" ");
     return [
       `<a href="/facturi/${f.id}">${esc(nr)}</a>`,
+      celulaFirma(f),
       `<a href="/parteneri/${f.partener_id}">${esc(f.client)}</a>`,
       esc(f.scadenta || "—"),
       `<span class="badge gri">sold neverificat</span>`,
@@ -465,6 +481,7 @@ function randFactura(f, st, user) {
 
   return [
     `<a href="/facturi/${f.id}">${esc(nrDoc)}</a>`,
+    celulaFirma(f),
     `<a href="/parteneri/${f.partener_id}">${esc(f.client)}</a>`,
     esc(f.scadenta || "—"),
     `<span class="badge ${BADGE[f.stare]}">${f.zile > 0 ? `+${f.zile} zile` : f.zile === 0 ? "azi" : `în ${-f.zile} zile`}</span>`,
@@ -475,10 +492,46 @@ function randFactura(f, st, user) {
   ];
 }
 
-async function blocScadente(user, agentId) {
+// Restanțele pe firme (Vali, 02.12.2026: „restanțele la agenți să fie și de pe
+// Warehouse All, și de pe Cash Machine"). Lista le aduna dintotdeauna pe
+// amândouă, dar nu scria nicăieri de pe ce firmă e factura, deci nu se vedea.
+// Acum: firma pe fiecare rând, un rând cu totalul pe fiecare firmă și filtru.
+function peFirme(facturi) {
+  const m = new Map();
+  for (const f of facturi) {
+    const k = Number(f.firma_id) || 0;
+    if (!m.has(k)) m.set(k, { id: k, nume: f.firma_nume ? numeFirma(f.firma_nume) : "fără firmă", culoare: f.firma_culoare || "", cuSold: 0, sold: 0, intarziate: 0, intarziat: 0 });
+    const x = m.get(k);
+    x.cuSold += 1;
+    x.sold += f.sold;
+    if (f.zile > 0) {
+      x.intarziate += 1;
+      x.intarziat += f.sold;
+    }
+  }
+  return [...m.values()].sort((a, b) => a.id - b.id);
+}
+
+async function blocScadente(user, agentId, opt) {
   porneste(); // rutina zilnică, în fundal
-  const facturi = await facturiCuSold(agentId);
-  const stari = stariDinFacturi(facturi);
+  const o = opt || {};
+  const toateFacturile = await facturiCuSold(agentId);
+  // Culoarea clientului se socotește pe toate facturile lui, de pe orice firmă.
+  const stari = stariDinFacturi(toateFacturile);
+  const firme = peFirme(toateFacturile);
+  const firmaAleasa = firme.some((x) => x.id === Number(o.firma)) && Number(o.firma) > 0 ? Number(o.firma) : 0;
+  const facturi = firmaAleasa ? toateFacturile.filter((f) => Number(f.firma_id) === firmaAleasa) : toateFacturile;
+  const coada = o.agent ? `&agent=${encodeURIComponent(o.agent)}` : "";
+  const leg = (id, text, activ) => `<a href="/scadente?firma=${id || ""}${coada}" class="btn small${activ ? "" : " secondary"}" data-filtru-firma="${id || "toate"}">${text}</a>`;
+  const randFirme = firme.length
+    ? `<div data-restante-pe-firme style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 12px;font-size:13px">
+         <span>Pe firme:</span>
+         ${leg(0, `Toate · ${toateFacturile.length} facturi cu sold`, !firmaAleasa)}
+         ${firme
+           .map((x) => leg(x.id, `${esc(x.nume)} · ${x.intarziate} cu scadența trecută · ${money(x.intarziat)}`, firmaAleasa === x.id))
+           .join("")}
+       </div>`
+    : "";
   const neverificate = facturi.filter((f) => f.neverificat).sort((a, b) => b.sold - a.sold);
   const cunoscute = facturi.filter((f) => !f.neverificat);
   const restante = cunoscute.filter((f) => f.zile > 0).sort((a, b) => b.zile - a.zile);
@@ -488,7 +541,7 @@ async function blocScadente(user, agentId) {
   // trebuie încasată — de aici sortarea descrescătoare.
   const urmeaza = cunoscute.filter((f) => f.zile <= 0).sort((a, b) => b.zile - a.zile);
   const deLa = await dataStart();
-  const capete = ["Factura", "Client", "Scadență", "Stare", "Sold", "Notificare", "Manual", "Ultima notificare"];
+  const capete = ["Factura", "Firma", "Client", "Scadență", "Stare", "Sold", "Notificare", "Manual", "Ultima notificare"];
 
   const clientiRosii = [...stari.values()].filter((c) => c.stare === "rosu");
   const avertisment = clientiRosii.length
@@ -537,6 +590,7 @@ async function blocScadente(user, agentId) {
            </p>`
         : '<p style="margin:6px 0 12px;color:var(--success)">Nicio factură cu scadența trecută.</p>'
     }
+    ${randFirme}
     ${avertisment}
     <h3 style="margin-top:14px">Restanțe (${restante.length}) — total ${money(totalRestante)}</h3>
     ${
@@ -590,7 +644,7 @@ function register(router) {
       ? await db.prepare("SELECT id, nume FROM utilizatori WHERE activ = 1 AND rol IN ('vanzari','admin') ORDER BY nume").all()
       : [];
 
-    const bloc = await blocScadente(ctx.user, agentId);
+    const bloc = await blocScadente(ctx.user, agentId, { firma: ctx.query.firma, agent: eAdmin ? ctx.query.agent : "" });
     const body = `
       ${subnavCrm("/scadente", ctx.user)}
       ${
@@ -685,6 +739,8 @@ module.exports = {
   mentiuniClienti,
   ruleazaNotificariAutomate,
   compuneMesaj,
+  dateFirma,
+  peFirme,
   culoare,
   ZILE_GALBEN,
   ZILE_BLOCARE_TOTALA,
