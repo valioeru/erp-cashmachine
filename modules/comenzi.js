@@ -1492,7 +1492,7 @@ function register(router) {
     }
     const celulaStatus = (c) => {
       const r = liniiPeComanda.has(Number(c.id)) ? SL.rezumat(liniiPeComanda.get(Number(c.id)), c) : "";
-      return stari.eticheta(c.status) + (r ? `<div class="mic" data-status-produse style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(r)}</div>` : "");
+      return stari.etichetaComenzii(c) + (r ? `<div class="mic" data-status-produse style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(r)}</div>` : "");
     };
     // Marja fiecărei comenzi, cu vorba ei (Vali, 18.11.2026; lib/marja-comanda.js).
     // Dacă liniile nu se pot citi, lista merge mai departe fără coloana asta.
@@ -2176,7 +2176,7 @@ function register(router) {
         <div class="detail-grid">
           <div><div class="k">Client</div>${esc(comanda.partener_nume)}</div>
           <div><div class="k">Data</div>${esc(comanda.data)}</div>
-          <div><div class="k">Status</div>${stari.eticheta(comanda.status)}</div>
+          <div><div class="k">Status</div>${stari.etichetaComenzii(comanda)}</div>
           <div><div class="k">Moneda</div>${esc(comanda.moneda || "RON")}${
             CC.eticheta(comanda) ? `<div style="font-size:12px;color:var(--text-muted)">curs ${esc(CC.eticheta(comanda))}</div>` : ""
           }</div>

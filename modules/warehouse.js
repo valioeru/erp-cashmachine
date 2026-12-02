@@ -366,7 +366,7 @@ function register(router) {
           // Sub client, cum se face livrarea (lib/livrare-mod.js): depozitul vede din listă cine vine după marfă.
           `${esc(c.partener_nume)}<div data-livrare-mod-depozit style="font-size:12px;color:var(--text-muted)">${esc(require("../lib/livrare-mod").text(c))}</div>`,
           esc(c.data_livrare_ceruta || "—"),
-          stari.eticheta(c.status),
+          stari.etichetaComenzii(c),
           stareStoc(c.id),
           livrare.eticheta(c),
           // Comanda în valută își arată suma în moneda ei (era „lei" la toate).
@@ -525,7 +525,7 @@ function register(router) {
       ${ctx.query.ok ? `<p class="badge verde" style="display:inline-block;white-space:normal;max-width:720px;line-height:1.5">${esc(ctx.query.ok)}</p>` : ""}
       ${stari.bara(c)}
       <p style="color:var(--text-muted)">
-        Status: ${stari.eticheta(c.status)} ·
+        Status: ${stari.etichetaComenzii(c)} ·
         cerută pe ${esc(c.data_livrare_ceruta || "fără termen")} ·
         ${c.verificata_depozit_la ? "verificată de depozit la " + esc(String(c.verificata_depozit_la).slice(0, 16)) : "neverificată încă"}
         ${c.gata_livrare_la ? " · pregătită la " + esc(String(c.gata_livrare_la).slice(0, 16)) + (c.gata_livrare_de ? " de " + esc(c.gata_livrare_de) : "") : ""}

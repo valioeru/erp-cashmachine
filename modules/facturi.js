@@ -1345,6 +1345,14 @@ function register(router) {
   router.post("/facturi/:id/anuleaza", async (ctx) => {
     const deAnulat = await db.prepare("SELECT f.id, f.serie, f.numar, f.status, f.agent_id, f.creata_de, f.smartbill_serie, f.smartbill_numar, p.nume AS client FROM facturi f LEFT JOIN parteneri p ON p.id = f.partener_id WHERE f.id = ?").get(ctx.params.id).catch(() => null);
     await db.prepare("UPDATE facturi SET status = 'anulata' WHERE id = ?").run(ctx.params.id);
+    // Comanda ei nu mai e „facturată" dacă nu i-a rămas altă factură validată
+    // (lib/comenzi-stari.js, etichetaComenzii).
+    await db.prepare(
+      `UPDATE comenzi SET facturata_la = NULL
+        WHERE id = (SELECT comanda_id FROM facturi WHERE id = ?) AND facturata_la IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM facturi f WHERE f.comanda_id = comenzi.id AND COALESCE(f.activ, 1) = 1 AND f.directie = 'vanzare'
+                             AND (f.status IN ('emisa', 'platita', 'platita_partial') OR (f.status = 'ciorna' AND COALESCE(f.smartbill_numar, '') <> '')))`
+    ).run(ctx.params.id).catch((e) => console.error("[facturi] facturata_la la anulare:", e.message));
     // Agentul facturii află pe loc, prin pop-up (lib/anunturi.js; Vali, 02.12.2026).
     if (deAnulat && deAnulat.status !== "anulata") {
       const nume = deAnulat.smartbill_numar ? [deAnulat.smartbill_serie, deAnulat.smartbill_numar].filter(Boolean).join(" ") : [deAnulat.serie || "FCT", deAnulat.numar].filter(Boolean).join(" ");
@@ -1468,6 +1476,11 @@ function register(router) {
       await db
         .prepare("UPDATE comenzi SET status = 'facturata' WHERE id = ? AND status NOT IN ('in_livrare', 'livrata', 'livrata_partial')")
         .run(factura.comanda_id);
+      // …iar „facturată" se ține minte și separat de drumul mărfii (Vali,
+      // 02.12.2026): comanda deja livrată devine „livrată și facturată", iar
+      // cea facturată acum rămâne facturată și după ce se livrează.
+      // Vezi lib/comenzi-stari.js, etichetaComenzii.
+      await db.prepare("UPDATE comenzi SET facturata_la = ? WHERE id = ?").run(new Date().toISOString().slice(0, 19).replace("T", " "), factura.comanda_id).catch((e) => console.error("[facturi] facturata_la:", e.message));
     }
 
     // Trimite în SmartBill, dacă e configurat. Dacă nu, factura rămâne validă
