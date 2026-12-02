@@ -260,7 +260,9 @@ const statusul = (id) => (q("SELECT status FROM comenzi WHERE id = ?", [id])[0] 
   const inainte = facturi(CLIENT);
   const rFact = await cer("/comenzi/:id/factureaza-partial", { metoda: "post", params: { id: String(idNu) } });
   egal("un POST direct nu facturează parțial fără acceptul clientului", facturi(CLIENT), inainte);
-  if (!rFact.corp.includes("comanda completă")) rau("nu explică de ce n-a facturat");
+  // Din 02.12.2026 refuzul vine din regula „nu se facturează până nu iese
+  // marfa din depozit" (lib/iesit-comanda.js), care se verifică prima.
+  if (!rFact.corp.includes("comanda completă") && !rFact.corp.includes("Nu se poate factura până nu iese marfa din depozit")) rau("nu explică de ce n-a facturat");
   else ok("spune limpede de ce n-a facturat");
 
   // ------------------------------------------------- răspunsul se poate schimba

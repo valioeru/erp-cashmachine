@@ -114,6 +114,8 @@ const azi = new Date().toISOString().slice(0, 10);
 
 function curata() {
   for (const s of [
+    "DELETE FROM ct_iesiri_linii WHERE iesire_id IN (SELECT i.id FROM ct_iesiri i JOIN ct_paleti p ON p.id = i.palet_id WHERE p.cod = 'CC-PALET-1')",
+    "DELETE FROM ct_iesiri WHERE palet_id IN (SELECT id FROM ct_paleti WHERE cod = 'CC-PALET-1')",
     "DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE cod = 'CC-PALET-1')",
     "DELETE FROM ct_paleti WHERE cod = 'CC-PALET-1'",
     "DELETE FROM rezervari_stoc WHERE comanda_id IN (SELECT id FROM comenzi WHERE partener_id BETWEEN 97501 AND 97509)",
@@ -291,6 +293,13 @@ const idDinLocatie = (r) => Number((String(locatie(r)).match(/\/(\d+)(\?|$)/) ||
   exec(`INSERT INTO ct_paleti (cod, produs_id, cantitate, um, data_intrare) VALUES ('CC-PALET-1', ${PRODUS}, 40, 'buc', '2026-11-01')`);
   const c5 = Number(q(`INSERT INTO comenzi (partener_id, status, moneda, curs_bnr, curs_bnr_data, curs_manual, livrare_partiala) VALUES (${CLIENT}, 'noua', 'EUR', 5.0912, '${azi}', 0, 'da') RETURNING id`)[0].id);
   exec(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) VALUES (${c5}, ${PRODUS}, 100, 0.16005)`);
+  // Din 02.12.2026 se facturează doar ce a ieșit din depozit pe comandă
+  // (lib/iesit-comanda.js): cele 40 de bucăți ies întâi din CT-Park.
+  const iese = (comandaId, cantitate) => {
+    exec(`INSERT INTO ct_iesiri (palet_id, destinatie, comanda_id, data, partiala) SELECT id, 'comanda', ${comandaId}, '${azi}', 1 FROM ct_paleti WHERE cod = 'CC-PALET-1'`);
+    exec(`INSERT INTO ct_iesiri_linii (iesire_id, produs_id, cantitate, um) SELECT MAX(id), ${PRODUS}, ${cantitate}, 'buc' FROM ct_iesiri WHERE comanda_id = ${comandaId}`);
+  };
+  iese(c5, 40);
   await cer("/comenzi/:id/factureaza-partial", { metoda: "post", params: { id: String(c5) } });
   const f5 = q("SELECT id, moneda, observatii FROM facturi WHERE comanda_id = ?", [c5])[0] || {};
   const l5 = q("SELECT cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ?", [f5.id || 0])[0] || {};
@@ -298,12 +307,14 @@ const idDinLocatie = (r) => Number((String(locatie(r)).match(/\/(\d+)(\?|$)/) ||
   egal("…și spune pe ea din ce curs, lângă nota de parțial", f5.observatii,
     "facturare parțială — restul comenzii rămâne deschis · Comandă în EUR: prețurile sunt trecute în lei la cursul comenzii, 5,0912 lei/EUR · BNR din " + ziRo(azi) + ".");
   exec(`UPDATE comenzi SET curs_bnr = NULL, curs_bnr_data = NULL WHERE id = ${c5}`);
+  iese(c5, 10); // mai ies 10, ca să fie ce factura — și tot nu se facturează, fiindcă lipsește cursul
   r = await cer("/comenzi/:id/factureaza-partial", { metoda: "post", params: { id: String(c5) } });
   egal("…iar fără curs nu se facturează nici parțial, și nu se mișcă nimic pe comandă", [q("SELECT id FROM facturi WHERE comanda_id = ?", [c5]).length, Number(q("SELECT cantitate_livrata FROM comenzi_linii WHERE comanda_id = ?", [c5])[0].cantitate_livrata)], [1, 40]);
   are(r.corp, "n-are curs", "…și se spune ce e de făcut");
   // comanda în lei, parțial: ca până acum
   const c6 = Number(q(`INSERT INTO comenzi (partener_id, status, moneda, livrare_partiala) VALUES (${CLIENT}, 'noua', 'RON', 'da') RETURNING id`)[0].id);
   exec(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) VALUES (${c6}, ${PRODUS}, 5, 7.5)`);
+  iese(c6, 5);
   await cer("/comenzi/:id/factureaza-partial", { metoda: "post", params: { id: String(c6) } });
   const f6 = q("SELECT id, observatii FROM facturi WHERE comanda_id = ?", [c6])[0] || {};
   egal("comanda în lei, facturată parțial: prețul ei și doar nota de parțial", [Number((q("SELECT cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ?", [f6.id || 0])[0] || {}).pret_unitar), f6.observatii], [7.5, "facturare parțială — restul comenzii rămâne deschis"]);
