@@ -56,6 +56,7 @@ require("./modules/rapoarte").register(router);
 // Raportul de comenzi zilnice de consumabile stă în modulul lui, dar
 // împrumută subnavul rapoartelor — deci se înregistrează DUPĂ rapoarte.
 require("./modules/comenzi-zi").register(router);
+require("./modules/raport-miscari-stoc").register(router);
 require("./modules/clienti-cheie").register(router);
 require("./modules/buget").register(router);
 require("./modules/balanta").register(router);
