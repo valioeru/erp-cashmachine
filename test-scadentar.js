@@ -319,6 +319,32 @@ function fixture() {
     else rau("nu numără facturile vechi", "a zis " + n + ", așteptam cel puțin 3");
   } else rau("lipsește totalul de facturi întârziate");
 
+  // --- restanțele pe firme (Vali, 02.12.2026) ------------------------------
+  // „Restanțele la agenți să fie și de pe Warehouse All, și de pe Cash Machine."
+  // 90103 rămâne pe firma ei; 90104 trece pe a doua firmă a grupului.
+  execFileSync("psql", ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-c",
+    "INSERT INTO firme (id, nume, cui, culoare, implicita) VALUES (90902, 'Warehouse All SRL', 'RO-TEST-WA', '#1a7f42', 0) ON CONFLICT (id) DO NOTHING; UPDATE facturi SET firma_id = 90902 WHERE id = 90104"],
+    { env: ENV, stdio: ["ignore", "ignore", "pipe"] });
+  const toate = await scad.blocScadente(VALI, null);
+  cere("scadențarul scrie firma pe rând și totalul pe fiecare firmă", toate, [
+    "data-restante-pe-firme", 'data-filtru-firma="90902"', "Warehouse All · 1 cu scadența trecută", 'data-firma-factura="90902"', ">Firma<",
+  ]);
+  const doarWa = await scad.blocScadente(VALI, null, { firma: "90902" });
+  const nrFacturi = (h) => (h.match(/href="\/facturi\/\d+"/g) || []).length;
+  if (nrFacturi(doarWa) === 1 && doarWa.includes('href="/facturi/90104"')) ok("filtrul pe firmă lasă doar facturile firmei alese");
+  else rau("filtrul pe firmă nu alege bine", nrFacturi(doarWa) + " facturi");
+  if (nrFacturi(toate) >= 3 && toate.includes('href="/facturi/90104"') && toate.includes('href="/facturi/90103"')) ok("fără filtru apar facturile ambelor firme");
+  else rau("fără filtru lipsesc facturi", String(nrFacturi(toate)));
+  if (nrFacturi(await scad.blocScadente(VALI, null, { firma: "77777" })) === nrFacturi(toate)) ok("o firmă necunoscută în filtru nu ascunde nimic");
+  else rau("o firmă necunoscută a golit lista");
+  const fWa = (await scad.facturiCuSold(null)).find((f) => Number(f.id) === 90104);
+  const semn = await scad.dateFirma(fWa);
+  if (semn.nume === "Warehouse All SRL" && scad.compuneMesaj(fWa, semn).corp.includes("Warehouse All SRL")) ok("notificarea unei facturi Warehouse All e semnată Warehouse All");
+  else rau("notificarea e semnată de altă firmă", semn.nume);
+  const fCm = (await scad.facturiCuSold(null)).find((f) => Number(f.id) === 90103);
+  if (!/Warehouse/.test((await scad.dateFirma(fCm)).nume)) ok("iar a celeilalte firme rămâne semnată de firma ei");
+  else rau("factura celeilalte firme e semnată Warehouse All");
+
   console.log("\n" + interogari + " interogări SQL reale.");
   console.log(rele ? rele + " probleme." : "Totul curat.");
   curataDupa();
@@ -334,6 +360,7 @@ function curataDupa() {
     "DELETE FROM plati WHERE factura_id BETWEEN 90101 AND 90199",
     "DELETE FROM facturi_linii WHERE factura_id BETWEEN 90101 AND 90199",
     "DELETE FROM facturi WHERE id BETWEEN 90101 AND 90199",
+    "DELETE FROM firme WHERE id = 90902",
   ]) {
     try { execFileSync("psql", ["-X", "-q", "-c", s], { env: ENV, stdio: ["ignore", "ignore", "ignore"] }); } catch (e) { /* curățenia nu schimbă rezultatul testului */ }
   }
