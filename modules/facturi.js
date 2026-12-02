@@ -1514,6 +1514,11 @@ function register(router) {
       .prepare("INSERT INTO interactiuni (partener_id, tip, subiect, descriere, utilizator_id) VALUES (?, 'factura', ?, ?, ?)")
       .run(factura.partener_id, `Factura ${factura.serie || ""} ${numar} validată`.trim(), [mesajSmartbill, avertismentStoc].filter(Boolean).join(" "), ctx.user.id);
 
+    // Agentul facturii află pe loc, printr-un mesaj pop-up, că factura lui e
+    // validată și gata (Vali, 02.12.2026; lib/anunturi.js). La sfârșit, ca să
+    // poarte numărul din SmartBill dacă a plecat. Nu poate opri validarea.
+    await require("../lib/anunturi").facturaValidata({ factura, validator: ctx.user });
+
     redirect(ctx.res, `/facturi/${factura.id}?mesaj=${encodeURIComponent([mesajSmartbill, avertismentStoc].filter(Boolean).join(" "))}`);
   });
 
