@@ -116,6 +116,38 @@ function numeFisier(r, piesa, ext) {
   return `cutie-${r.model.cheie}-${d.L}x${d.W}x${d.H}-${String(r.grosime).replace(".", "_")}mm${r.piese.length > 1 ? "-" + piesa.nume.toLowerCase() : ""}.${ext}`.replace(/[^\w.\-]/g, "_");
 }
 
+// ---------------------------------------------------------------------------
+// Lista cutiilor generate (Vali, 02.12.2026: „odată ce cineva a generat un
+// anume model, rămâne în listă și poți și căuta acolo după o anume denumire;
+// denumirile sunt libere"). Orice cutie generată se ține minte singură, o
+// singură dată: aceeași cutie (model, dimensiuni, carton, grosime, branding)
+// cerută din nou nu face al doilea rând, doar urcă în capul listei.
+// Denumirea e a oamenilor: pornește de la descrierea liberă sau de la un nume
+// făcut din cutie și o poate schimba oricine, oricând.
+// ---------------------------------------------------------------------------
+const rezumatCutie = (p, r) => `${r.model.scurt}, ${r.interior.L}×${r.interior.W}×${r.interior.H} mm interior, carton ${p.carton} ${nrRo(r.grosime)} mm, ${r.branding ? "cu" : "fără"} branding; placă ${r.piese.map((x) => `${nrRo(x.latime)}×${nrRo(x.inaltime)}`).join(" + ")} mm`;
+const cheieCutie = (p, r) => [r.model.cheie, r.interior.L, r.interior.W, r.interior.H, r.grosime, p.carton, r.branding ? 1 : 0, r.piese.length > 1 ? r.piese[1].inaltime : ""].join("|");
+// Parametrii cutiei, fără ce ține de o ofertă anume (preț, cantitate).
+const qsCutie = (p) => qs(Object.assign({}, p, { pret: "", pret_m2: 0, moneda: "", cantitate: 0 }));
+async function tineMinte(p, r, user) {
+  try {
+    const cheie = cheieCutie(p, r), acum = new Date().toISOString();
+    const e = await db.prepare("SELECT id, nume FROM cutii_generate WHERE cheie = ? AND activa = 1 ORDER BY id LIMIT 1").get(cheie);
+    if (e) {
+      await db.prepare("UPDATE cutii_generate SET ultima_la = ? WHERE id = ?").run(acum, e.id);
+      return { id: Number(e.id), nume: e.nume, noua: false };
+    }
+    const nume = p.descriere.slice(0, 120) || `Cutie ${r.model.scurt} ${r.interior.L}×${r.interior.W}×${r.interior.H}, carton ${p.carton}${r.branding ? ", cu branding" : ""}`;
+    const ins = await db.prepare("INSERT INTO cutii_generate (nume, parametri, rezumat, cheie, creat_de, creat_la, ultima_la, activa) VALUES (?, ?, ?, ?, ?, ?, ?, 1) RETURNING id")
+      .get(nume, qsCutie(p), rezumatCutie(p, r), cheie, user.id, acum, acum);
+    return { id: Number(ins.id), nume, noua: true };
+  } catch (e) {
+    console.error("[generator-cutii] nu am putut ține minte cutia:", e.message);
+    return null;
+  }
+}
+const pentruLike = (s) => "%" + text(s).toLowerCase().replace(/[\\%_]/g, (c) => "\\" + c) + "%";
+
 function register(router) {
   router.get("/calculator/generator-cutii", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
@@ -124,10 +156,16 @@ function register(router) {
     const cerut = p.L > 0 || p.W > 0 || p.H > 0;
     const r = cerut ? CD.genereaza(p) : null;
     const cartoane = await LP.cartoane();
+    // Cutia generată intră singură în listă (sau urcă în capul ei).
+    const tinuta = r && r.ok ? await tineMinte(p, r, ctx.user) : null;
+    const cauta = text(q.cauta).slice(0, 80);
     const salvate = await db.prepare(
-      `SELECT c.id, c.nume, c.parametri, c.rezumat, c.creat_la, c.creat_de, u.nume AS autor
-         FROM cutii_generate c LEFT JOIN utilizatori u ON u.id = c.creat_de WHERE c.activa = 1 ORDER BY c.id DESC LIMIT 60`
-    ).all().catch(() => []);
+      `SELECT c.id, c.nume, c.parametri, c.rezumat, c.creat_la, c.ultima_la, c.creat_de, u.nume AS autor
+         FROM cutii_generate c LEFT JOIN utilizatori u ON u.id = c.creat_de
+        WHERE c.activa = 1 AND (? = '' OR LOWER(c.nume) LIKE ? OR LOWER(COALESCE(c.rezumat, '')) LIKE ?)
+        ORDER BY COALESCE(c.ultima_la, c.creat_la) DESC, c.id DESC LIMIT 100`
+    ).all(cauta, pentruLike(cauta), pentruLike(cauta)).catch(() => []);
+    const cateInTotal = Number(((await db.prepare("SELECT COUNT(*) AS n FROM cutii_generate WHERE activa = 1").get().catch(() => null)) || {}).n || 0);
 
     const camp = (nume, eticheta, val, extra) => `<label class="field" style="margin:0"><span>${eticheta}</span><input type="text" inputmode="decimal" name="${nume}" value="${esc(val || "")}" ${extra || ""}></label>`;
     const formular = `
@@ -210,28 +248,45 @@ function register(router) {
           ${r.note.map((n) => `<div class="flash" role="status" style="background:#fdf3d7;border-color:#f0dfa6;color:#7a5200;margin:10px 0 0">${esc(n)}</div>`).join("")}
           <div style="margin-top:10px;font-size:13px">${LEGENDA}</div>
           <div style="color:var(--text-muted);font-size:12px;margin-top:6px">${esc(NOTA_MOSTRA)} În fișiere, straturile se numesc TAIERE, BIG și TIPAR; măsurile sunt în milimetri, la scara 1:1.</div>
+          ${tinuta ? `<div style="color:var(--text-muted);font-size:12px;margin-top:8px">${tinuta.noua ? "Cutia a intrat în lista de jos" : "Cutia era deja în lista de jos"}, cu denumirea de mai jos. Denumirea e liberă: schimb-o cum vrei, ca s-o găsești la căutare.</div>` : ""}
           <div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
             <a class="btn secondary" href="${RUTA}/fisa?${esc(baza)}" target="_blank" rel="noopener" data-fisa>Fișa cutiei, de tipărit sau salvat ca PDF</a>
-            <form method="post" action="${RUTA}/salveaza" style="display:flex;gap:6px;align-items:center;margin:0">
-              <input type="hidden" name="parametri" value="${esc(baza)}">
-              <label class="field" style="margin:0"><input type="text" name="nume" maxlength="120" placeholder="nume, ex. client + produs" style="width:220px" aria-label="Numele cutiei"></label>
-              <button type="submit" class="btn secondary">Salvează cutia</button>
-            </form>
+            ${tinuta ? `<form method="post" action="${RUTA}/salvate/${tinuta.id}/nume" style="display:flex;gap:6px;align-items:center;margin:0" data-denumire-cutie>
+              <input type="hidden" name="inapoi" value="${esc(baza)}">
+              <label class="field" style="margin:0"><input type="text" name="nume" maxlength="120" value="${esc(tinuta.nume)}" style="width:300px" aria-label="Denumirea cutiei"></label>
+              <button type="submit" class="btn secondary">Schimbă denumirea</button>
+            </form>` : ""}
           </div>
         </div>
         ${piese}`;
     }
 
     const eAdmin = ctx.user.rol === "admin";
-    const lista = salvate.length ? `
-      <div class="detail-box" style="margin-top:18px" data-salvate>
-        <div style="font-weight:600;margin-bottom:6px">Cutii salvate</div>
-        <div style="overflow-x:auto"><table class="table"><thead><tr><th>Nume</th><th>Cutia</th><th>Salvată de</th><th></th></tr></thead><tbody>
-        ${salvate.map((c) => `<tr><td><a href="${RUTA}?${esc(c.parametri)}">${esc(c.nume)}</a></td><td>${esc(c.rezumat || "")}</td><td>${esc(c.autor || "—")} · ${esc(String(c.creat_la || "").slice(0, 10).split("-").reverse().join("."))}</td>
+    const dataRo = (s) => text(s).slice(0, 10).split("-").reverse().join(".");
+    const lista = cateInTotal ? `
+      <div class="detail-box" style="margin-top:18px" id="cutii-generate" data-salvate>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:6px">
+          <div style="font-weight:600">Cutii generate (${cateInTotal})</div>
+          <form method="get" action="${RUTA}#cutii-generate" style="display:flex;gap:6px;align-items:center;margin:0" data-cauta-cutii>
+            <label class="field" style="margin:0"><input type="search" name="cauta" value="${esc(cauta)}" maxlength="80" placeholder="caută după denumire sau dimensiuni" style="width:260px" aria-label="Caută în cutiile generate"></label>
+            <button type="submit" class="btn secondary small">Caută</button>
+            ${cauta ? `<a href="${RUTA}#cutii-generate">toate</a>` : ""}
+          </form>
+        </div>
+        ${salvate.length ? `<div style="overflow-x:auto"><table class="table"><thead><tr><th>Denumire</th><th>Cutia</th><th>Generată de</th><th></th></tr></thead><tbody>
+        ${salvate.map((c) => `<tr data-cutie="${c.id}"><td>
+            <form method="post" action="${RUTA}/salvate/${c.id}/nume" style="display:flex;gap:6px;align-items:center;margin:0">
+              <input type="hidden" name="cauta" value="${esc(cauta)}">
+              <label class="field" style="margin:0;flex:1"><input type="text" name="nume" maxlength="120" value="${esc(c.nume)}" style="min-width:220px;width:100%" aria-label="Denumirea cutiei"></label>
+              <button type="submit" class="btn secondary small" title="Schimbă denumirea">✓</button>
+            </form></td>
+          <td><a href="${RUTA}?${esc(c.parametri)}">${esc(c.rezumat || "deschide")}</a></td>
+          <td style="white-space:nowrap">${esc(c.autor || "—")} · ${esc(dataRo(c.creat_la))}${c.ultima_la && dataRo(c.ultima_la) !== dataRo(c.creat_la) ? `<div style="color:var(--text-muted);font-size:12px">ultima oară ${esc(dataRo(c.ultima_la))}</div>` : ""}</td>
           <td style="text-align:right">${eAdmin || Number(c.creat_de) === Number(ctx.user.id) ? `<form method="post" action="${RUTA}/salvate/${c.id}/scoate" style="display:inline" onsubmit="return confirm('Scoți cutia asta din listă?')"><button class="btn secondary small" type="submit">scoate</button></form>` : ""}</td></tr>`).join("")}
-        </tbody></table></div>
+        </tbody></table></div>${salvate.length === 100 ? '<div style="color:var(--text-muted);font-size:12px;margin-top:6px">Sunt arătate ultimele 100. Caută după denumire ca s-o găsești pe cea veche.</div>' : ""}`
+        : `<p style="color:var(--text-muted)" data-nimic-gasit>Nicio cutie cu „${esc(cauta)}” în denumire sau în descriere.</p>`}
       </div>` : "";
-    const mesaj = q.salvat === "1" ? '<div class="flash" role="status" >Cutia e salvată; o găsești în lista de jos.</div>' : q.salvat === "0" ? '<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger);">Scrie un nume pentru cutie înainte de a o salva.</div>' : "";
+    const mesaj = q.salvat === "1" ? '<div class="flash" role="status" >Denumirea e schimbată.</div>' : q.salvat === "0" ? '<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger);">Denumirea nu poate rămâne goală.</div>' : "";
 
     const body = `
       ${selectorCalculator(RUTA)}
@@ -297,19 +352,18 @@ function register(router) {
     send(ctx.res, 200, html);
   });
 
-  router.post("/calculator/generator-cutii/salveaza", async (ctx) => {
+  // Denumirea e liberă și o poate schimba oricine vede generatorul.
+  router.post("/calculator/generator-cutii/salvate/:id/nume", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const b = ctx.body || {};
-    const brut = {};
-    for (const [k, v] of new URLSearchParams(text(b.parametri))) brut[k] = v;
-    const { p } = parametri(Object.assign(brut, { citeste: "" }));
-    const r = CD.genereaza(p);
+    const id = parseInt(ctx.params.id, 10);
     const nume = text(b.nume).slice(0, 120);
-    if (!r.ok || !nume) return redirect(ctx.res, RUTA + "?" + qs(p) + "&salvat=0");
-    const rezumat = `${r.model.scurt}, ${r.interior.L}×${r.interior.W}×${r.interior.H} mm interior, carton ${p.carton} ${nrRo(r.grosime)} mm, ${r.branding ? "cu" : "fără"} branding; placă ${r.piese.map((x) => `${nrRo(x.latime)}×${nrRo(x.inaltime)}`).join(" + ")} mm`;
-    await db.prepare("INSERT INTO cutii_generate (nume, parametri, rezumat, creat_de, creat_la, activa) VALUES (?, ?, ?, ?, ?, 1)")
-      .run(nume, qs(p), rezumat, ctx.user.id, new Date().toISOString());
-    redirect(ctx.res, RUTA + "?" + qs(p) + "&salvat=1");
+    // Înapoi de unde a venit: la cutia deschisă sau la listă, cu căutarea ei.
+    let inapoi = "";
+    if (text(b.inapoi)) { const brut = {}; for (const [k, v] of new URLSearchParams(text(b.inapoi))) brut[k] = v; inapoi = qs(parametri(Object.assign(brut, { citeste: "" })).p) + "&"; }
+    else if (text(b.cauta)) inapoi = "cauta=" + encodeURIComponent(text(b.cauta).slice(0, 80)) + "&";
+    if (nume) await db.prepare("UPDATE cutii_generate SET nume = ? WHERE id = ? AND activa = 1").run(nume, id).catch(() => null);
+    redirect(ctx.res, `${RUTA}?${inapoi}salvat=${nume ? 1 : 0}${text(b.inapoi) ? "" : "#cutii-generate"}`);
   });
 
   router.post("/calculator/generator-cutii/salvate/:id/scoate", async (ctx) => {
@@ -323,4 +377,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, parametri, qs, pretPiesa, sursaPret, RUTA };
+module.exports = { register, parametri, qs, pretPiesa, sursaPret, tineMinte, cheieCutie, RUTA };

@@ -1189,6 +1189,8 @@ function register(router) {
           : `confirmat de ${ctx.user.nume}`,
         id
       );
+    // Cine a cerut și agentul comenzii află pe loc (lib/anunturi.js).
+    await require("../lib/anunturi").despreAprovizionare(a, ctx.user, { ce: "producția a confirmat termenul " + String(termen || "").split("-").reverse().join("."), detaliu: raspuns.motiv ? raspuns.comparatie.eticheta + " față de ce s-a cerut. Motivul: " + raspuns.motiv : "", legatura: "/depozit/aprovizionare" });
     if (a.comanda_id) {
       await db
         .prepare("UPDATE comenzi SET status = 'in_productie' WHERE id = ? AND status NOT IN ('facturata','livrata','anulata')")
@@ -1218,6 +1220,8 @@ function register(router) {
     await db
       .prepare("UPDATE aprovizionari SET status = 'refuzata', raspuns = ? WHERE id = ?")
       .run(`termen refuzat de ${ctx.user.nume}`, parseInt(ctx.params.id, 10));
+    const refuzata = await db.prepare("SELECT * FROM aprovizionari WHERE id = ?").get(parseInt(ctx.params.id, 10)).catch(() => null);
+    await require("../lib/anunturi").despreAprovizionare(refuzata, ctx.user, { ce: "producția a refuzat termenul cerut", legatura: "/depozit/aprovizionare" });
     redirect(ctx.res, "/productie/cereri");
   });
 

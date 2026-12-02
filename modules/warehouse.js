@@ -643,6 +643,8 @@ function register(router) {
     } catch (e) {
       console.error("[depozit] nu am putut scrie confirmarea in istoric:", e.message);
     }
+    // …și printr-un pop-up, pe loc (lib/anunturi.js; Vali, 02.12.2026).
+    await require("../lib/anunturi").despreComanda(id, ctx.user, { ce: "verificată de depozit", detaliu: spune });
 
     redirect(
       ctx.res,
@@ -679,6 +681,7 @@ function register(router) {
       await db
         .prepare("INSERT INTO interactiuni (partener_id, tip, subiect, descriere, utilizator_id) VALUES (?, 'comanda', ?, ?, ?)")
         .run(c.partener_id, `Comanda ${c.numar || "#" + c.id} anulată`, "Producția n-a putut confirma termenul cerut.", ctx.user.id);
+      await require("../lib/anunturi").despreComanda(id, ctx.user, { ce: "anulată", detaliu: "Producția n-a putut confirma termenul cerut.", cheie: "anulata" });
     }
     redirect(ctx.res, `/depozit/comanda/${id}`);
   });
@@ -1071,6 +1074,7 @@ function register(router) {
           : `termen confirmat de furnizor, scris de ${ctx.user.nume}`,
         id
       );
+    await require("../lib/anunturi").despreAprovizionare(a, ctx.user, { ce: "furnizorul a confirmat termenul " + String(raspuns.termen || "").split("-").reverse().join("."), detaliu: raspuns.motiv ? raspuns.comparatie.eticheta + " față de ce s-a cerut. Motivul: " + raspuns.motiv : "" });
     redirect(
       ctx.res,
       "/depozit/aprovizionare?ok=" +
@@ -1117,17 +1121,28 @@ function register(router) {
 
   router.post("/depozit/aprovizionare/:id/anuleaza", async (ctx) => {
     if (!poateDepozit(ctx.user)) return redirect(ctx.res, "/depozit/aprovizionare");
+    const deAnulat = await db.prepare("SELECT * FROM aprovizionari WHERE id = ?").get(parseInt(ctx.params.id, 10)).catch(() => null);
     await db.prepare("UPDATE aprovizionari SET status = 'anulata' WHERE id = ?").run(parseInt(ctx.params.id, 10));
+    if (deAnulat && deAnulat.status !== "anulata") await require("../lib/anunturi").despreAprovizionare(deAnulat, ctx.user, { ce: "cererea de aprovizionare a fost anulată" });
     redirect(ctx.res, "/depozit/aprovizionare");
   });
 
   // --- materie primă cerută de producție ----------------------------------
+  // Cel din producție care a cerut-o află pe loc, prin pop-up (lib/anunturi.js).
+  async function anuntaMateria(ctx, ce) {
+    const AN = require("../lib/anunturi");
+    const m = await db.prepare("SELECT m.*, p.denumire AS produs FROM cereri_materie_prima m LEFT JOIN produse p ON p.id = m.produs_id WHERE m.id = ?").get(parseInt(ctx.params.id, 10)).catch(() => null);
+    if (!m) return;
+    const marfa = [m.cantitate ? String(m.cantitate).replace(".", ",") : "", m.um || "", m.produs || m.descriere || ""].filter(Boolean).join(" ");
+    await AN.anunta({ catre: [await AN.dupaNume(m.cerut_de)], fara: ctx.user && ctx.user.id, titlu: "Materia primă cerută: " + ce, mesaj: `${marfa || "Cererea de materie primă"}: ${ce} (${ctx.user.nume}).`, legatura: "/productie/materie", etichetaLegatura: "Deschide cererile" });
+  }
   router.post("/depozit/materie/:id/valideaza", async (ctx) => {
     if (!poateDepozit(ctx.user)) return redirect(ctx.res, "/depozit/aprovizionare");
     const termen = String((ctx.body || {}).termen || "").slice(0, 10) || null;
     await db
       .prepare("UPDATE cereri_materie_prima SET status = 'confirmata', termen_confirmat = ? WHERE id = ?")
       .run(termen, parseInt(ctx.params.id, 10));
+    await anuntaMateria(ctx, "depozitul a validat cererea" + (termen ? ", cu termen " + termen.split("-").reverse().join(".") : ""));
     redirect(ctx.res, "/depozit/aprovizionare#materii");
   });
 
@@ -1136,6 +1151,7 @@ function register(router) {
     await db
       .prepare("UPDATE cereri_materie_prima SET status = 'refuzata', raspuns = ? WHERE id = ?")
       .run("refuzat de depozit", parseInt(ctx.params.id, 10));
+    await anuntaMateria(ctx, "depozitul a refuzat cererea");
     redirect(ctx.res, "/depozit/aprovizionare#materii");
   });
 

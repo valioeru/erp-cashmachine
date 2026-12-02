@@ -1343,7 +1343,13 @@ function register(router) {
   });
 
   router.post("/facturi/:id/anuleaza", async (ctx) => {
+    const deAnulat = await db.prepare("SELECT f.id, f.serie, f.numar, f.status, f.agent_id, f.creata_de, f.smartbill_serie, f.smartbill_numar, p.nume AS client FROM facturi f LEFT JOIN parteneri p ON p.id = f.partener_id WHERE f.id = ?").get(ctx.params.id).catch(() => null);
     await db.prepare("UPDATE facturi SET status = 'anulata' WHERE id = ?").run(ctx.params.id);
+    // Agentul facturii află pe loc, prin pop-up (lib/anunturi.js; Vali, 02.12.2026).
+    if (deAnulat && deAnulat.status !== "anulata") {
+      const nume = deAnulat.smartbill_numar ? [deAnulat.smartbill_serie, deAnulat.smartbill_numar].filter(Boolean).join(" ") : [deAnulat.serie || "FCT", deAnulat.numar].filter(Boolean).join(" ");
+      await require("../lib/anunturi").anunta({ catre: [deAnulat.agent_id, deAnulat.creata_de], fara: ctx.user && ctx.user.id, titlu: `Factura ${nume} a fost anulată`, mesaj: `Factura ${nume}${deAnulat.client ? " pentru " + deAnulat.client : ""} a fost anulată${ctx.user ? " de " + ctx.user.nume : ""}.`, legatura: `/facturi/${deAnulat.id}`, etichetaLegatura: "Deschide factura", cheie: "factura-anulata-" + deAnulat.id });
+    }
     redirect(ctx.res, `/facturi/${ctx.params.id}`);
   });
 

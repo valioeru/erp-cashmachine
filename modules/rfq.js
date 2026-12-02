@@ -552,6 +552,19 @@ function register(router) {
     redirect(ctx.res, `/rfq/${ctx.params.id}`);
   });
 
+  // Agentul care a cerut prețul află pe loc, prin pop-up (lib/anunturi.js;
+  // Vali, 02.12.2026). Prețul de achiziție NU intră în mesaj: agentul nu-l vede.
+  async function anuntaAgentul(ctx, ce, mesaj) {
+    const r = await db.prepare("SELECT r.id, r.agent_id, r.denumire, p.nume AS client FROM rfq r LEFT JOIN parteneri p ON p.id = r.partener_id WHERE r.id = ?").get(ctx.params.id).catch(() => null);
+    if (!r) return;
+    await require("../lib/anunturi").anunta({
+      catre: [r.agent_id], fara: ctx.user && ctx.user.id,
+      titlu: `Cererea de preț ${ce}: ${String(r.denumire || "").slice(0, 80)}`,
+      mesaj: `${r.denumire || "Cererea"}${r.client ? " (pentru " + r.client + ")" : ""}: ${mesaj}`,
+      legatura: `/rfq/${r.id}`, etichetaLegatura: "Deschide cererea",
+    });
+  }
+
   router.post("/rfq/:id/raspunde", async (ctx) => {
     if (!esteAchizitii(ctx.user)) return redirect(ctx.res, `/rfq/${ctx.params.id}`);
     const b = ctx.body || {};
@@ -577,6 +590,7 @@ function register(router) {
         new Date().toISOString().slice(0, 19).replace("T", " "),
         ctx.params.id
       );
+    await anuntaAgentul(ctx, "are preț", "Achiziția a răspuns la cererea ta de preț: poți face oferta.");
     redirect(ctx.res, `/rfq/${ctx.params.id}`);
   });
 
@@ -590,6 +604,8 @@ function register(router) {
         new Date().toISOString().slice(0, 19).replace("T", " "),
         ctx.params.id
       );
+    const motivRefuz = String((ctx.body || {}).motiv || "").trim().slice(0, 200);
+    await anuntaAgentul(ctx, "a fost refuzată", "Achiziția nu poate oferta produsul." + (motivRefuz ? " Motivul: " + motivRefuz : ""));
     redirect(ctx.res, `/rfq/${ctx.params.id}`);
   });
 

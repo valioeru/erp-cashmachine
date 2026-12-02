@@ -503,6 +503,8 @@ function register(router) {
       .prepare("UPDATE proforme SET anulat = 1, motiv_anulare = ?, anulat_de = ?, anulat_la = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') WHERE id = ? AND anulat = 0")
       .run(motiv, (ctx.user && ctx.user.nume) || null, pf.id);
     console.log(`[proforme] ${pf.serie} ${pf.numar} anulată de ${(ctx.user && ctx.user.nume) || "?"}: ${motiv}`);
+    // Cel care a emis-o află pe loc, dacă a anulat-o altcineva (lib/anunturi.js).
+    await require("../lib/anunturi").anunta({ catre: [pf.creat_de_id], fara: ctx.user && ctx.user.id, titlu: `Proforma ${pf.serie} ${pf.numar} a fost anulată`, mesaj: `Proforma ${pf.serie} ${pf.numar}${pf.client_nume ? " pentru " + pf.client_nume : ""} a fost anulată de ${(ctx.user && ctx.user.nume) || "?"}. Motivul: ${motiv}`, legatura: `/proforme/${pf.id}`, etichetaLegatura: "Deschide proforma", cheie: "proforma-anulata-" + pf.id });
     redirect(ctx.res, `/proforme/${pf.id}`);
   });
 }

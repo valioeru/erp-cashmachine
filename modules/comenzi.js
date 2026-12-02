@@ -3172,6 +3172,8 @@ function register(router) {
     }
     await ACP.inchide(z.id, "aprobata", ctx.user, nimic ? "comanda arăta deja așa" : (ctx.body || {}).raspuns);
     console.log(`[comenzi] modificarea #${z.id} pe comanda ${z.comanda_id} aprobată de ${ctx.user.nume}`);
+    // Cel care a cerut-o află pe loc, prin pop-up (lib/anunturi.js).
+    await require("../lib/anunturi").despreComanda(z.comanda_id, ctx.user, { doarCatre: z.solicitat_de_id, ce: "modificarea ta a fost aprobată de producție", detaliu: nimic ? "Comanda arăta deja așa, n-a fost nimic de schimbat." : "Schimbările sunt scrise pe comandă.", cheie: "modificare-" + z.id });
     return inapoiLaCerere(ctx, z, nimic ? "Aprobată. Comanda arăta deja așa, n-a fost nimic de schimbat." : `Aprobată și aplicată: ${acord.aplicat} schimbări scrise în istoricul comenzii.`);
   });
   router.post("/comenzi/modificari/:id/respinge", async (ctx) => {
@@ -3185,6 +3187,7 @@ function register(router) {
     await ACP.inchide(z.id, "respinsa", ctx.user, motiv);
     await scrieIstoric(z.comanda_id, ctx.user, [{ ce: "Acordul producției", vechi: `modificare cerută de ${z.solicitat_de_nume || "?"} la ${z.solicitat_la || "?"}`, nou: `respinsă: ${motiv}` }]);
     console.log(`[comenzi] modificarea #${z.id} pe comanda ${z.comanda_id} respinsă de ${ctx.user.nume}: ${motiv}`);
+    await require("../lib/anunturi").despreComanda(z.comanda_id, ctx.user, { doarCatre: z.solicitat_de_id, ce: "modificarea ta a fost respinsă de producție", detaliu: "Motivul: " + motiv + " Comanda a rămas cum era.", cheie: "modificare-" + z.id });
     return inapoiLaCerere(ctx, z, "Modificarea a fost respinsă. Comanda a rămas cum era.");
   });
   // Cel care a cerut-o (sau administratorul) o poate retrage cât așteaptă.
@@ -3232,6 +3235,8 @@ function register(router) {
     await db
       .prepare("INSERT INTO interactiuni (partener_id, tip, subiect, descriere, utilizator_id) VALUES (?, 'comanda', ?, ?, ?)")
       .run(c.partener_id, `Comanda ${c.numar || "#" + c.id}: ${nou.replace(/_/g, " ")}`, null, ctx.user.id);
+    // Agentul comenzii află pe loc de orice schimbare de status (lib/anunturi.js).
+    if (nou !== c.status) await require("../lib/anunturi").stadiuComanda(c.id, nou, ctx.user);
     redirect(ctx.res, `/comenzi/${ctx.params.id}`);
   });
 
@@ -3275,6 +3280,9 @@ function register(router) {
       mesaj += ` Toate produsele sunt acum „${SL.text(h.comandaPe)}”, deci a trecut și comanda.`;
     }
     await scrieIstoric(c.id, ctx.user, istoric);
+    // Pop-up pentru agentul comenzii: ce produse și pe ce stare (lib/anunturi.js).
+    if (h.comandaPe) await require("../lib/anunturi").stadiuComanda(c.id, h.comandaPe, ctx.user, "Toate produsele au ajuns la starea asta.");
+    else if (h.schimbari.length) await require("../lib/anunturi").despreComanda(c.id, ctx.user, { ce: `${h.schimbari.length === 1 ? "un produs trecut" : h.schimbari.length + " produse trecute"} pe „${SL.text(h.schimbari[0].nou)}”`, detaliu: h.schimbari.map((s) => s.linie.denumire || "produs").join("; ").slice(0, 400) });
     console.log(`[comenzi] ${c.numar || "#" + c.id}: status pe produse de ${cine} — ${istoric.map((x) => `${x.ce}: ${x.vechi} → ${x.nou}`).join("; ").slice(0, 500)}`);
     return inapoi("status_linii_ok", mesaj);
   });
@@ -3408,7 +3416,10 @@ function register(router) {
           acoperitePartial,
           comanda: { ...comanda, livrare_partiala: raspuns },
         });
-        if (nou !== comanda.status) await db.prepare("UPDATE comenzi SET status = ? WHERE id = ?").run(nou, comanda.id);
+        if (nou !== comanda.status) {
+          await db.prepare("UPDATE comenzi SET status = ? WHERE id = ?").run(nou, comanda.id);
+          await require("../lib/anunturi").stadiuComanda(comanda.id, nou, ctx.user);
+        }
       } catch (e) {
         console.error("[comenzi] recalcul status dupa livrare partiala:", e.message);
       }
