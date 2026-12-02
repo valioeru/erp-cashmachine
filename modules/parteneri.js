@@ -757,6 +757,7 @@ function register(router) {
           <a href="/taskuri/nou?partener_id=${partener.id}" class="btn secondary small">+ Task</a>
         </div>
         ${blocAdreseLivrare}
+        ${await require("./liste-preturi").blocPeFisa(partener).catch(() => "")}
         ${blocSemafor}
         <div style="margin-top:12px;font-size:13px">
           <div style="margin-bottom:6px">Alocare pe agenți (din asta se calculează comisionul):
