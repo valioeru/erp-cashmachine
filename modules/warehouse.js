@@ -17,9 +17,11 @@
 //   3. producția, la rândul ei, cere materie primă de la depozit — același
 //      drum, doar că depozitul e cel care validează și dă termen.
 //
-// Rezervarea are termen de un ceas, nu de o promisiune: `expira_la` e o oră
-// concretă, iar `elibereazaExpirate()` rulează periodic și le stinge. Marfa
-// rezervată nu dispare din stoc — dispare doar din „disponibil".
+// Rezervarea ține până la data aleasă de om (lib/rezervare-comanda.js; Vali,
+// 02.12.2026 — până atunci ținea 24 de ore, fără să întrebe): `expira_la` e
+// sfârșitul acelei zile, iar `elibereazaExpirate()` rulează periodic și le
+// stinge. Marfa rezervată nu pleacă de pe raft — iese doar din „disponibil",
+// pentru toți ceilalți, și se întoarce singură la eliberare sau la expirare.
 const db = require("../lib/db");
 const { esc, money, layout, table, subnavDepozit } = require("../lib/render");
 const { send, redirect } = require("../lib/router");
@@ -34,6 +36,7 @@ const CC = require("../lib/curs-comanda");
 const UMC = require("../lib/um-cerere");
 
 const REZERVARE_ORE = 24;
+const RZC = require("../lib/rezervare-comanda");
 
 function acum() {
   return new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -63,6 +66,16 @@ async function elibereazaExpirate() {
   const r = await db
     .prepare("UPDATE rezervari_stoc SET stare = 'expirata' WHERE stare = 'activa' AND expira_la IS NOT NULL AND expira_la < ?")
     .run(acum());
+  // Comanda anulată își dă marfa înapoi; cea plecată la client sau livrată nu
+  // mai are ce rezerva — marfa a ieșit de-adevăratelea (Vali, 02.12.2026).
+  await db
+    .prepare("UPDATE rezervari_stoc SET stare = 'eliberata' WHERE stare = 'activa' AND comanda_id IN (SELECT id FROM comenzi WHERE status = 'anulata')")
+    .run()
+    .catch(() => null);
+  await db
+    .prepare("UPDATE rezervari_stoc SET stare = 'consumata' WHERE stare = 'activa' AND comanda_id IN (SELECT id FROM comenzi WHERE status IN ('in_livrare', 'livrata'))")
+    .run()
+    .catch(() => null);
   return r && r.changes ? r.changes : 0;
 }
 
@@ -168,7 +181,7 @@ async function potrivire(comandaId) {
   let acoperiteTot = true;
   let acoperitePartial = false;
   const rezervariProprii = await db
-    .prepare("SELECT linie_id, produs_id, cantitate, expira_la FROM rezervari_stoc WHERE comanda_id = ? AND stare = 'activa'")
+    .prepare("SELECT linie_id, produs_id, cantitate, expira_la, creata_de FROM rezervari_stoc WHERE comanda_id = ? AND stare = 'activa'")
     .all(comandaId);
   const rezMap = new Map();
   for (const r of rezervariProprii) rezMap.set(Number(r.linie_id), r);
@@ -341,6 +354,17 @@ function register(router) {
     const nrMaterii = await db.prepare("SELECT COUNT(*) AS n FROM cereri_materie_prima WHERE status = 'ceruta'").get();
     const nrRezervari = await db.prepare("SELECT COUNT(*) AS n FROM rezervari_stoc WHERE stare = 'activa'").get();
 
+    // Tot ce așteaptă marfa, cu butoanele lui, direct pe pagina de intrare în
+    // Depozit (Vali, 02.12.2026). Dacă lista nu se poate citi, pagina merge
+    // mai departe fără ea, cu legătura spre „De aprovizionat".
+    let asteaptaMarfa = "";
+    try {
+      asteaptaMarfa = `<div data-asteapta-pe-depozit>${sectiuneAsteapta(await aprovPePagina(ctx))}
+        <p style="font-size:13px;margin-top:6px"><a href="/depozit/aprovizionare">Pagina „De aprovizionat”</a>: comanda pentru stoc, cererile închise și materia primă cerută de producție.</p></div>`;
+    } catch (e) {
+      console.error("[depozit] lista de aprovizionat pe pagina de intrare:", e.message);
+    }
+
     const body = `
       ${subnavDepozit("/depozit", ctx.user)}
       <p style="max-width:760px;color:var(--text-muted)">
@@ -353,12 +377,15 @@ function register(router) {
           <div style="font-size:12px">${dePreluat.length ? '<a href="#de-preluat">vezi mai jos</a>' : "nimic de preluat"}</div></div>
         <div class="card"><div class="label">Comenzi deschise</div><div class="value">${comenzi.length}</div></div>
         <div class="card"><div class="label">Aprovizionări în lucru</div><div class="value">${Number(nrAprov.n || 0)}</div>
-          <div style="font-size:12px"><a href="/depozit/aprovizionare">vezi lista</a></div></div>
+          <div style="font-size:12px"><a href="#asteapta">vezi mai jos</a></div></div>
         <div class="card"><div class="label">Cereri materie primă</div><div class="value">${Number(nrMaterii.n || 0)}</div>
           <div style="font-size:12px"><a href="/depozit/aprovizionare#materii">de la producție</a></div></div>
         <div class="card"><div class="label">Rezervări active</div><div class="value">${Number(nrRezervari.n || 0)}</div></div>
       </div>
       ${tabelDePreluat(dePreluat, ctx.user)}
+      <p data-sari-la style="margin:10px 0"><a href="#asteapta">Așteaptă marfa</a> · <a href="#comenzi-deschise">Comenzi deschise (${comenzi.length})</a></p>
+      ${asteaptaMarfa}
+      <h2 id="comenzi-deschise" style="margin-top:22px">Comenzi deschise — ${comenzi.length}</h2>
       ${table(
         ["Nr.", "Client", "Cerut pe", "Status", "Acoperire stoc", "Livrare parțială", "Valoare", ""],
         comenzi.map((c) => [
@@ -416,7 +443,7 @@ function register(router) {
               ? '<span class="badge galben">parțial</span>'
               : '<span class="badge rosu">lipsă</span>';
       const rezervare = l.rezervare
-        ? `<div style="font-size:12px;color:var(--text-muted)">rezervat ${nr(l.rezervare.cantitate)} până la ${esc(String(l.rezervare.expira_la || "").slice(0, 16))}</div>`
+        ? `<div style="font-size:12px;color:var(--text-muted)" data-rezervat-pana>rezervat ${nr(l.rezervare.cantitate)} până la ${esc(RZC.panaLaText(l.rezervare.expira_la))}${l.rezervare.creata_de ? ", de " + esc(l.rezervare.creata_de) : ""}</div>`
         : "";
       // Ce s-a comandat deja pentru linia asta. Vali, 05.11.2026, cu poza
       // comenzii Sameday de 13 linii: „după ce apeși Comandă, să se schimbe
@@ -501,12 +528,14 @@ function register(router) {
                }
              </button>
            </form>
-           <form method="post" action="/depozit/comanda/${id}/rezerva" class="inline-form">
-             <button class="btn secondary" type="submit">Rezervă stocul ${REZERVARE_ORE} h</button>
-           </form>
-           <form method="post" action="/depozit/comanda/${id}/elibereaza" class="inline-form">
-             <button class="btn secondary" type="submit">Eliberează rezervarea</button>
-           </form>
+           ${RZC.formular({ comandaId: id, esc, activa: (linii.find((l) => l.rezervare) || { rezervare: null }).rezervare ? linii.find((l) => l.rezervare).rezervare.expira_la : null })}
+           ${
+             linii.some((l) => l.rezervare)
+               ? `<form method="post" action="/depozit/comanda/${id}/elibereaza" class="inline-form">
+                    <button class="btn secondary" type="submit" title="Marfa se întoarce în stocul liber">Eliberează rezervarea</button>
+                  </form>`
+               : ""
+           }
            <a class="btn secondary" href="/comenzi/${id}">Vezi comanda în CRM</a>
            ${
              aprov.some((a) => a.status === "refuzata")
@@ -686,15 +715,25 @@ function register(router) {
     redirect(ctx.res, `/depozit/comanda/${id}`);
   });
 
-  // Rezervare pe termen scurt. Nu mișcă stocul, doar îl scoate din „disponibil".
+  // Rezervarea, până la data aleasă de om (lib/rezervare-comanda.js). Nu
+  // mișcă paleții: scoate marfa din „disponibil" pentru toți ceilalți.
   router.post("/depozit/comanda/:id/rezerva", async (ctx) => {
     if (!poateDepozit(ctx.user) && !(ctx.user && ["admin", "vanzari", "financiar"].includes(ctx.user.rol))) {
       return redirect(ctx.res, "/depozit");
     }
     const id = parseInt(ctx.params.id, 10);
+    const inapoiLa = ctx.body && ctx.body.inapoi === "crm" ? `/comenzi/${id}` : `/depozit/comanda/${id}`;
+    // Pagina comenzii din Vânzări își are mesajele ei; ale rezervării vin pe chei separate.
+    const dinCrm = Boolean(ctx.body && ctx.body.inapoi === "crm");
+    const spune = (cheie, mesaj) => redirect(ctx.res, `${inapoiLa}?${dinCrm ? "rezervare_" + cheie : cheie}=${encodeURIComponent(mesaj)}`);
+    const cand = RZC.panaCand((ctx.body || {}).pana_la);
+    if (!cand.ok) return spune("eroare", cand.eroare);
+    const comandaRez = await db.prepare("SELECT status FROM comenzi WHERE id = ?").get(id).catch(() => null);
+    if (!comandaRez) return redirect(ctx.res, "/depozit");
+    if (["anulata", "livrata", "in_livrare"].includes(String(comandaRez.status))) return spune("eroare", "Comanda e anulată sau a plecat deja la client: nu mai are ce rezerva.");
     await db.prepare("UPDATE rezervari_stoc SET stare = 'inlocuita' WHERE comanda_id = ? AND stare = 'activa'").run(id);
     const { linii } = await potrivire(id);
-    const expira = peste(REZERVARE_ORE);
+    const expira = cand.expira;
     for (const l of linii) {
       if (l.acoperit <= 0.0001) continue;
       await db
@@ -704,13 +743,15 @@ function register(router) {
         )
         .run(id, l.id, l.produs_id, l.acoperit, acum(), expira, ctx.user ? ctx.user.nume : null);
     }
-    redirect(ctx.res, ctx.body && ctx.body.inapoi === "crm" ? `/comenzi/${id}` : `/depozit/comanda/${id}`);
+    const cate = linii.filter((l) => l.acoperit > 0.0001).length;
+    if (!cate) return spune("eroare", "Nimic din comanda asta nu e liber pe stoc acum, deci n-a fost ce rezerva.");
+    spune("ok", `Stoc rezervat până la ${RZC.ro(cand.zi)} inclusiv, pe ${cate} ${cate === 1 ? "produs" : "produse"}${cate < linii.length ? " (restul nu sunt pe stoc)" : ""}. Marfa a ieșit din stocul liber; se întoarce singură dacă eliberezi rezervarea, dacă trece data sau dacă se anulează comanda.`);
   });
 
   router.post("/depozit/comanda/:id/elibereaza", async (ctx) => {
     const id = parseInt(ctx.params.id, 10);
-    await db.prepare("UPDATE rezervari_stoc SET stare = 'eliberata' WHERE comanda_id = ? AND stare = 'activa'").run(id);
-    redirect(ctx.res, ctx.body && ctx.body.inapoi === "crm" ? `/comenzi/${id}` : `/depozit/comanda/${id}`);
+    const el = await db.prepare("UPDATE rezervari_stoc SET stare = 'eliberata' WHERE comanda_id = ? AND stare = 'activa'").run(id);
+    redirect(ctx.res, (ctx.body && ctx.body.inapoi === "crm" ? `/comenzi/${id}` : `/depozit/comanda/${id}`) + (el && el.changes ? `?${ctx.body && ctx.body.inapoi === "crm" ? "rezervare_ok" : "ok"}=` + encodeURIComponent("Rezervarea e eliberată: marfa s-a întors în stocul liber.") : ""));
   });
 
   // Cererea de aprovizionare: fie la un terț, fie la producție. Dacă e la
@@ -793,7 +834,11 @@ function register(router) {
   // deschisă mai veche ieșea de tot din pagină după a 300-a. Acum cererile
   // care așteaptă sunt sus, TOATE, cele mai grabnice întâi; cele închise stau
   // dedesubt, strânse, ultimele 200.
-  router.get("/depozit/aprovizionare", async (ctx) => {
+  // Cererile de aprovizionare, citite și puse pe rânduri o singură dată, pentru
+  // două pagini: „De aprovizionat" și pagina de intrare în Depozit (Vali,
+  // 02.12.2026: „toate astea să fie accesibile și în depozit, direct când apeși
+  // pe meniu sus").
+  async function aprovPePagina(ctx) {
     const SQL_APROV = `SELECT a.*, p.denumire AS produs, ${UMC.SQL_UM} AS unitate_masura, f.nume AS furnizor, c.numar AS comanda_numar,
                 cl.nume AS client, c.data_livrare_promisa, c.data_livrare_ceruta, c.status AS comanda_status
          FROM aprovizionari a
@@ -940,6 +985,41 @@ function register(router) {
       ];
     });
 
+    return { aprovDeschise, aprovInchise, materii, randuriA, randuriM, COLOANE_APROV };
+  }
+  // Bucata „Așteaptă marfa": titlul cu numărul, căutarea și tabelul cu butoane.
+  function sectiuneAsteapta(d) {
+    const { aprovDeschise, randuriA, COLOANE_APROV } = d;
+    return `
+      <h2 id="asteapta" data-aprov-deschise="${aprovDeschise.length}">Așteaptă marfa — ${aprovDeschise.length} ${aprovDeschise.length === 1 ? "cerere" : "cereri"}</h2>
+      <p style="max-width:760px;color:var(--text-muted);font-size:13px;margin-top:-4px">
+        Toate cererile care n-au intrat încă în stoc, cele cu termenul cel mai apropiat întâi (cele fără termen, chiar sus).
+        O cerere refuzată rămâne aici cât comanda ei încă n-are marfa.
+      </p>
+      <div class="toolbar"><input type="search" id="cauta-aprov" placeholder="Caută după produs, client, număr de comandă sau furnizor…" style="max-width:460px;width:100%"></div>
+      ${
+        aprovDeschise.length
+          ? `<div id="aprov-deschise">${table(COLOANE_APROV, randuriA.slice(0, aprovDeschise.length))}</div>`
+          : `<p style="color:var(--text-muted)" data-nimic-deschis>Nicio cerere în așteptare: tot ce s-a cerut a intrat în stoc sau a fost închis.</p>`
+      }
+      <script>
+        (function () {
+          var c = document.getElementById("cauta-aprov");
+          var cutie = document.getElementById("aprov-deschise");
+          if (!c || !cutie) return;
+          c.addEventListener("input", function () {
+            var t = c.value.toLowerCase().trim();
+            cutie.querySelectorAll("tbody tr").forEach(function (r) {
+              r.style.display = !t || r.textContent.toLowerCase().indexOf(t) !== -1 ? "" : "none";
+            });
+          });
+        })();
+      </script>`;
+  }
+
+  router.get("/depozit/aprovizionare", async (ctx) => {
+    const dateAprov = await aprovPePagina(ctx);
+    const { aprovDeschise, aprovInchise, randuriA, randuriM, COLOANE_APROV } = dateAprov;
     // Fără produsele parcate; cele cu cod vechi fără stoc poartă eticheta în denumire (lib/cod-vechi.js).
     const produse = (await require("../lib/cod-vechi").pentruAles(await db.prepare("SELECT id, denumire FROM produse WHERE activ = 1 ORDER BY denumire LIMIT 6000").all())).map((p) => Object.assign(p, { denumire: require("../lib/cod-vechi").cuEticheta(p.denumire, p) }));
     const furnizori = await db.prepare("SELECT id, nume FROM parteneri WHERE tip IN ('furnizor','ambele') ORDER BY nume LIMIT 2000").all();
@@ -979,34 +1059,11 @@ function register(router) {
       }
       ${ctx.query.eroare ? `<p class="badge rosu" style="display:inline-block;white-space:normal;max-width:720px;line-height:1.5">${esc(ctx.query.eroare)}</p>` : ""}
       ${ctx.query.ok ? `<p class="badge verde" style="display:inline-block;white-space:normal;max-width:720px;line-height:1.5">${esc(ctx.query.ok)}</p>` : ""}
-      <h2 id="asteapta" data-aprov-deschise="${aprovDeschise.length}">Așteaptă marfa — ${aprovDeschise.length} ${aprovDeschise.length === 1 ? "cerere" : "cereri"}</h2>
-      <p style="max-width:760px;color:var(--text-muted);font-size:13px;margin-top:-4px">
-        Toate cererile care n-au intrat încă în stoc, cele cu termenul cel mai apropiat întâi (cele fără termen, chiar sus).
-        O cerere refuzată rămâne aici cât comanda ei încă n-are marfa.
-      </p>
-      <div class="toolbar"><input type="search" id="cauta-aprov" placeholder="Caută după produs, client, număr de comandă sau furnizor…" style="max-width:460px;width:100%"></div>
-      ${
-        aprovDeschise.length
-          ? `<div id="aprov-deschise">${table(COLOANE_APROV, randuriA.slice(0, aprovDeschise.length))}</div>`
-          : `<p style="color:var(--text-muted)" data-nimic-deschis>Nicio cerere în așteptare: tot ce s-a cerut a intrat în stoc sau a fost închis.</p>`
-      }
+      ${sectiuneAsteapta(dateAprov)}
       <details style="margin-top:16px" data-aprov-inchise="${aprovInchise.length}">
         <summary style="cursor:pointer;font-weight:600">Închise — ultimele ${aprovInchise.length} (intrate în stoc, refuzate, anulate)</summary>
         ${table(COLOANE_APROV, randuriA.slice(aprovDeschise.length))}
       </details>
-      <script>
-        (function () {
-          var c = document.getElementById("cauta-aprov");
-          var cutie = document.getElementById("aprov-deschise");
-          if (!c || !cutie) return;
-          c.addEventListener("input", function () {
-            var t = c.value.toLowerCase().trim();
-            cutie.querySelectorAll("tbody tr").forEach(function (r) {
-              r.style.display = !t || r.textContent.toLowerCase().indexOf(t) !== -1 ? "" : "none";
-            });
-          });
-        })();
-      </script>
       <h2 id="materii">Materie primă cerută de producție</h2>
       ${table(["Produs / descriere", "Cantitate", "Cerut de", "Termen cerut", "Termen dat", "Status", ""], randuriM)}
     `;

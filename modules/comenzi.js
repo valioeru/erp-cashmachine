@@ -2286,9 +2286,11 @@ function register(router) {
           : `<p style="color:var(--text-muted);font-size:13px;margin-top:12px">Comanda așteaptă verificarea depozitului.</p>`
       }
       ${
-        rezervareActiva
-          ? `<p class="badge galben">Stoc rezervat până la ${esc(String(rezervareActiva.rezervare.expira_la || "").slice(0, 16))} — după aceea se eliberează singur.</p>`
-          : ""
+        (ctx.query.rezervare_eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.rezervare_eroare))}</div>` : "") +
+        (ctx.query.rezervare_ok ? `<div class="flash" role="status">${esc(String(ctx.query.rezervare_ok))}</div>` : "") +
+        (rezervareActiva
+          ? `<p class="badge galben" data-rezervat-pana>Stoc rezervat până la ${esc(require("../lib/rezervare-comanda").panaLaText(rezervareActiva.rezervare.expira_la))} inclusiv — după aceea se eliberează singur.</p>`
+          : "")
       }
       ${
         aprovizionari.length
@@ -2363,10 +2365,7 @@ function register(router) {
                  <input type="hidden" name="decizie" value="astept">
                  <button class="btn secondary" type="submit">Aștept comanda completă</button>
                </form>
-               <form method="post" action="/depozit/comanda/${comanda.id}/rezerva" class="inline-form">
-                 <input type="hidden" name="inapoi" value="crm">
-                 <button class="btn secondary" type="submit">Rezervă stocul 24 h</button>
-               </form>
+               ${require("../lib/rezervare-comanda").formular({ comandaId: comanda.id, inapoi: "crm", esc, activa: rezervareActiva ? rezervareActiva.rezervare.expira_la : null })}
                ${
                  rezervareActiva
                    ? `<form method="post" action="/depozit/comanda/${comanda.id}/elibereaza" class="inline-form">

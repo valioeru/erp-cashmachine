@@ -151,7 +151,7 @@ function celule(r, ctx, inapoi, poateRez, vedeTot, preturi) {
         .map((p) =>
           mic(
             `${esc(p.client)}: ${cu(p.cantitate, r.um)}${
-              p.comenzi.length ? " — " + p.comenzi.map((c) => linkDoc(user, `/comenzi/${c.comanda_id}`, c.numar)).join(", ") : ""
+              p.comenzi.length ? " — " + p.comenzi.map((c) => linkDoc(user, `/comenzi/${c.comanda_id}`, c.numar) + (c.rezervat_pana ? ` <span data-rezervat-comanda style="color:var(--warn,#b5760b)">(rezervat până la ${esc(require("../lib/rezervare-comanda").panaLaText(c.rezervat_pana))})</span>` : "")).join(", ") : ""
             }${p.facutPentru ? ` — făcut pentru el${p.productii.length ? " (producția " + p.productii.map(esc).join(", ") + ")" : ""}` : ""}`
           )
         )
