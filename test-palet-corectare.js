@@ -640,6 +640,8 @@ const coduri = (html) => (fara(html).match(new RegExp(`${PREFIX}-PAL-\\d+`, "g")
         const u = new URL(rt.request().url());
         if (u.pathname.endsWith("/style.css")) return rt.fulfill({ status: 200, contentType: "text/css", body: STIL });
         if (rt.request().method() === "POST") { trimise.push([u.pathname, rt.request().postData() || ""]); return rt.fulfill({ status: 200, contentType: "text/html", body: "<html><body>trimis</body></html>" }); }
+        // Întrebarea de fond a paginii după anunțuri pop-up (lib/anunturi.js) nu e o navigare.
+        if (u.pathname.startsWith("/anunturi/")) return rt.fulfill({ status: 200, contentType: "application/json", body: '{"anunturi":[]}' });
         cereri.push(u.pathname + u.search);
         const corp = (await cer("get", `/stocuri/ct-park/palet/${pBrowser.id}`, DEP, { query: Object.fromEntries(u.searchParams) })).corp;
         return rt.fulfill({ status: 200, contentType: "text/html", body: corp });
