@@ -154,13 +154,13 @@ function curata() {
     await p.keyboard.press("Escape");
     bine("Escape închide fereastra filtrului", !(await p.$(".filtru-pop")));
     await deschide("Status");
-    egal("la Status: doar statusurile clienților rămași", await valoriLista(), ["în producție=2", "livrată=1", "nouă=1"]);
-    await comuta("livrată");
+    egal("la Status: doar statusurile clienților rămași", await valoriLista(), ["în producție=2", "livrată · nefacturată=1", "nouă=1"]);
+    await comuta("livrată · nefacturată");
     await comuta("nouă");
     egal("Status doar „în producție” + fără Gama → 2 comenzi", (await vazute()).sort(), ["#98722", "TFT-3"].sort());
     await p.click(".filtru-pop .filtru-ok");
     await deschide("Status");
-    egal("redeschis, Status își arată și valorile debifate, cu câte rânduri au", await valoriLista(), ["în producție=2", "livrată=1", "nouă=1"]);
+    egal("redeschis, Status își arată și valorile debifate, cu câte rânduri au", await valoriLista(), ["în producție=2", "livrată · nefacturată=1", "nouă=1"]);
     await p.keyboard.press("Escape");
 
     console.log("\n4. Datele");
