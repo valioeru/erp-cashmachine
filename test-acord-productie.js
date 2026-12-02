@@ -131,6 +131,7 @@ const DEPOZIT = { id: 97924, nume: "Depozit Acord", rol: "depozit" };
 function curata() {
   for (const s of [
     `DELETE FROM comenzi_cereri_modificare WHERE comanda_id IN (${K1}, ${K2}, ${K3})`,
+    `DELETE FROM anunturi_utilizator WHERE utilizator_id BETWEEN 97921 AND 97924`,
     `DELETE FROM comenzi_istoric WHERE comanda_id IN (${K1}, ${K2}, ${K3})`,
     `DELETE FROM comenzi_productie WHERE comanda_id IN (${K1}, ${K2}, ${K3})`,
     `DELETE FROM comenzi_linii WHERE comanda_id IN (${K1}, ${K2}, ${K3})`,
@@ -212,6 +213,9 @@ const DATA_ORA = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
   const acord = ist.find((x) => x.ce === "Acordul producției");
   bine("…cu rândul acordului: cerută de cine și când, aprobată de cine și când", acord && /cerută de Agent Acord la \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(acord.vechi) && /aprobată de Productie Acord la \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(acord.nou), JSON.stringify(acord));
   bine("…și motivul celui care a cerut", ist.some((x) => x.ce === "Motivul modificării" && x.nou === "clientul a mărit comanda"));
+  // Pop-up-ul (lib/anunturi.js; Vali, 02.12.2026): cel care a cerut află pe loc.
+  const anunturiDe = (u) => q(`SELECT titlu, mesaj, legatura FROM anunturi_utilizator WHERE utilizator_id = ${u} ORDER BY id`);
+  egal("agentul care a cerut modificarea primește un anunț pop-up că a fost aprobată; producția, care a aprobat, nu", [anunturiDe(AGENT.id).map((x) => [x.titlu, x.legatura]), anunturiDe(PROD.id).length], [[["Comanda ACP-1: modificarea ta a fost aprobată de producție", `/comenzi/${K1}`]], 0]);
   r = await cer("post", `/comenzi/modificari/${z[0].id}/aproba`, PROD, { body: { inapoi: "productie" } });
   egal("o cerere închisă nu se aplică a doua oară", [liniiDe(K1), /deja aprobată/.test(decodeURIComponent(unde(r)))], [[[P1, 1500, 0.5], [P2, 10, 12]], true]);
   r = await cer("get", "/productie", PROD);
@@ -223,6 +227,7 @@ const DATA_ORA = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
   r = await cer("post", `/comenzi/modificari/${id2}/respinge`, PROD, { body: { inapoi: "comanda", raspuns: "folia e deja tăiată" } });
   z = cereriDe(K1);
   egal("respinsă cu motiv: comanda neschimbată, cu cine a respins și când", [z[1].stare, z[1].validat_de_nume, z[1].raspuns, DATA_ORA.test(z[1].validat_la), liniiDe(K1)], ["respinsa", "Productie Acord", "folia e deja tăiată", true, [[P1, 1500, 0.5], [P2, 10, 12]]]);
+  bine("…iar agentul primește anunțul pop-up cu motivul respingerii", anunturiDe(AGENT.id).length === 2 && anunturiDe(AGENT.id)[1].titlu === "Comanda ACP-1: modificarea ta a fost respinsă de producție" && /Motivul: folia e deja tăiată Comanda a rămas cum era\./.test(anunturiDe(AGENT.id)[1].mesaj), JSON.stringify(anunturiDe(AGENT.id)));
   bine("…și rămâne scris în istoricul comenzii", istoricDe(K1).some((x) => x.ce === "Acordul producției" && /respinsă: folia e deja tăiată/.test(x.nou) && x.utilizator_nume === "Productie Acord"));
   await cer("post", `/comenzi/${K1}/editare`, AGENT, { body: formular([[P1, 7000, 0.5], [P2, 10, 12]]) });
   const id3 = cereriDe(K1)[2].id;

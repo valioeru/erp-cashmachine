@@ -29,6 +29,10 @@
 //     rând ales sau scris de mână; pe placa furnizorului când are format fix.
 //   • ACCESUL: agenții de vânzări văd generatorul; fișa de trimis clientului
 //     nu arată prețul nostru de carton.
+//   • LISTA (tot Vali, 02.12.2026: „odată ce cineva a generat un anume model,
+//     rămâne în listă și poți și căuta acolo după o anume denumire; denumirile
+//     sunt libere"): orice cutie generată rămâne singură în listă, o singură
+//     dată; denumirea o schimbă oricine; se caută după ea.
 const path = require("path");
 const fs = require("fs");
 const Module = require("module");
@@ -322,15 +326,36 @@ function curata() {
   r = await cer("get", RUTA + "/fisa", agent, { query: { model: "0201", L: "300", W: "200", H: "150", carton: "B", cantitate: "1000", descriere: "pentru <b>client</b>" } });
   bine("fișa de trimis clientului: sigla, dimensiunile, desenul — și niciun preț", r.cod === 200 && r.corp.includes(SIGLA.NUME) && r.corp.includes("1.039 × 359 mm") && r.corp.includes("pentru &lt;b&gt;client&lt;/b&gt;") && !/EUR|lei|Preț|pret/i.test(r.corp.replace(/<svg[\s\S]*?<\/svg>/g, "")), r.cod);
 
-  r = await cer("post", RUTA + "/salveaza", agent, { body: { nume: "Gctest cutie client", parametri: "model=0201&L=300&W=200&H=150&carton=B&grosime=3&branding=1" } });
-  bine("cutia se salvează cu nume", /salvat=1/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM cutii_generate WHERE creat_de = ${AGENT} AND activa = 1`)) === 1, unde(r));
-  r = await cer("post", RUTA + "/salveaza", agent, { body: { nume: "", parametri: "model=0201&L=300&W=200&H=150" } });
-  bine("…fără nume, nu", /salvat=0/.test(unde(r)));
+  console.log("\n── Lista cutiilor generate ──────────────────────────────────");
+  // Tot ce s-a generat mai sus a rămas singur în listă, fără niciun „Salvează".
+  const cutii = () => q(`SELECT id, nume, rezumat, cheie, creat_de, activa FROM cutii_generate WHERE creat_de IN (${ADMIN}, ${AGENT}) AND activa = 1 ORDER BY id`);
+  let cc = cutii();
+  egal("fiecare cutie generată a intrat singură în listă, o singură dată: 0201 de 300×200×150 din carton B, cerută de trei ori, e un singur rând", [cc.length, cc.filter((x) => /^0201\|300\|200\|150\|3\|B\|/.test(x.cheie)).length, cc.map((x) => x.cheie.split("|").slice(0, 2).join(" ") + " " + x.cheie.split("|")[5]).sort()], [5, 1, ["0201 300 B", "0201 300 C", "0201 900 B", "0427 300 E", "telescopica 370 BC"]]);
+  egal("denumirea pornește de la descrierea liberă, când există, altfel de la cutie", [cc.find((x) => /^telescopica/.test(x.cheie)).nume, cc.find((x) => /^0201\|300\|200\|150\|3\|B\|0/.test(x.cheie)).nume], ["cutie telescopica 400x300x120 exterior, carton BC, cu logo", "Cutie cu clape 300×200×150, carton B"]);
+  bine("prețul și cantitatea unei oferte nu intră în legătura cutiei din listă", !q(`SELECT parametri FROM cutii_generate WHERE creat_de = ${AGENT}`).some((x) => /pret|cantitate|moneda/.test(x.parametri)));
+  egal("o cerere greșită sau fără dimensiuni nu lasă nimic în listă", cutii().length, 5);
+  await cer("get", RUTA, admin, { query: { model: "0201", L: "300", W: "200", H: "150", carton: "B", branding: "1" } });
+  egal("aceeași cutie cu branding e altă cutie; cerută de administrator, e tot în lista tuturor", [cutii().length, cutii().filter((x) => Number(x.creat_de) === ADMIN).length], [6, 1]);
+  const idCutie = Number(cc.find((x) => /^0201\|300\|200\|150\|3\|B\|0/.test(x.cheie)).id);
+  r = await cer("get", RUTA, agent, { query: { model: "0201", L: "300", W: "200", H: "150", carton: "B" } });
+  bine("pagina cutiei spune că e deja în listă și îi arată denumirea, de schimbat", r.corp.includes("Cutia era deja în lista de jos") && r.corp.includes(`action="${RUTA}/salvate/${idCutie}/nume"`) && r.corp.includes('value="Cutie cu clape 300×200×150, carton B"'));
+  r = await cer("post", `${RUTA}/salvate/${idCutie}/nume`, admin, { body: { nume: "Dr.Max — cutie expediție mare", inapoi: "model=0201&L=300&W=200&H=150&carton=B" } });
+  egal("denumirea e liberă și o schimbă oricine vede generatorul (aici, alt om decât cel care a generat-o)", [unul(`SELECT nume FROM cutii_generate WHERE id = ${idCutie}`), /salvat=1/.test(unde(r)), unde(r).includes("model=0201")], ["Dr.Max — cutie expediție mare", true, true]);
+  r = await cer("post", `${RUTA}/salvate/${idCutie}/nume`, agent, { body: { nume: "   ", cauta: "max" } });
+  egal("…dar nu o poate lăsa goală", [unul(`SELECT nume FROM cutii_generate WHERE id = ${idCutie}`), /cauta=max&salvat=0#cutii-generate$/.test(unde(r))], ["Dr.Max — cutie expediție mare", true]);
+  await cer("get", RUTA, agent, { query: { model: "0201", L: "300", W: "200", H: "150", carton: "B", descriere: "altă descriere" } });
+  egal("cutia cerută din nou își păstrează denumirea dată de om", unul(`SELECT nume FROM cutii_generate WHERE id = ${idCutie}`), "Dr.Max — cutie expediție mare");
   r = await cer("get", RUTA, admin);
-  const idCutie = Number(unul(`SELECT id FROM cutii_generate WHERE creat_de = ${AGENT} AND activa = 1`));
-  bine("lista de cutii salvate o arată tuturor, cu legătura care o redeschide", r.corp.includes("Gctest cutie client") && r.corp.includes("cu clape, 300×200×150 mm interior, carton B 3 mm, cu branding") && r.corp.includes("model=0201&amp;L=300"));
+  bine("lista o arată tuturor, cu denumirea, cutia (legătura o redeschide) și cine a generat-o", r.corp.includes("data-salvate") && r.corp.includes('value="Dr.Max — cutie expediție mare"') && r.corp.includes("cu clape, 300×200×150 mm interior, carton B 3 mm, fără branding") && r.corp.includes("model=0201&amp;L=300") && r.corp.includes("Gabriela Test") && r.corp.includes("data-cauta-cutii"));
+  const randuri = (h) => (h.match(/data-cutie="\d+"/g) || []).length;
+  r = await cer("get", RUTA, agent, { query: { cauta: "DR.MAX" } });
+  egal("căutarea după denumire, fără să conteze literele mari", [randuri(r.corp), r.corp.includes("Dr.Max — cutie expediție mare")], [1, true]);
+  r = await cer("get", RUTA, agent, { query: { cauta: "telescop" } });
+  egal("…după un cuvânt din denumire sau după felul cutiei", randuri(r.corp), 1);
+  r = await cer("get", RUTA, agent, { query: { cauta: "100%_nimic" } });
+  bine("…iar când nu găsește nimic, o spune (și semnele % și _ sunt căutate ca atare)", randuri(r.corp) === 0 && r.corp.includes("data-nimic-gasit"));
   await cer("post", `${RUTA}/salvate/${idCutie}/scoate`, { id: 999999, rol: "vanzari" });
-  egal("alt agent n-o poate scoate; al ei, da", [Number(unul(`SELECT activa FROM cutii_generate WHERE id = ${idCutie}`)), (await cer("post", `${RUTA}/salvate/${idCutie}/scoate`, agent), Number(unul(`SELECT activa FROM cutii_generate WHERE id = ${idCutie}`)))], [1, 0]);
+  egal("alt agent n-o poate scoate; cel care a generat-o, da", [Number(unul(`SELECT activa FROM cutii_generate WHERE id = ${idCutie}`)), (await cer("post", `${RUTA}/salvate/${idCutie}/scoate`, agent), Number(unul(`SELECT activa FROM cutii_generate WHERE id = ${idCutie}`)))], [1, 0]);
 
   await cer("post", `/parteneri/${FURN2}/preturi/${lista2}/scoate`, admin);
   r = await cer("get", RUTA, agent, { query: { model: "0201", L: "300", W: "200", H: "150", carton: "B" } });
