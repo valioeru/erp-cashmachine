@@ -7,6 +7,7 @@ const { send, redirect } = require("../lib/router");
 function paginaLogin(eroare, redirectTo) {
   const body = `
     <div class="form" style="max-width:360px;margin:60px auto">
+      <div data-sigla-login style="margin:0 0 16px">${require("../lib/sigla").logo({ culoare: "#000", inaltime: 44, atribute: 'style="display:block;max-width:100%;height:auto"' })}</div>
       <h1 style="margin-top:0">Autentificare</h1>
       ${eroare ? `<p style="color:var(--danger);font-size:14px">${esc(eroare)}</p>` : ""}
       <form method="post" action="/login" class="form" style="padding:0;border:none">
