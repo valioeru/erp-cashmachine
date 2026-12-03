@@ -58,6 +58,7 @@ require("./modules/rapoarte").register(router);
 require("./modules/comenzi-zi").register(router);
 require("./modules/raport-miscari-stoc").register(router);
 require("./modules/recuperare-iesiri").register(router);
+require("./modules/depozit-livrari").register(router);
 require("./modules/clienti-cheie").register(router);
 require("./modules/buget").register(router);
 require("./modules/balanta").register(router);
