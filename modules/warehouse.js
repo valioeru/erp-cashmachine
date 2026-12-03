@@ -383,7 +383,7 @@ function register(router) {
         <div class="card"><div class="label">Rezervări active</div><div class="value">${Number(nrRezervari.n || 0)}</div></div>
       </div>
       ${tabelDePreluat(dePreluat, ctx.user)}
-      <p data-sari-la style="margin:10px 0"><a href="#asteapta">Așteaptă marfa</a> · <a href="#comenzi-deschise">Comenzi deschise (${comenzi.length})</a></p>
+      <p data-sari-la style="margin:10px 0"><a href="#asteapta">Așteaptă marfa</a> · <a href="#comenzi-deschise">Comenzi deschise (${comenzi.length})</a> · <a href="/depozit/de-livrat" data-spre-de-livrat><strong>De livrat</strong> (lista simplă)</a></p>
       ${asteaptaMarfa}
       <h2 id="comenzi-deschise" style="margin-top:22px">Comenzi deschise — ${comenzi.length}</h2>
       ${table(

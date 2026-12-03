@@ -2195,6 +2195,9 @@ function register(router) {
               ? LL.randuri(comanda).map((r) => `<div><span style="color:var(--text-muted);font-size:12px">${esc(r.eticheta)}:</span> ${esc(r.valoare)}</div>`).join("")
               : `<span style="color:var(--text-muted)">nescris${potiModifica ? ` · <a href="/comenzi/${comanda.id}/editare">pune-l</a>` : ""}</span>`
           }</div>
+          <div data-indrumare-comanda><div class="k">De unde se livrează</div>${require("../lib/indrumare-comanda").formular(comanda, ctx.user, "")}${
+            ctx.query.eroare && !ctx.query.eroare_proforma ? `<div style="color:var(--danger);font-size:13px;margin-top:4px" role="alert">${esc(String(ctx.query.eroare))}</div>` : ""
+          }</div>
           <div data-upa-comanda><div class="k">Factura</div>${Number(comanda.upa) === 1 ? '<span class="badge albastru">unitate protejată (UPA)</span>' : "serie normală"}</div>
           <div><div class="k">Observații</div>${esc(comanda.observatii) || "—"}</div>
         </div>
