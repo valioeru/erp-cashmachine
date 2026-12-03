@@ -1945,6 +1945,7 @@ async function iesirePartiala(user, id, b) {
     .catch(() => ({ n: 0 }));
   const sarite = Number((maiVechi && maiVechi.n) || 0);
   const obs = String(b.observatii || "").trim() || null;
+  const motivPeste = String(b.peste_rand || "").trim() || obs;
   const azi = aziStr();
   const cine = user ? user.nume : null;
   const cost = Math.round(v.cost * 100) / 100;
@@ -1967,7 +1968,7 @@ async function iesirePartiala(user, id, b) {
       cine,
       cost > 0 ? cost : null,
       cost > 0 ? "preț pe palet" : "fără preț la intrare",
-      sarite ? `${sarite} ${sarite === 1 ? "palet mai vechi rămas" : "paleți mai vechi rămași"}${obs ? ": " + obs : " — fără motiv scris"}` : null,
+      sarite ? `${sarite} ${sarite === 1 ? "palet mai vechi rămas" : "paleți mai vechi rămași"}${motivPeste ? ": " + motivPeste : " — fără motiv scris"}` : null,
       v.paletGol ? 0 : 1,
       consum.motiv,
       consum.solicitant
@@ -2039,7 +2040,155 @@ async function iesirePartiala(user, id, b) {
       return { mesaj, avizEroare: e.message, comanda, paletGol: v.paletGol, iesireId };
     }
   }
-  return { mesaj, comanda: tacut ? comanda : null, paletGol: v.paletGol, iesireId };
+  return { mesaj, comanda: tacut ? comanda : null, paletGol: v.paletGol, iesireId, miscate: v.miscate, paletCod: p.cod };
+}
+
+// ---- Ieșirea pe o comandă, cu cantitatea scrisă pe fiecare palet -----------
+//
+// Vali, 03.12.2026, cu poza paginii de ieșire: „când selectezi comanda apar
+// filtrați doar paleții cu produse din comandă și poate lua parțial din palet
+// exact cantitatea din comandă, restul de palet rămâne cu mai puține produse
+// unde era".
+//
+// `ceSeIaPeComanda` face lista: paleții neieșiți care au produsele comenzii,
+// cei mai vechi întâi, cu propunerea de luat — cât mai e de scos pe comandă,
+// împărțit FIFO. `iesirePeComanda` scoate ce s-a scris, cu ieșirea parțială
+// obișnuită (paletul golit iese și eliberează locul; altfel rămâne pe loc cu
+// mai puțin), și face UN singur aviz pentru tot ce a plecat acum.
+const rot3 = (v) => Math.round(nr(v) * 1000) / 1000;
+
+async function ceSeIaPeComanda(comandaId) {
+  const IC = require("../lib/iesit-comanda");
+  const st = await IC.stare(nr(comandaId)).catch(() => null);
+  if (!st) return null;
+  // Toate liniile cu produs, nu doar cele ținute de regula „factura doar după
+  // ieșire": și comanda veche, deja „gata de livrare", își vede paleții. Cât
+  // mai e de scos = comandat − ieșit deja pe comandă.
+  const cerute = st.linii.filter((l) => nr(l.produs_id)).map((l) => ({ ...l, deScos: Math.max(0, rot3(nr(l.comandat) - nr(l.iesit))) }));
+  const ids = [...new Set(cerute.map((l) => nr(l.produs_id)).filter(Boolean))];
+  const randuri = ids.length
+    ? await db
+        .prepare(
+          `SELECT pl.id AS linie_id, pl.produs_id, pl.cantitate, pl.um, pl.lot, pl.pret_unitar,
+                  p.id AS palet_id, p.cod, p.data_intrare,
+                  COALESCE(pr.denumire, NULLIF(pl.produs_text, ''), p.produs_text) AS marfa
+             FROM ct_palet_linii pl JOIN ct_paleti p ON p.id = pl.palet_id
+             LEFT JOIN produse pr ON pr.id = pl.produs_id
+            WHERE p.data_iesire IS NULL AND pl.cantitate > 0 AND pl.produs_id IN (${ids.map(() => "?").join(",")})
+            ORDER BY COALESCE(pr.denumire, ''), p.data_intrare ASC, p.id ASC, pl.id ASC`
+        )
+        .all(...ids)
+    : [];
+  // Câtă marfă mai e de scos pe fiecare produs (mai multe linii cu același
+  // produs se adună), în unitatea de pe comandă.
+  const deScos = new Map();
+  for (const l of cerute) {
+    const k = nr(l.produs_id);
+    const x = deScos.get(k) || { rest: 0, um: l.um || "" };
+    x.rest = rot3(x.rest + nr(l.deScos));
+    deScos.set(k, x);
+  }
+  for (const r of randuri) {
+    const d = deScos.get(nr(r.produs_id));
+    const aceeasi = !d || !IC.um(d.um) || !IC.um(r.um) || IC.um(d.um) === IC.um(r.um);
+    r.altaUnitate = !aceeasi;
+    r.propus = 0;
+    if (d && aceeasi && d.rest > CPL.EPS) {
+      r.propus = rot3(Math.min(d.rest, nr(r.cantitate)));
+      d.rest = rot3(d.rest - r.propus);
+    }
+  }
+  const pePr = new Map();
+  for (const r of randuri) pePr.set(nr(r.produs_id), rot3((pePr.get(nr(r.produs_id)) || 0) + (r.altaUnitate ? 0 : nr(r.cantitate))));
+  return {
+    stare: st,
+    // Sus apar doar produsele care stau (sau au stat) în depozit — nu transportul.
+    linii: cerute.filter((l) => l.cere || pePr.has(nr(l.produs_id)) || nr(l.iesit) > CPL.EPS).map((l) => ({ ...l, peStoc: pePr.get(nr(l.produs_id)) || 0 })),
+    randuri,
+  };
+}
+
+async function iesirePeComanda(user, b) {
+  b = b || {};
+  const cid = nr(b.comanda_id);
+  if (!cid) return { eroare: "La destinația „Comandă” trebuie aleasă exact comanda." };
+  const comanda = await db
+    .prepare("SELECT c.id, c.numar, c.data, c.partener_id, p.nume AS client FROM comenzi c JOIN parteneri p ON p.id = c.partener_id WHERE c.id = ?")
+    .get(cid);
+  if (!comanda) return { eroare: "Comanda aleasă nu mai există." };
+  const ids = [...new Set([].concat(b.paleti || []).map((x) => nr(x)).filter(Boolean))];
+  if (!ids.length) return { eroare: "N-ai bifat niciun palet." };
+
+  // Întâi se verifică tot ce s-a scris; abia apoi se scoate — ca o greșeală pe
+  // al treilea palet să nu lase primii doi scoși și restul nu.
+  const plan = [];
+  for (const id of ids) {
+    const p = await db.prepare("SELECT id, cod, data_iesire FROM ct_paleti WHERE id = ?").get(id);
+    if (!p || p.data_iesire) return { eroare: `${p ? p.cod : "Paletul #" + id} a ieșit deja din depozit. Reîncarcă pagina și bifează din nou.` };
+    const linii = (await liniiPalet(id)).filter((l) => nr(l.cantitate) > CPL.EPS);
+    const corp = { destinatie: "comanda", comanda_id: cid, observatii: b.observatii, peste_rand: b.peste_rand, faraAviz: true };
+    let ceva = false;
+    for (const l of linii) {
+      const scris = String(b[`ia_${id}_${l.id}`] == null ? "" : b[`ia_${id}_${l.id}`]).trim().replace(",", ".");
+      if (!scris) continue;
+      const q = Number(scris);
+      if (!isFinite(q) || q < 0) return { eroare: `${p.cod}: „${scris}” nu e o cantitate. Scrie un număr.` };
+      if (q <= CPL.EPS) continue;
+      if (q > nr(l.cantitate) + CPL.EPS)
+        return { eroare: `${p.cod}: vrei să iei ${rot3(q).toLocaleString("ro-RO")} ${l.um || ""}, dar pe palet sunt ${nr(l.cantitate).toLocaleString("ro-RO")}. Nu se poate lua mai mult decât există.` };
+      corp["pleaca_" + l.id] = String(rot3(q));
+      corp["ramane_" + l.id] = String(rot3(nr(l.cantitate) - rot3(q)));
+      ceva = true;
+    }
+    // Bifat fără cantitate (de pildă cu „bifează tot”): paletul nu se atinge.
+    if (ceva) plan.push({ id, cod: p.cod, corp });
+  }
+  if (!plan.length) return { eroare: "Scrie cât iei de pe paleții bifați — fără cantitate nu iese nimic." };
+
+  const scoase = [];
+  const iesiriNoi = [];
+  const liniiAviz = [];
+  const mesaje = [];
+  let oprit = null;
+  for (const x of plan) {
+    const r = await iesirePartiala(user, x.id, x.corp);
+    if (r.eroare) { oprit = `${x.cod}: ${r.eroare}`; break; }
+    scoase.push(x.id);
+    if (r.iesireId) iesiriNoi.push(Number(r.iesireId));
+    mesaje.push(`${x.cod}: ${r.mesaj}`);
+    for (const m of r.miscate || []) liniiAviz.push({ ...m, palet: x.cod });
+  }
+  if (!scoase.length) return { eroare: oprit || "Nu s-a scos nimic." };
+
+  await require("../lib/iesit-comanda").dupaIesire(comanda.id, user);
+  const cine = user ? user.nume : null;
+  const mesaj = mesaje.join(" ") + (oprit ? ` Oprit la ${oprit}` : "");
+  try {
+    const pids = [...new Set(liniiAviz.map((m) => Number(m.produs_id)).filter(Boolean))];
+    const din = pids.length
+      ? await db.prepare(`SELECT id, denumire, COALESCE(NULLIF(TRIM(cod), ''), cod_generat) AS cod FROM produse WHERE id IN (${pids.map(() => "?").join(",")})`).all(...pids)
+      : [];
+    const catalog = new Map((din || []).map((x) => [Number(x.id), x]));
+    const aviz = await require("./avize").emite({
+      partenerId: comanda.partener_id,
+      comandaId: comanda.id,
+      comandaNumar: comanda.numar || null,
+      linii: liniiAviz.map((m) => {
+        const c = catalog.get(Number(m.produs_id));
+        return { produs_id: m.produs_id, denumire: c ? c.denumire : m.produs_text, cod: c ? c.cod : null, um: m.um, cantitate: m.pleaca, palet: m.palet };
+      }),
+      creatDe: cine,
+      creatDeId: user ? user.id : null,
+      sursa: "depozit",
+      observatii: String(b.observatii || "").trim() || null,
+    });
+    if (iesiriNoi.length)
+      await db.prepare(`UPDATE ct_iesiri SET aviz_id = ? WHERE id IN (${iesiriNoi.map(() => "?").join(",")})`).run(aviz.id, ...iesiriNoi);
+    return { scoase, comanda, aviz, mesaj, iesiri: iesiriNoi };
+  } catch (e) {
+    console.error("[ct-park] aviz la ieșirea pe comandă:", e.message);
+    return { scoase, comanda, avizEroare: e.message, mesaj, iesiri: iesiriNoi };
+  }
 }
 
 // ---- Prețul pus sau schimbat pe un palet din raft --------------------------
@@ -4547,6 +4696,74 @@ function register(router) {
 
     const comenzi = await comenziDeschise();
 
+    // Comanda aleasă: lista se strânge la paleții cu produsele ei, cu câmp de
+    // cantitate pe fiecare (Vali, 03.12.2026). „toti=1" arată iar tot depozitul.
+    const comandaAleasa = nr(ctx.query.comanda_id) || 0;
+    const destAleasa = String(ctx.query.destinatie || "");
+    const peComanda =
+      comandaAleasa && (destAleasa === "comanda" || !destAleasa) && String(ctx.query.toti || "") !== "1" && !cauta
+        ? await ceSeIaPeComanda(comandaAleasa)
+        : null;
+    const cant3 = (v) => rot3(v).toLocaleString("ro-RO", { maximumFractionDigits: 3 });
+    const blocPeComanda = peComanda
+      ? (() => {
+          const { linii, randuri } = peComanda;
+          const sus = linii.length
+            ? table(
+                ["Produs din comandă", "Comandat", "Ieșit deja", "De scos acum", "Pe stoc", "Iei acum"],
+                linii.map((l) => [
+                  esc(l.denumire),
+                  `${cant3(l.comandat)} ${esc(l.um)}`,
+                  cant3(l.iesit),
+                  l.deScos > CPL.EPS ? `<b>${cant3(l.deScos)}</b>` : '<span class="badge verde">a ieșit tot</span>',
+                  l.peStoc > CPL.EPS ? cant3(l.peStoc) : '<span class="badge rosu">nu e pe stoc</span>',
+                  `<b data-suma-produs="${nr(l.produs_id)}" data-de-scos="${rot3(l.deScos)}">0</b>`,
+                ])
+              )
+            : '<p style="color:var(--text-muted)">Comanda n-are produse care se scot din depozit.</p>';
+          const jos = randuri.length
+            ? table(
+                ['<input type="checkbox" id="bifa-toti">', "Palet", "Marfă", "Pe palet", "Iei pe comandă", "Rămâne pe palet", "Lot", "Adresă", "Intrată la", "Rând"],
+                (() => {
+                  const vazut = new Set();
+                  return randuri.map((r) => {
+                    const adr = ha.get(Number(r.palet_id)) || [];
+                    const k = String(r.marfa || "—").trim().toLowerCase();
+                    const prima = !vazut.has(k);
+                    vazut.add(k);
+                    const bifat = r.propus > CPL.EPS || preselectat === Number(r.palet_id);
+                    return [
+                      `<input type="checkbox" class="bifa-palet" name="paleti" value="${r.palet_id}" data-marfa="${esc(k)}"
+                              data-data="${esc(String(r.data_intrare || ""))}" data-cod="${esc(r.cod)}"${bifat ? " checked" : ""}>`,
+                      `<a href="/stocuri/ct-park/palet/${r.palet_id}">${esc(r.cod)}</a>`,
+                      esc(r.marfa || "—") + (r.altaUnitate ? ' <span class="badge galben" title="Pe palet marfa e în altă unitate decât pe comandă — scrie tu cantitatea">altă unitate</span>' : ""),
+                      `${cant3(r.cantitate)} ${esc(r.um || "")}`,
+                      `<input type="number" class="ia-cant" name="ia_${r.palet_id}_${r.linie_id}" value="${r.propus > CPL.EPS ? r.propus : ""}" min="0" max="${rot3(r.cantitate)}" step="any"
+                              data-pe-palet="${rot3(r.cantitate)}" data-produs="${nr(r.produs_id)}" data-palet="${r.palet_id}" style="width:110px" inputmode="decimal"> ${esc(r.um || "")}`,
+                      `<span data-ramane></span>`,
+                      esc(r.lot || "—"),
+                      adr.length ? `<code>${adr.map((a) => esc(a)).join(" + ")}</code>` : "—",
+                      esc(String(r.data_intrare || "").slice(0, 10)),
+                      prima ? '<span class="badge verde">primul la rând</span>' : '<span style="color:var(--text-muted);font-size:12px">după</span>',
+                    ];
+                  });
+                })()
+              )
+            : '<p style="color:var(--text-muted)" data-nimic-pe-stoc>Niciun palet din depozit nu are produsele acestei comenzi.</p>';
+          return `<div data-iesire-pe-comanda="${comandaAleasa}">
+            <input type="hidden" name="pe_comanda" value="1">
+            <p class="explic" style="max-width:820px">Vezi doar paleții cu produsele comenzii, cei mai vechi întâi. Cantitatea de luat e deja scrisă —
+              exact cât mai e de scos pe comandă. O poți schimba; ce nu iei <strong>rămâne pe palet, în același loc</strong>. Paletul iese din depozit doar dacă îl golești.
+              <a href="/stocuri/ct-park/iesire?destinatie=comanda&comanda_id=${comandaAleasa}&toti=1">Arată toți paleții din depozit</a></p>
+            ${sus}
+            <div style="height:10px"></div>
+            ${jos}
+          </div>`;
+        })()
+      : "";
+    const areLista = peComanda ? peComanda.randuri.length > 0 : paleti.length > 0;
+    const textButon = peComanda ? "Scoate marfa și fă avizul →" : "Scoate paleții și tipărește etichetele →";
+
     const body = `
       ${subtabs("/stocuri/ct-park/iesire", ctx.user)}
       ${ctx.query.eroare ? `<div class="flash flash-rosu">${esc(String(ctx.query.eroare))}</div>` : ""}
@@ -4576,7 +4793,7 @@ function register(router) {
           <div class="destinatii">
             ${DESTINATII.map(
               ([cheie, eticheta, explicatie]) => `<label class="destinatie">
-                <input type="radio" name="destinatie" value="${cheie}" required${String(ctx.query.destinatie || "") === cheie ? " checked" : ""}>
+                <input type="radio" name="destinatie" value="${cheie}" required${(String(ctx.query.destinatie || "") || (peComanda ? "comanda" : "")) === cheie ? " checked" : ""}>
                 <span><strong>${esc(eticheta)}</strong><br><span class="ajutor" style="margin:0">${esc(explicatie)}</span></span>
               </label>`
             ).join("")}
@@ -4585,7 +4802,7 @@ function register(router) {
 
         <label class="field" id="camp-comanda">
           <span>Care comandă</span>
-          <select name="comanda_id">
+          <select name="comanda_id" id="alege-comanda">
             <option value="">— alege comanda —</option>
             ${comenzi
               .map(
@@ -4616,11 +4833,11 @@ function register(router) {
           // să scrolezi toată lista și să fie tocmai jos"). Lângă el, câți
           // paleți sunt bifați. Motivul pentru „peste rând" apare tot aici:
           // e obligatoriu, iar jos, sub 250 de paleți, nu l-ar vedea nimeni.
-          paleti.length
+          areLista
             ? `<div class="bara-iesire" id="bara-iesire">
                  <div class="bara-iesire-rand">
                    <span id="cati-bifati" class="cati-bifati">niciun palet bifat — bifează în listă paleții care pleacă</span>
-                   <button class="btn" type="submit" id="scoate-sus" disabled>Scoate paleții și tipărește etichetele →</button>
+                   <button class="btn" type="submit" id="scoate-sus" disabled>${textButon}</button>
                  </div>
                  <label class="field" id="camp-peste-rand" style="display:none;border-left:3px solid var(--warn);padding-left:10px;margin:0">
                    <span>De ce scoți peste rând</span>
@@ -4642,7 +4859,9 @@ function register(router) {
         }
 
         ${
-          paleti.length
+          peComanda
+            ? blocPeComanda
+            : paleti.length
             ? table(
                 ['<input type="checkbox" id="bifa-toti">', "Palet", "Marfă", "Cantitate", "Lot", "Adresă", "Intrată la", "Cost", "Rând"],
                 paleti.map((p) => {
@@ -4670,7 +4889,7 @@ function register(router) {
         }
 
         <div class="form-actions">
-          <button class="btn" type="submit"${paleti.length ? "" : " disabled"}>Scoate paleții și tipărește etichetele →</button>
+          <button class="btn" type="submit"${areLista ? "" : " disabled"}>${textButon}</button>
           <a class="btn secondary" href="/stocuri/ct-park">Renunță</a>
         </div>
       </form>
@@ -4763,6 +4982,63 @@ function register(router) {
         }
         for (var i = 0; i < radio.length; i++) radio[i].addEventListener("change", comuta);
         comuta();
+
+        // Ieșirea pe comandă: alegi comanda și lista se strânge la paleții cu
+        // produsele ei; pe fiecare scrii cât iei, restul rămâne pe palet.
+        var peComanda = document.querySelector("[data-iesire-pe-comanda]");
+        var alege = document.getElementById("alege-comanda");
+        function destinatiaAleasa() {
+          for (var i = 0; i < radio.length; i++) if (radio[i].checked) return radio[i].value;
+          return "";
+        }
+        if (alege) alege.addEventListener("change", function () {
+          if (destinatiaAleasa() !== "comanda") return;
+          location.href = "/stocuri/ct-park/iesire?destinatie=comanda" + (alege.value ? "&comanda_id=" + encodeURIComponent(alege.value) : "");
+        });
+        if (peComanda) {
+          // Altă destinație decât „Comandă": înapoi la lista întreagă.
+          for (var i = 0; i < radio.length; i++) radio[i].addEventListener("change", function () {
+            var d = destinatiaAleasa();
+            if (d && d !== "comanda") location.href = "/stocuri/ct-park/iesire?destinatie=" + encodeURIComponent(d);
+          });
+          var campuri = peComanda.querySelectorAll(".ia-cant");
+          var scrie = function (v) { return (Math.round(v * 1000) / 1000).toLocaleString("ro-RO", { maximumFractionDigits: 3 }); };
+          var socoteala = function () {
+            var sume = {};
+            for (var i = 0; i < campuri.length; i++) {
+              var c = campuri[i], rand = c.closest("tr");
+              var bifa = rand ? rand.querySelector(".bifa-palet") : null;
+              var pe = Number(c.dataset.pePalet) || 0;
+              var v = Number(String(c.value).replace(",", ".")) || 0;
+              var ia = bifa && bifa.checked ? v : 0;
+              var r = rand ? rand.querySelector("[data-ramane]") : null;
+              if (r) {
+                if (v > pe + 0.0001) { r.textContent = "prea mult — pe palet sunt " + scrie(pe); r.style.color = "var(--danger)"; }
+                else if (ia <= 0) { r.textContent = scrie(pe) + " (nu se atinge)"; r.style.color = "var(--text-muted)"; }
+                else if (pe - ia <= 0.0001) { r.textContent = "0 — paletul iese, locul se eliberează"; r.style.color = ""; }
+                else { r.textContent = scrie(pe - ia) + " — rămâne pe loc"; r.style.color = ""; }
+              }
+              sume[c.dataset.produs] = (sume[c.dataset.produs] || 0) + ia;
+            }
+            var s = peComanda.querySelectorAll("[data-suma-produs]");
+            for (var j = 0; j < s.length; j++) {
+              var cat = sume[s[j].dataset.sumaProdus] || 0, de = Number(s[j].dataset.deScos) || 0;
+              s[j].textContent = scrie(cat) + (cat > de + 0.0001 ? " — peste comandă cu " + scrie(cat - de) : cat < de - 0.0001 && cat > 0 ? " — mai rămân " + scrie(de - cat) : "");
+              s[j].style.color = cat > de + 0.0001 ? "var(--danger)" : "";
+            }
+          };
+          for (var i = 0; i < campuri.length; i++) {
+            campuri[i].addEventListener("input", function () {
+              // Scrii o cantitate: paletul se bifează singur.
+              var rand = this.closest("tr"), bifa = rand ? rand.querySelector(".bifa-palet") : null;
+              if (bifa && Number(this.value) > 0 && !bifa.checked) { bifa.checked = true; peste(); }
+              socoteala();
+            });
+          }
+          for (var i = 0; i < bifePalet.length; i++) bifePalet[i].addEventListener("change", socoteala);
+          if (toti) toti.addEventListener("change", socoteala);
+          socoteala();
+        }
       })();
       </script>
     `;
@@ -4770,7 +5046,16 @@ function register(router) {
   });
 
   router.post("/stocuri/ct-park/iesire", async (ctx) => {
-    const r = await iesireIntreaga(ctx.user, ctx.body);
+    const b = ctx.body || {};
+    // Pe comandă, cu cantitatea scrisă pe fiecare palet (lista filtrată).
+    if (String(b.pe_comanda || "") === "1" && String(b.destinatie || "") === "comanda") {
+      const x = await iesirePeComanda(ctx.user, b);
+      const inapoiPeComanda = `/stocuri/ct-park/iesire?destinatie=comanda&comanda_id=${nr(b.comanda_id) || ""}`;
+      if (x.eroare) return redirect(ctx.res, inapoiPeComanda + "&eroare=" + encodeURIComponent(x.eroare));
+      if (x.aviz) return redirect(ctx.res, `/stocuri/ct-park/aviz/${x.aviz.id}?paleti=${x.scoase.join(",")}&mesaj=${encodeURIComponent(x.mesaj)}`);
+      return redirect(ctx.res, inapoiPeComanda + "&eroare=" + encodeURIComponent(`Marfa a ieșit (${x.mesaj}), dar avizul nu s-a putut emite: ${x.avizEroare}`));
+    }
+    const r = await iesireIntreaga(ctx.user, b);
     if (r.eroare) return redirect(ctx.res, "/stocuri/ct-park/iesire?eroare=" + encodeURIComponent(r.eroare));
     if (r.aviz) return redirect(ctx.res, `/stocuri/ct-park/aviz/${r.aviz.id}?paleti=${r.scoase.join(",")}`);
     if (r.avizEroare) {
@@ -6734,6 +7019,8 @@ module.exports = {
   // ieșire, același rând de recepție, aceleași destinații ca în pagini.
   iesireIntreaga,
   iesirePartiala,
+  iesirePeComanda,
+  ceSeIaPeComanda,
   consumIntern,
   dinReceptie,
   liniiPalet,
