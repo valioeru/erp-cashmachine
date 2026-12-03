@@ -1019,7 +1019,16 @@ function register(router) {
                <a class="btn secondary small" href="/facturi/${factura.id}/tipar" target="_blank">Tipărește</a>
                <a class="btn secondary small" href="/facturi/${factura.id}/tipar?pdf=1" target="_blank" data-pdf-erp>Salvează PDF</a>
                ${pdfDinSmartbill(factura) ? `<a class="btn secondary small" href="/facturi/${factura.id}/pdf" target="_blank">Descarcă PDF-ul din SmartBill</a>` : ""}
-             </div>`
+               ${
+                 // Trimiterea către client, de pe emailul celui care apasă
+                 // (Vali, 03.12.2026; lib/factura-email.js). Doar factura
+                 // emisă, cu PDF fiscal — ciorna n-are ce căuta la client.
+                 pdfDinSmartbill(factura) && !["ciorna", "anulata"].includes(String(factura.status))
+                   ? `<a class="btn small" href="/facturi/${factura.id}/trimite" data-trimite-clientului>Trimite clientului pe email</a>`
+                   : ""
+               }
+             </div>
+             ${factura.trimisa_client_la ? `<p data-trimisa-clientului style="font-size:13px;color:var(--text-muted);margin:-4px 0 10px">Trimisă clientului pe ${esc(String(factura.trimisa_client_la).slice(0, 16))}${factura.trimisa_client_de ? " de " + esc(factura.trimisa_client_de) : ""}, la ${esc(factura.trimisa_client_catre || "")}.</p>` : ""}`
           : ""
       }
       ${ctx.query.mesaj ? `<p style="color:var(--text-muted)">${esc(ctx.query.mesaj)}</p>` : ""}
@@ -1310,6 +1319,91 @@ function register(router) {
       console.error("[facturi] PDF din SmartBill:", e.message);
       return inapoi("PDF-ul din SmartBill n-a putut fi adus acum (" + e.message + "). Asta e foaia din ERP.");
     }
+  });
+
+  // ---- Factura către client, pe email (lib/factura-email.js) ----------------
+  // O trimite cine o poate vedea: facturarea sau agentul clientului. Pleacă din
+  // căsuța celui care apasă, cu PDF-ul fiscal din SmartBill atașat.
+  const FE = require("../lib/factura-email");
+  async function dateDeTrimis(factura, user) {
+    const linii = await db.prepare("SELECT cantitate, pret_unitar, cota_tva FROM facturi_linii WHERE factura_id = ?").all(factura.id);
+    const firma = factura.firma_id ? await db.prepare("SELECT nume FROM firme WHERE id = ?").get(factura.firma_id).catch(() => null) : null;
+    const contacte = await db
+      .prepare("SELECT nume, functie, email FROM mk_contacte WHERE partener_id = ? AND activ = 1 AND COALESCE(email, '') <> '' ORDER BY id")
+      .all(factura.partener_id)
+      .catch(() => []);
+    const om = (await db.prepare("SELECT * FROM utilizatori WHERE id = ?").get(user.id).catch(() => null)) || user;
+    const emitent = firma && /warehouse/i.test(String(firma.nume)) ? "Warehouse All SRL" : "Cash Machine SRL";
+    return {
+      om,
+      adrese: FE.adrese({ email: factura.p_email }, contacte),
+      propunere: FE.propunere({ factura, total: calcTotals(linii).total, moneda: String(factura.moneda || "RON").toUpperCase() === "RON" ? "lei" : factura.moneda, firma: emitent, agent: om, contact: factura.persoana_contact }),
+    };
+  }
+  const poateFiTrimisa = (f) => Boolean(pdfDinSmartbill(f)) && !["ciorna", "anulata"].includes(String(f.status));
+
+  router.get("/facturi/:id/trimite", async (ctx) => {
+    const factura = await facturaDeVazut(ctx);
+    if (!factura) return;
+    if (!poateFiTrimisa(factura)) return redirect(ctx.res, `/facturi/${factura.id}?mesaj=` + encodeURIComponent("Se trimite clientului doar factura emisă, care are PDF în SmartBill."));
+    const d = await dateDeTrimis(factura, ctx.user);
+    const q = ctx.query || {};
+    const deLa = String(d.om.email_expeditor || d.om.email || "").trim();
+    const body = `
+      <div class="toolbar"><a href="/facturi/${factura.id}" class="btn secondary small">← Factura ${esc(FE.numeFactura(factura))}</a></div>
+      ${q.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</div>` : ""}
+      <p style="max-width:760px;color:var(--text-muted)">Emailul pleacă de pe adresa ta${deLa ? ` (<b>${esc(deLa)}</b>)` : ""} și rămâne în Trimise la tine. Factura se atașează singură, ca PDF — cel fiscal, din SmartBill.</p>
+      <form class="form" method="post" action="/facturi/${factura.id}/trimite" style="max-width:760px" data-formular-trimite-factura>
+        <div class="field"><span>Către — ${esc(factura.partener_nume)}</span>
+          ${
+            d.adrese.length
+              ? d.adrese.map((a, i) => `<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:2px 0"><input type="checkbox" name="catre[]" value="${esc(a.adresa)}" style="width:auto"${i === 0 ? " checked" : ""}> <b>${esc(a.adresa)}</b>${a.cine ? ` <span style="color:var(--text-muted);font-size:13px">— ${esc(a.cine)}</span>` : ""}</label>`).join("")
+              : `<p style="color:var(--danger);margin:2px 0" data-fara-adrese>Clientul n-are nicio adresă de email pe fișă. Scrie una mai jos (și pune-o pe <a href="/parteneri/${factura.partener_id}">fișa clientului</a>, ca să rămână).</p>`
+          }
+        </div>
+        <label class="field"><span>Altă adresă (opțional; mai multe, despărțite prin virgulă)</span><input name="catre_text" type="text" autocomplete="off" placeholder="nume@firma.ro" value="${esc(String(q.catre_text || ""))}"></label>
+        <label class="field"><span>Subiect</span><input name="subiect" required maxlength="200" value="${esc(d.propunere.subiect)}"></label>
+        <label class="field"><span>Text</span><textarea name="corp" rows="13" required>${esc(d.propunere.corp)}</textarea></label>
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 10px">Atașat: <a href="/facturi/${factura.id}/pdf" target="_blank">${esc(FE.numeFisier(factura))}</a></p>
+        <div class="form-actions"><button class="btn" type="submit">Trimite factura</button> <a class="btn secondary" href="/facturi/${factura.id}">Renunță</a></div>
+      </form>`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: `Trimite factura ${FE.numeFactura(factura)}`, active: poateAccesa(ctx.user, "/facturi") ? "/facturi" : "/crm", body }));
+  });
+
+  router.post("/facturi/:id/trimite", async (ctx) => {
+    const factura = await facturaDeVazut(ctx);
+    if (!factura) return;
+    const b = ctx.body || {};
+    const inapoi = (t) => redirect(ctx.res, `/facturi/${factura.id}/trimite?eroare=${encodeURIComponent(t)}&catre_text=${encodeURIComponent(String(b.catre_text || "").slice(0, 300))}`);
+    if (!poateFiTrimisa(factura)) return redirect(ctx.res, `/facturi/${factura.id}?mesaj=` + encodeURIComponent("Se trimite clientului doar factura emisă, care are PDF în SmartBill."));
+    const catre = FE.destinatari(asArray(b["catre[]"]).concat(asArray(b.catre)), b.catre_text);
+    if (!catre.length) return inapoi("Alege sau scrie măcar o adresă de email.");
+    if (catre.length > 8) return inapoi("Cel mult 8 adrese la o trimitere.");
+    const subiect = String(b.subiect || "").trim().slice(0, 200);
+    const corp = String(b.corp || "").trim();
+    if (!subiect || !corp) return inapoi("Subiectul și textul nu pot fi goale.");
+    const om = (await db.prepare("SELECT * FROM utilizatori WHERE id = ?").get(ctx.user.id).catch(() => null)) || ctx.user;
+    const sb = pdfDinSmartbill(factura);
+    let pdf;
+    try {
+      pdf = await smartbill.descarcaPdf(sb.serie, sb.numar);
+    } catch (e) {
+      return inapoi("PDF-ul facturii n-a putut fi adus din SmartBill acum (" + e.message + "). Nu s-a trimis nimic — încearcă din nou.");
+    }
+    let dus;
+    try {
+      dus = await require("../lib/mail").trimiteDeLa(om, { catre, subiect, corp, atasamente: [{ nume: FE.numeFisier(factura), mime: "application/pdf", continut: pdf }] });
+    } catch (e) {
+      return inapoi("Emailul n-a plecat: " + e.message);
+    }
+    const acum = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Bucharest" }).slice(0, 19);
+    await db.prepare("UPDATE facturi SET trimisa_client_la = ?, trimisa_client_catre = ?, trimisa_client_de = ? WHERE id = ?").run(acum, catre.join(", ").slice(0, 400), ctx.user.nume || null, factura.id).catch((e) => console.error("[facturi] trimisă clientului:", e.message));
+    await db
+      .prepare("INSERT INTO interactiuni (partener_id, utilizator_id, tip, subiect, descriere) VALUES (?, ?, 'email', ?, ?)")
+      .run(factura.partener_id, ctx.user.id, subiect, `Factura ${FE.numeFactura(factura)} trimisă pe email la ${catre.join(", ")}${dus && dus.expeditor ? ", de pe " + dus.expeditor : ""}.`)
+      .catch(() => null);
+    console.log(`[facturi] ${FE.numeFactura(factura)} trimisă clientului la ${catre.length} adrese de ${ctx.user.nume || "?"}`);
+    redirect(ctx.res, `/facturi/${factura.id}?mesaj=` + encodeURIComponent(`Factura a plecat pe email la ${catre.join(", ")}${dus && dus.expeditor ? ", de pe " + dus.expeditor : ""}.`));
   });
 
   // Firma care emite factura: doar pe ciornă, doar cine facturează, și doar
