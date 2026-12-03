@@ -3391,6 +3391,9 @@ function register(router) {
       .prepare("INSERT INTO interactiuni (partener_id, tip, subiect, descriere, utilizator_id) VALUES (?, 'comanda', ?, ?, ?)")
       .run(comanda.partener_id, `Factură ciornă din comanda ${comanda.numar || "#" + comanda.id}`, "Așteaptă validare pe modulul de facturare.", ctx.user.id);
 
+    // Cine validează facturile află pe loc că are una nouă (Vali, 03.12.2026:
+    // „Gabi să primească și ea pop-up când are facturi noi de aprobat").
+    await require("../lib/anunturi").facturaDeValidat({ facturaId, user: ctx.user });
     redirect(ctx.res, `/facturi/${facturaId}`);
   });
 
@@ -3588,6 +3591,9 @@ function register(router) {
         "Factură ciornă, așteaptă validare. Restul comenzii rămâne deschis.",
         ctx.user.id
       );
+    // Cine validează facturile află pe loc că are una nouă (Vali, 03.12.2026:
+    // „Gabi să primească și ea pop-up când are facturi noi de aprobat").
+    await require("../lib/anunturi").facturaDeValidat({ facturaId, user: ctx.user });
     redirect(ctx.res, `/facturi/${facturaId}`);
   });
 
