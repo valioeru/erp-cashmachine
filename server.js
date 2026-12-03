@@ -228,7 +228,7 @@ function paginaFaraAcces(user) {
   <link rel="stylesheet" href="/style.css"></head><body><main class="content" style="max-width:520px;margin:60px auto;text-align:center">
   <h1>Nu ai acces la această secțiune</h1>
   <p>Contul tău (rol: ${user.rol}) nu are voie să vadă această pagină. Dacă ar trebui să ai acces, cere unui administrator să-ți schimbe rolul din „Utilizatori”.</p>
-  <a href="/" class="btn">Înapoi la Dashboard</a></main></body></html>`;
+  <a href="${auth.paginaDeStart(user)}" class="btn">Înapoi la pagina mea</a></main></body></html>`;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -266,6 +266,15 @@ const server = http.createServer(async (req, res) => {
     if (user.rol === "vanzari" && curat === "/" && !auth.poateAccesa(user, "/")) {
       res.writeHead(302, { Location: "/crm/birou" });
       return res.end();
+    }
+    // La fel pentru oricine n-are Dashboardul (depozit, producție…): după
+    // parolă intră direct în secțiunea lui, nu pe „Nu ai acces”.
+    if (curat === "/" && !auth.poateAccesa(user, "/")) {
+      const start = auth.paginaDeStart(user);
+      if (start && start !== "/") {
+        res.writeHead(302, { Location: start });
+        return res.end();
+      }
     }
     if (!auth.poateAccesa(user, curat)) {
       res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
