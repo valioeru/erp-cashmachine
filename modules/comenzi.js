@@ -1492,7 +1492,12 @@ function register(router) {
     }
     const celulaStatus = (c) => {
       const r = liniiPeComanda.has(Number(c.id)) ? SL.rezumat(liniiPeComanda.get(Number(c.id)), c) : "";
-      return stari.etichetaComenzii(c) + (r ? `<div class="mic" data-status-produse style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(r)}</div>` : "");
+      // De unde se livrează, cum a hotărât administratorul (lib/indrumare-comanda.js) —
+      // doar cât comanda e încă deschisă.
+      const IND = require("../lib/indrumare-comanda");
+      const spre = IND.varianta(c.indrumare) && !["anulata", "livrata", "facturata", "in_livrare", "livrata_partial"].includes(String(c.status))
+        ? `<div data-indrumare-lista="${IND.varianta(c.indrumare)}" style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(IND.VARIANTE[IND.varianta(c.indrumare)].text)}</div>` : "";
+      return stari.etichetaComenzii(c) + spre + (r ? `<div class="mic" data-status-produse style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(r)}</div>` : "");
     };
     // Marja fiecărei comenzi, cu vorba ei (Vali, 18.11.2026; lib/marja-comanda.js).
     // Dacă liniile nu se pot citi, lista merge mai departe fără coloana asta.
