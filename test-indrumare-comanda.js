@@ -126,6 +126,7 @@ const poimaine = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10)
 function curata() {
   q(`DELETE FROM anunturi_utilizator WHERE utilizator_id IN (99511, 99512, 99513)`);
   q(`DELETE FROM comenzi_istoric WHERE comanda_id IN (${KS})`);
+  q(`DELETE FROM interactiuni WHERE partener_id = ${P}`);
   q(`DELETE FROM aprovizionari WHERE comanda_id IN (${KS})`);
   q(`DELETE FROM rezervari_stoc WHERE comanda_id IN (${KS})`);
   q(`DELETE FROM ct_iesiri_linii WHERE iesire_id IN (SELECT i.id FROM ct_iesiri i JOIN ct_paleti p ON p.id = i.palet_id WHERE p.cod LIKE 'INT-%')`);
@@ -176,6 +177,7 @@ function curata() {
   r = await cer("post", `/comenzi/${K1}/indrumare`, ADMIN, { body: { indrumare: "depozit", inapoi: "/depozit/de-livrat#de-indrumat" } });
   egal("spre depozit: se scrie cine și când, nu se cere nimic producției, iar adminul se întoarce în listă", [ind(K1), unul(`SELECT indrumare_de FROM comenzi WHERE id = ${K1}`), cereri(K1).length, unde(r).startsWith("/depozit/de-livrat?ok=")], ["depozit", "Intest Admin", 0, true]);
   egal("…și rămâne în istoricul comenzii", q(`SELECT ce, vechi, nou FROM comenzi_istoric WHERE comanda_id = ${K1}`).map((x) => [x.ce, x.vechi, x.nou]), [["De unde se livrează", "nehotărât", "spre depozit"]]);
+  egal("…iar statusul urmează hotărârea: marfa e pe stoc, deci comanda e „în stoc depozit”, nu „nouă”", unul(`SELECT status FROM comenzi WHERE id = ${K1}`), "in_stoc_depozit");
   r = await cer("get", "/depozit/de-livrat", DEPOZIT);
   bine("depozitul o vede: 40 de scos, paletul vechi întâi, cu legătura de ieșire pe comandă", r.corp.includes(`data-comanda-de-livrat="${K1}"`) && r.corp.includes("<b>40</b>") && r.corp.indexOf("INT-PAL-VECHI") < r.corp.indexOf("INT-PAL-NOU") && r.corp.includes(`/stocuri/ct-park/iesire?destinatie=comanda&comanda_id=${K1}&palet=${p1}`) && r.corp.includes("data-scoate-marfa"), r.corp.slice(r.corp.indexOf("data-comanda-de-livrat"), r.corp.indexOf("data-comanda-de-livrat") + 900));
   r = await cer("get", "/depozit/de-livrat", AGENT);
@@ -185,6 +187,7 @@ function curata() {
   egal("spre producție fără termen (comanda n-are dată): nu se scrie nimic", [ind(K3), cereri(K3).length, /eroare=/.test(unde(r))], ["-", 0, true]);
   r = await cer("post", `/comenzi/${K3}/indrumare`, ADMIN, { body: { indrumare: "productie", termen: poimaine } });
   egal("cu termen scris lângă buton: o cerere către producție pe linie, cu termenul", [ind(K3), cereri(K3).map((x) => [Number(x.cantitate), x.sursa, x.status, String(x.termen_cerut).slice(0, 10)])], ["productie", [[7, "productie", "ceruta", poimaine]]]);
+  egal("…iar comanda trimisă spre producție apare „în producție”", unul(`SELECT status FROM comenzi WHERE id = ${K3}`), "in_productie");
   await cer("post", `/comenzi/${K3}/indrumare`, ADMIN, { body: { indrumare: "productie", termen: poimaine } });
   egal("a doua apăsare nu cere marfa a doua oară", cereri(K3).length, 1);
   r = await cer("get", "/depozit/de-livrat", DEPOZIT);
@@ -197,6 +200,7 @@ function curata() {
   r = await cer("post", `/comenzi/${K2}/indrumare`, ADMIN, { body: { indrumare: "mixt" } });
   const c2 = cereri(K2);
   egal("mixt: folia are 130 pe stoc, din care 40 nu sunt ținute pentru altă comandă — se cere doar ce lipsește; banda (nimic pe stoc liber) se cere toată", [ind(K2), c2.length, c2.every((x) => x.sursa === "productie"), c2.reduce((s, x) => s + Number(x.cantitate), 0) <= 510, c2.reduce((s, x) => s + Number(x.cantitate), 0) >= 370], ["mixt", 2, true, true, true]);
+  egal("…și comanda mixtă, cu marfă cerută producției, e „în producție”", unul(`SELECT status FROM comenzi WHERE id = ${K2}`), "in_productie");
   r = await cer("get", "/depozit/de-livrat", DEPOZIT);
   bine("comanda mixtă e la depozit de la început, cu semnul că restul e în producție", r.corp.includes(`data-comanda-de-livrat="${K2}"`) && r.corp.includes("2 în producție"));
 
@@ -212,6 +216,10 @@ function curata() {
 
   const f = IN.formular({ id: K2, status: "noua", indrumare: "mixt", indrumare_de: "Intest Admin", indrumare_la: "2026-12-03 10:00:00" }, AGENT, "");
   bine("pe comandă, cine nu e admin vede doar eticheta, fără butoane", f.includes('data-indrumare="mixt"') && !f.includes("<form"));
+  q(`UPDATE comenzi SET status = 'noua' WHERE id IN (${K2}, ${K3})`);
+  q(`UPDATE comenzi SET status = 'facturata' WHERE id = ${K1}`);
+  await IN.aduStatusLaZi();
+  egal("aducerea la zi: comenzile hotărâte și rămase pe „nouă” își iau statusul; cea facturată nu se dă înapoi", [unul(`SELECT status FROM comenzi WHERE id = ${K2}`), unul(`SELECT status FROM comenzi WHERE id = ${K3}`), unul(`SELECT status FROM comenzi WHERE id = ${K1}`)], ["in_productie", "in_stoc_depozit", "facturata"]);
 
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nToate verificările trec.");

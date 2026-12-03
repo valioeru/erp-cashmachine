@@ -347,6 +347,14 @@ async function start() {
       .parcheaza()
       .catch((e) => console.error("[cod-vechi] parcarea a căzut:", e.message));
   setTimeout(parcheazaCodVechi, 90 * 1000).unref();
+  // Comenzile hotărâte „spre depozit / producție" și rămase pe „nouă": statusul
+  // lor se aduce la zi o dată, la pornire (lib/indrumare-comanda.js).
+  setTimeout(() => {
+    require("./lib/indrumare-comanda")
+      .aduStatusLaZi()
+      .then((n) => n && console.log(`[indrumare] ${n} comenzi aduse la zi cu statusul`))
+      .catch((e) => console.error("[indrumare] aducerea la zi a căzut:", e.message));
+  }, 60 * 1000).unref();
   setInterval(parcheazaCodVechi, 6 * 60 * 60 * 1000).unref();
   setInterval(() => {
     require("./modules/curs").seed().catch(() => null);
