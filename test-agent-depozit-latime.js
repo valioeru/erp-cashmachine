@@ -216,7 +216,11 @@ function curata() {
     const r = await cer("/stocuri/ct-park/stoc", ADMIN, { vedere: "paleti" });
     bine("administratorul: pe paleți vede furnizorul, prețul și valoarea, ca înainte", r.corp.includes(FURNIZOR) && /12,34/.test(r.corp) && /3\.085,00/.test(r.corp) && /Valoare la preț de intrare/.test(r.corp));
     bine("administratorul: „+ Intrare marfă” e link activ", r.corp.includes('<a class="btn secondary" href="/stocuri/ct-park/intrare">+ Intrare marfă</a>'));
-    const taburi = (r.corp.match(/<div class="subnav"[^>]*>([\s\S]*?)<\/div>/) || [])[1] || "";
+    // De pe 03.12.2026 sunt două rânduri: meniul Depozitului și taburile CT-Park.
+    const taburi = (r.corp.match(/<div class="subnav"[^>]*>([\s\S]*?)<\/div>/g) || []).join(" ");
+    bine("administratorul: deasupra taburilor are și meniul Depozitului (De livrat, Comenzi deschise, Recepție marfă, De aprovizionat)", r.corp.includes("data-meniu-depozit-pe-ct-park") && ["De livrat", "Comenzi deschise", "Recepție marfă", "De aprovizionat"].every((t) => taburi.includes(">" + t + "<")) && r.corp.indexOf(">De livrat<") < r.corp.indexOf(">Harta depozitului<"));
+    const ag = await cer("/stocuri/ct-park/stoc", AGENT, {});
+    bine("agentul: nu primește meniul Depozitului", !ag.corp.includes("data-meniu-depozit-pe-ct-park") && !ag.corp.includes(">Comenzi deschise<"));
     bine("administratorul: are tot submeniul", ["Harta depozitului", "Tot depozitul", "Intrare marfă", "Stoc la zi", "Configurare rânduri"].every((t) => taburi.includes(">" + t + "<")));
     const cuFurnizor = await cer("/stocuri/ct-park/stoc", ADMIN, { q: "Furnizorul Secret" });
     bine("administratorul: căutarea pe furnizor merge ca înainte", cuFurnizor.corp.includes("TEST-AGENT Folie stretch"));
