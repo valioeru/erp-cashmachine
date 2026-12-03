@@ -474,7 +474,18 @@ function subtabs(activ, user) {
   // meniul Comenzi — pe „Stoc la zi" rămâne cu „Stoc la zi" și „Rezervări".
   const { areAvize } = require("../lib/auth");
   const linkuri = user ? toate.filter(([h]) => poateAccesa(user, h) && (!h.startsWith("/avize") || areAvize(user))) : toate;
-  return `<div class="subnav" style="margin-top:-6px">${linkuri
+  // Meniul Depozitului (De livrat, Comenzi deschise, Recepție…) și aici, deasupra
+  // taburilor CT-Park (Vali, 03.12.2026: „aceste submeniuri să fie vizibile și
+  // direct din Depozit"). Butonul „Depozit" de sus deschide harta, iar harta
+  // avea doar taburile ei — meniul se vedea abia după încă un clic. Doar pentru
+  // cine are Depozitul; agentul rămâne cu „Stoc la zi" și „Rezervări".
+  let meniuDepozit = "";
+  try {
+    if (user && poateAccesa(user, "/depozit")) meniuDepozit = `<div data-meniu-depozit-pe-ct-park>${require("../lib/render").subnavDepozit("/stocuri/ct-park", user)}</div>`;
+  } catch (e) {
+    meniuDepozit = "";
+  }
+  return `${meniuDepozit}<div class="subnav" style="margin-top:-6px">${linkuri
     .map(([h, t]) => `<a href="${h}" class="subnav-link${activ === h ? " activ" : ""}">${esc(t)}</a>`)
     .join("")}</div>`;
 }
