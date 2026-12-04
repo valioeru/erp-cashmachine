@@ -18,12 +18,12 @@ const { Router, redirect, send } = require("./lib/router");
 let esecuri = 0;
 function bine(d, c, det) { if (c) console.log("  ok     " + d); else { console.log("  ESEC   " + d + (det !== undefined ? "  -> " + String(det).slice(0, 300) : "")); esecuri++; } }
 const U = { id: 7, nume: "Gabriela Tecuceanu" };
-const mereu = [0.99, 0];
+const mereu = [0.99, 0, 0];
 
 (async () => {
   console.log("── Ce vorbă, la ce acțiune ──────────────────────────────────");
   let t = V.pentru({ cale: "/facturi/12/valideaza", location: "/facturi/12", user: U, aleator: mereu });
-  bine("factura validată: mereu, pe prenume", /Gabriela/.test(t || "") && V.FEL[0].vorbe.some((x) => x.replace(/\{nume\}/g, "Gabriela") === t), t);
+  bine("factura validată: mereu, pe prenume", t === V.FEL[0].inceput[0].replace(/\{nume\}/g, "Gabriela") + " " + V.POANTE[0], t);
   bine("factura făcută din întrebarea de la facturare", /Gabriela/.test(V.pentru({ cale: "/comenzi/5/facturare", location: "/facturi/9", user: U, aleator: mereu }) || ""));
   bine("comandă nouă, aviz, ieșire din depozit, ofertă, încasare: mereu", ["/comenzi", "/avize", "/stocuri/ct-park/iesire", "/oferte", "/facturi/3/plata"].every((c) => V.pentru({ cale: c, location: "/x", user: U, aleator: mereu })));
   bine("acțiunea a dat greș (redirect cu eroare / „N-am validat-o”): nicio glumă", V.pentru({ cale: "/facturi/12/valideaza", location: "/facturi/12?mesaj=" + encodeURIComponent("N-am validat-o. Nu se poate factura"), user: U, aleator: [0, 0] }) === null && V.pentru({ cale: "/comenzi", location: "/comenzi/nou?eroare=x", user: U, aleator: [0, 0] }) === null);
@@ -31,8 +31,14 @@ const mereu = [0.99, 0];
   bine("fără utilizator: nimic", V.pentru({ cale: "/comenzi", location: "/x", user: null, aleator: [0, 0] }) === null);
   bine("salvările mărunte: doar din când în când", V.pentru({ cale: "/produse/4/salveaza", location: "/produse/4", user: U, aleator: [0.9, 0] }) === null && /Gabriela/.test(V.pentru({ cale: "/produse/4/salveaza", location: "/produse/4", user: U, aleator: [0.1, 0] }) || ""));
   bine("ștergerea unei linii de ofertă e „ștergere”, nu „ofertă”; și nu apare mereu", V.pentru({ cale: "/oferte/3/linii/8/sterge", location: "/oferte/3", user: U, aleator: [0.9, 0] }) === null);
-  const toate = [].concat(...V.FEL.map((f) => f.vorbe), V.DIVERSE, G.NIMIC, G.ARE_DAR_INCHIS, G.ARE_SI_POATE, G.TRIMIS);
-  bine(`toate cele ${toate.length} vorbe au {nume} și încap pe un bilețel`, toate.every((x) => x.includes("{nume}") && x.length <= 140), toate.find((x) => !x.includes("{nume}") || x.length > 140));
+  const inceputuri = [].concat(...V.FEL.map((f) => f.inceput), V.DIVERSE);
+  const comision = [].concat(G.NIMIC, G.ARE_DAR_INCHIS, G.ARE_SI_POATE, G.TRIMIS);
+  bine(`peste 1000 de vorbe diferite (${V.CATE}), din ${inceputuri.length} începuturi și ${V.POANTE.length} poante fără dubluri`, V.CATE >= 1000 && V.CATE === inceputuri.length * V.POANTE.length && new Set(V.POANTE).size === V.POANTE.length, V.CATE);
+  bine("fiecare început are {nume}, nicio poantă nu-l are, și cea mai lungă vorbă încape pe bilețel", inceputuri.every((x) => x.includes("{nume}")) && V.POANTE.every((x) => !x.includes("{")) && Math.max(...inceputuri.map((x) => x.length)) + Math.max(...V.POANTE.map((x) => x.length)) <= 150 && comision.every((x) => x.includes("{nume}") && x.length <= 140));
+  bine("ținta e cel care a apăsat, nu Vali: numele lui nu apare în nicio vorbă", ![...inceputuri, ...V.POANTE, ...comision].some((x) => /\bVali\b/.test(x)), [...inceputuri, ...V.POANTE, ...comision].find((x) => /\bVali\b/.test(x)));
+  const scoase = new Set();
+  for (let i = 0; i < 400; i++) scoase.add(V.pentru({ cale: "/comenzi", location: "/x", user: U }));
+  bine(`la întâmplare: din 400 de comenzi puse ies multe vorbe diferite (${scoase.size})`, scoase.size > 150 && !scoase.has(null), scoase.size);
 
   console.log("\n── Prin router ──────────────────────────────────────────────");
   const r = new Router();
