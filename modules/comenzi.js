@@ -3481,8 +3481,9 @@ function register(router) {
     if (comanda.status === "anulata") return redirect(ctx.res, `/comenzi/${comanda.id}`);
 
     // Facturabil = ce a ieșit din depozit pe comandă și nu e încă facturat
-    // (Vali, 02.12.2026; lib/iesit-comanda.js). Comanda de dinainte de regulă,
-    // deja plecată, merge pe drumul vechi (după acoperirea din stoc).
+    // (Vali, 02.12.2026; lib/iesit-comanda.js). Din 04.12.2026 nicio comandă
+    // nu mai e scutită, deci drumul vechi (după acoperirea din stoc) rămâne
+    // doar pentru comanda pe care socoteala n-a putut-o face.
     const ICp = require("../lib/iesit-comanda");
     const iesitP = await ICp.stare(comanda.id);
     const dupaIesiri = Boolean(iesitP && !iesitP.scutita);

@@ -577,6 +577,7 @@ function register(router) {
     const body = `<form method="post" action="/facturi" class="form" style="max-width:900px">
       ${AVZ.alegeFirma("cm")}
       <p class="ajutor" style="margin:-4px 0 12px">Warehouse All: factura ia numărul următor din seria ei și se introduce de mână în SmartBill, cu același număr.</p>
+      <p class="ajutor" data-doar-fara-stoc style="margin:-4px 0 12px">De aici se facturează doar ce nu stă în depozit (servicii, transport, linii libere). Marfa din CT-Park se facturează din comanda ei, după ce a ieșit din depozit.</p>
       <label class="field"><span>Client</span>
         <select name="partener_id" required>${parteneri.map((p) => `<option value="${p.id}">${esc(p.nume)}</option>`).join("")}</select>
       </label>
@@ -626,6 +627,15 @@ function register(router) {
     // Prețurile se pot scrie și în valută: în factură rămân în lei (vezi mai sus, la achiziții).
     const valuta = await valutaFacturii(ctx.body);
     if (!valuta.ok) return redirect(ctx.res, `/facturi/nou?eroare=${encodeURIComponent(valuta.eroare)}`);
+
+    // Marfa de depozit nu se facturează fără comandă (Vali, 04.12.2026;
+    // lib/iesit-comanda.js): ieșirea din CT-Park se scrie pe comandă, iar
+    // factura de aici se emitea direct, fără ca stocul să scadă.
+    {
+      const IC = require("../lib/iesit-comanda");
+      const deStoc = await IC.deStocFaraComanda(denumiri.map((d, i) => ({ produs_id: produsIds[i], denumire: d, cantitate: cantitati[i] }))).catch(() => []);
+      if (deStoc.length) return redirect(ctx.res, `/facturi/nou?eroare=${encodeURIComponent(IC.refuzFaraComanda(deStoc))}`);
+    }
 
     const maxNumar = (await db.prepare("SELECT COALESCE(MAX(numar),0) AS m FROM (SELECT * FROM facturi WHERE activ = 1) facturi WHERE directie = 'vanzare'").get()).m;
 
@@ -1504,15 +1514,21 @@ function register(router) {
     // Nu se validează o factură pentru marfă care n-a ieșit din depozit
     // (Vali, 02.12.2026; lib/iesit-comanda.js). Factura întregii comenzi cere
     // toată marfa scoasă; cea parțială, cât s-a facturat până acum.
+    // Fără scutiri (Vali, 04.12.2026): nici comanda veche, nici factura fără
+    // comandă nu mai trec cu marfă nescoasă din depozit.
     if (factura.comanda_id) {
       const IC = require("../lib/iesit-comanda");
       const iesit = await IC.stare(factura.comanda_id).catch(() => null);
-      if (iesit && !iesit.scutita) {
+      if (iesit) {
         const cmd = await db.prepare("SELECT factura_id FROM comenzi WHERE id = ?").get(factura.comanda_id).catch(() => null);
         const intreaga = cmd && Number(cmd.factura_id) === Number(factura.id);
         const lipsa = intreaga ? iesit.deScos.length > 0 : iesit.linii.some((l) => l.cere && l.facturat > l.iesit + IC.EPS);
         if (lipsa) return redirect(ctx.res, `/facturi/${factura.id}?mesaj=${encodeURIComponent("N-am validat-o. " + IC.refuz(iesit))}`);
       }
+    } else {
+      const IC = require("../lib/iesit-comanda");
+      const deStoc = await IC.deStocFaraComanda(linii).catch(() => []);
+      if (deStoc.length) return redirect(ctx.res, `/facturi/${factura.id}?mesaj=${encodeURIComponent("N-am validat-o. " + IC.refuzFaraComanda(deStoc))}`);
     }
 
     // Scadența, dacă ciorna n-a primit-o (ciornele de dinainte de 17.11.2026,

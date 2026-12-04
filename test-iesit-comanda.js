@@ -18,8 +18,10 @@
 //   • după ieșire, comanda apare „gata de livrare" (toată, sau doar produsele
 //     ieșite) și agentul e anunțat;
 //   • produsul care n-a stat niciodată în CT-Park (transport) nu cere ieșire;
-//   • comanda veche, deja livrată, se poate factura ca până acum;
-//   • la ieșire se pot alege doar comenzile care nu sunt închise.
+//   • fără scutiri (Vali, 04.12.2026): comanda veche, deja livrată, cere și ea
+//     ieșirea, iar factura fără comandă nu trece cu marfă de depozit pe ea;
+//   • la ieșire se pot alege comenzile care nu sunt închise și cea livrată
+//     care încă nu e facturată.
 const path = require("path");
 const fs = require("fs");
 const Module = require("module");
@@ -174,9 +176,10 @@ function iese(k, produs, cantitate, umI) {
   egal("a ieșit mai mult decât s-a comandat: facturabil rămâne cât e comanda; ieșirea în altă unitate (kg față de role) socotește produsul ieșit întreg", [s.linii[0].facturabil, s.linii[1].facturabil, s.linii[1].altaUnitate, s.totScos, s.totFacturabil], [100, 12, true, true, true]);
   s = IC.socoteste({ comanda: C, linii: [L[0], Object.assign({}, L[0], { id: 14, cantitate: 50 })], iesiri: [{ produs_id: 1, cantitate: 120, um: "buc" }], inStoc });
   egal("două rânduri cu același produs își împart ieșirea, în ordine", s.linii.map((l) => [l.iesit, l.deScos]), [[100, 0], [20, 30]]);
+  // 04.12.2026 — fără scutiri: comanda veche, deja livrată, cere și ea ieșirea.
   s = IC.socoteste({ comanda: { status: "livrata", data: "2026-11-20" }, linii: L, iesiri: [], inStoc });
-  egal("comanda de dinainte de regulă, deja livrată, e scutită: se poate factura toată", [s.scutita, s.totFacturabil, s.deScos.length], [true, true, 0]);
-  egal("…dar una veche care încă n-a plecat, sau una livrată scrisă după regulă, nu", [IC.socoteste({ comanda: { status: "in_stoc_depozit", data: "2026-11-20" }, linii: L, iesiri: [], inStoc }).scutita, IC.socoteste({ comanda: { status: "livrata", data: "2026-12-03" }, linii: L, iesiri: [], inStoc }).scutita], [false, false]);
+  egal("comanda de dinainte de regulă, deja livrată, NU mai e scutită: fără ieșire nu se facturează nimic din ea", [s.scutita, s.totFacturabil, s.cevaFacturabil, s.deScos.length], [false, false, false, 2]);
+  egal("…ca și una veche care încă n-a plecat, sau una livrată scrisă după regulă", [IC.socoteste({ comanda: { status: "in_stoc_depozit", data: "2026-11-20" }, linii: L, iesiri: [], inStoc }).scutita, IC.socoteste({ comanda: { status: "livrata", data: "2026-12-03" }, linii: L, iesiri: [], inStoc }).scutita], [false, false]);
 
   console.log("\n── Fără ieșire nu se facturează ─────────────────────────────");
   curata();
@@ -240,11 +243,32 @@ function iese(k, produs, cantitate, umI) {
   egal("după ce marfa iese, se validează", unul(`SELECT status FROM facturi WHERE id = ${fv}`), "emisa");
 
   console.log("\n── Comanda veche și lista de la ieșire ──────────────────────");
+  // 04.12.2026 (Vali: „nu mai lăsa să se factureze marfa nescoasă din depozit").
   r = await cer("post", `/comenzi/${K3}/factureaza`, AGENT);
-  egal("comanda de dinainte de regulă, deja livrată, se facturează ca până acum, fără ieșire scrisă pe ea", [facturi(K3).length, facturi(K3)[0] && Number(facturi(K3)[0].cant)], [1, 30]);
+  bine("comanda de dinainte de regulă, deja livrată, nu se mai facturează fără ieșire scrisă pe ea", facturi(K3).length === 0 && r.corp.includes("data-refuz-iesire") && r.corp.includes("Ictest Folie: nimic scos din 30 buc"), r.corp.slice(0, 300));
   q(`UPDATE comenzi SET status = 'anulata' WHERE id = ${K4}`);
-  const lista = (await CT.comenziDeschise()).map((c) => Number(c.id)).filter((x) => [K1, K2, K3, K4].includes(x)).sort();
-  egal("la ieșirea pe comandă se pot alege doar comenzile care nu sunt închise: nu cea livrată, nu cea anulată", lista, [K1, K2]);
+  let lista = (await CT.comenziDeschise()).map((c) => Number(c.id)).filter((x) => [K1, K2, K3, K4].includes(x)).sort();
+  egal("la ieșire se aleg comenzile neînchise și cea livrată dar încă nefacturată — nu cea anulată", lista, [K1, K2, K3]);
+  iese(K3, FOLIE, 30);
+  r = await cer("post", `/comenzi/${K3}/factureaza`, AGENT);
+  egal("după ce i se scrie ieșirea, comanda veche se facturează", [facturi(K3).length, facturi(K3)[0] && Number(facturi(K3)[0].cant)], [1, 30]);
+  await cer("post", `/facturi/${facturi(K3)[0].id}/valideaza`, FIN);
+  lista = (await CT.comenziDeschise()).map((c) => Number(c.id)).filter((x) => [K1, K2, K3, K4].includes(x)).sort();
+  egal("…iar odată facturată toată, comanda livrată iese din lista de la ieșire", [facturi(K3)[0].status, lista], ["emisa", [K1, K2]]);
+
+  console.log("\n── Factura fără comandă ─────────────────────────────────────");
+  const directe = () => q(`SELECT f.id, f.status FROM facturi f WHERE f.partener_id = ${P} AND f.comanda_id IS NULL ORDER BY f.id`);
+  r = await cer("post", "/facturi", FIN, { body: { partener_id: String(P), "produs_id[]": [String(FOLIE), String(TRANSPORT)], "denumire[]": ["", "Transport"], "cantitate[]": ["5", "1"], "pret_unitar[]": ["2", "50"], "cota_tva[]": ["21", "21"] } });
+  bine("„Factură nouă” cu marfă de depozit pe ea nu se emite: e trimisă la comandă, cu produsul pe nume", directe().length === 0 && /\/facturi\/nou\?eroare=/.test(unde(r)) && /Nu se poate factura până nu iese marfa din depozit\. Factura asta nu e făcută dintr-o comandă.*Ictest Folie \(5\)/.test(decodeURIComponent(unde(r))) && !/Transport \(/.test(decodeURIComponent(unde(r))), unde(r));
+  r = await cer("post", "/facturi", FIN, { body: { partener_id: String(P), "produs_id[]": [String(TRANSPORT), ""], "denumire[]": ["Transport", "Manoperă"], "cantitate[]": ["1", "2"], "pret_unitar[]": ["50", "10"], "cota_tva[]": ["21", "21"] } });
+  egal("fără marfă de depozit (transport, linie liberă) se emite ca până acum", directe().map((x) => x.status), ["emisa"]);
+  const fd = Number(unul(`INSERT INTO facturi (partener_id, directie, serie, status, data_emiterii, agent_id, creata_de, activ) VALUES (${P}, 'vanzare', 'ICT', 'ciorna', '2026-12-04', ${AGENT.id}, ${AGENT.id}, 1) RETURNING id`));
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${fd}, ${BANDA}, 'Ictest Banda', 3, 5, 21)`);
+  r = await cer("post", `/facturi/${fd}/valideaza`, FIN);
+  egal("o ciornă fără comandă, cu marfă de depozit, nu se validează", [unul(`SELECT status FROM facturi WHERE id = ${fd}`), /N-am validat-o\. Nu se poate factura până nu iese marfa din depozit\. Factura asta nu e făcută dintr-o comandă.*Ictest Banda \(3\)/.test(decodeURIComponent(unde(r)))], ["ciorna", true]);
+  q(`UPDATE facturi_linii SET produs_id = ${TRANSPORT}, denumire = 'Transport' WHERE factura_id = ${fd}`);
+  await cer("post", `/facturi/${fd}/valideaza`, FIN);
+  egal("…dar una doar cu servicii se validează", unul(`SELECT status FROM facturi WHERE id = ${fd}`), "emisa");
 
   curata();
   console.log("\n" + (esecuri ? esecuri + " verificări au picat." : "Toate verificările au trecut."));

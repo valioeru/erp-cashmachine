@@ -1712,12 +1712,22 @@ function consumIntern(b, destinatie) {
 // (Vali, 02.12.2026: „când aleg să iasă pe comandă, să apară în listă doar
 // comenzi noi sau doar cele livrate parțial, practic ce nu e închis complet").
 // Cele livrate, anulate și ciornele nu mai apar.
+//
+// O excepție, din 04.12.2026 (Vali: „nu mai lăsa să se factureze marfa
+// nescoasă din depozit"): comanda livrată care încă nu e facturată toată
+// rămâne în listă. Fără scutirea comenzilor vechi (lib/iesit-comanda.js), ea
+// nu se mai poate factura până nu i se scrie ieșirea — deci trebuie să poată
+// fi aleasă aici. Odată facturată toată, dispare ca orice comandă închisă.
 async function comenziDeschise() {
   return db
     .prepare(
       `SELECT c.id, c.numar, c.data, c.status, p.nume AS client
          FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-        WHERE c.status NOT IN ('anulata', 'livrata', 'ciorna')
+        WHERE c.status NOT IN ('anulata', 'ciorna')
+          AND (c.status <> 'livrata'
+               OR (c.factura_id IS NULL
+                   AND EXISTS (SELECT 1 FROM comenzi_linii cl
+                                WHERE cl.comanda_id = c.id AND COALESCE(cl.cantitate_livrata, 0) < cl.cantitate - 0.0001)))
         ORDER BY c.id DESC LIMIT 300`
     )
     .all()
