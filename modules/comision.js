@@ -344,6 +344,27 @@ function startLedger(cereri, lunaAcum) {
   return luniCereri.length ? luniCereri[0] : lunaAcum;
 }
 
+// Comisionul lunii trecute, socotit ca și cum agentul l-ar fi cerut.
+//
+// Vali, 04.12.2026: „Vreau să scazi tu comisionul lui Mihai Moinescu pe
+// noiembrie, că îl plătesc eu acum. Și să-mi spui cât să plătesc." Agentul
+// n-a făcut cerere în fereastra 25–sfârșit de lună, deci luna s-a închis fără
+// el. Dacă n-a cerut NICIODATĂ prin ERP, contorul lui nici nu pornise, iar
+// reportul în luna nouă e 0 — banii lunii trecute nu se văd nicăieri.
+//
+// Aici contorul se pornește cel târziu din luna trecută: de plătit = reportul
+// de până atunci (dacă avea contor) + câștigat luna trecută − ce a cerut deja
+// pe luna trecută. Când adminul înregistrează plata, se scrie o cerere pe
+// LUNA TRECUTĂ, deci suma se scade de acolo și nu mai curge în luna asta.
+function lunaTrecutaDePlatit({ luni, incasari, cereri, pct, lunaAcum }) {
+  const lt = lunaMinus(lunaAcum, 1);
+  const startVechi = startLedger(cereri, lunaAcum);
+  const start = startVechi < lt ? startVechi : lt;
+  const r = socoteala(luni, incasari, cereri, pct, start).find((x) => x.luna === lt);
+  if (!r) return null;
+  return { luna: lt, baza: r.baza, incasat: r.incasat, castigat: r.castigat, report: r.report, cerut: r.cerut, dePlatit: Math.round(Math.max(0, r.disponibil) * 100) / 100 };
+}
+
 // Căutarea din lista de facturi. Filtrează pe loc, fără să reîncarce pagina —
 // la 20-30 de facturi un dus-întors la server ar fi mai lent decât tastatul.
 // Totalurile se resocotesc pe ce rămâne vizibil, ca să poți vedea imediat cât
@@ -439,6 +460,8 @@ function register(router) {
     const rand = socoteala(luni, incasari, cereri, pct, start);
     const acum = rand[rand.length - 1];
     const f = fereastra(aziISO);
+    // Doar adminul: luna trecută, dacă agentul n-a cerut-o (vezi lunaTrecutaDePlatit).
+    const lt = esteAdmin ? lunaTrecutaDePlatit({ luni, incasari, cereri, pct, lunaAcum }) : null;
     const cereriLunaAsta = cereri.filter((c) => c.luna === lunaAcum);
     const cerutLunaAsta = cereriLunaAsta.reduce((s, c) => s + nr(c.suma_ceruta), 0);
 
@@ -662,6 +685,25 @@ function register(router) {
           }
         </div>
       </div>
+      ${
+        lt && lt.dePlatit > 0
+          ? `<div class="detail-box" data-luna-trecuta style="margin-top:14px;border-left:4px solid var(--warning,#c47f17)">
+               <strong>${esc(numeLuna(lt.luna))}: ${esc(agent.nume)} are de primit ${lei(lt.dePlatit)}</strong> — rămași necerute.
+               <div style="font-size:13px;color:var(--text-muted);margin:4px 0 8px">
+                 ${pct}% din ${lei(lt.baza)} (baza fără TVA încasată în ${numeLuna(lt.luna)}) = ${lei(lt.castigat)}
+                 ${lt.report ? ` + report ${lei(lt.report)}` : ""}${lt.cerut ? ` − cerut deja ${lei(lt.cerut)}` : ""}.
+                 Dacă îl plătești tu acum, înregistrează plata aici: se scade din ${numeLuna(lt.luna)} și nu mai apare ca report.
+               </div>
+               <form method="post" action="/crm/comision/plata-luna-trecuta" class="inline-form" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+                 <input type="hidden" name="agent" value="${agentId}">
+                 <label class="field" style="margin:0">Plătesc (lei)
+                   <input type="number" name="suma" min="0.01" max="${lt.dePlatit}" step="0.01" value="${lt.dePlatit}" required style="width:140px">
+                 </label>
+                 <button class="btn" type="submit" data-plata-luna-trecuta>Înregistrează plata pe ${esc(numeLuna(lt.luna))}</button>
+               </form>
+             </div>`
+          : ""
+      }
 
       <h2 style="margin-top:22px">Facturile din care iese comisionul lunii</h2>
       <details class="detail-box" style="margin:0 0 14px" ${cautaAdauga ? "open" : ""}>
@@ -1137,6 +1179,38 @@ function register(router) {
     return redirect(ctx.res, cuMesaj("mesaj", "Factura a ieșit din comisionul lunii."));
   });
 
+  // Adminul plătește comisionul lunii trecute unui agent care n-a făcut cerere
+  // (Vali, 04.12.2026). Scrie o cerere pe luna trecută; nu pleacă niciun mail.
+  router.post("/crm/comision/plata-luna-trecuta", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (ctx.user.rol !== "admin") return redirect(ctx.res, "/crm/comision");
+    const agentId = nr(ctx.body.agent);
+    const agent = await db.prepare("SELECT id, nume, comision_procent FROM utilizatori WHERE id = ?").get(agentId);
+    if (!agent) return redirect(ctx.res, "/crm/comision");
+    const inapoi = (cheie, text) => `/crm/comision?agent=${agentId}&${cheie}=${encodeURIComponent(text)}`;
+    const aziISO = azi();
+    const lunaAcum = lunaLui(aziISO);
+    const pct = nr(agent.comision_procent);
+    const luni = [];
+    for (let i = 11; i >= 0; i--) luni.push(lunaMinus(lunaAcum, i));
+    // Se resocotește aici, nu se ia din formular: poate s-a apăsat de două ori.
+    const cereri = await db.prepare("SELECT * FROM cereri_comision WHERE utilizator_id = ? ORDER BY luna").all(agentId);
+    const lt = lunaTrecutaDePlatit({ luni, incasari: await bazaPeLuni(agentId, lunaMinus(lunaAcum, 11)), cereri, pct, lunaAcum });
+    if (!lt || !(lt.dePlatit > 0)) return redirect(ctx.res, inapoi("eroare", `${agent.nume} nu mai are nimic de primit pe ${numeLuna(lunaMinus(lunaAcum, 1))}.`));
+    let suma = Math.round(nr(ctx.body.suma) * 100) / 100;
+    if (!(suma > 0)) return redirect(ctx.res, inapoi("eroare", "Scrie o sumă mai mare decât zero."));
+    if (suma > lt.dePlatit + 0.01) return redirect(ctx.res, inapoi("eroare", `Pe ${numeLuna(lt.luna)} are de primit ${money(lt.dePlatit)}, nu ${money(suma)}.`));
+    if (suma > lt.dePlatit) suma = lt.dePlatit;
+    await db
+      .prepare(
+        `INSERT INTO cereri_comision (utilizator_id, luna, baza, procent, disponibil, suma_ceruta, observatii, email_stare, creata_la)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(agentId, lt.luna, lt.baza, pct, lt.dePlatit, suma, `Plătit de ${ctx.user.nume} fără cerere din partea agentului`, "fără mail — înregistrată de admin", aziISO);
+    const rest = Math.round((lt.dePlatit - suma) * 100) / 100;
+    redirect(ctx.res, inapoi("mesaj", `Plată înregistrată pe ${numeLuna(lt.luna)}: ${money(suma)} pentru ${agent.nume}.` + (rest > 0 ? ` Rămân ${money(rest)}, care se reportează.` : "")));
+  });
+
   router.post("/crm/comision/cerere", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const esteAdmin = ctx.user.rol === "admin";
@@ -1246,4 +1320,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, socoteala, fereastra };
+module.exports = { register, socoteala, fereastra, lunaTrecutaDePlatit };
