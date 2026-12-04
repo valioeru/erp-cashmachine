@@ -273,7 +273,7 @@ function curata() {
   const fisaProd = await cer("get", "/productie/:id", MIHAI, { id: String(cp2) });
   bine("producția vede pe fișă că marfa a fost preluată", /preluată în depozit/.test(fisaProd.corp) && /în stoc depozit/.test(fisaProd.corp));
   const agent2 = await cer("get", "/comenzi/:id", VALI, { id: String(comanda) });
-  bine("agentul poate factura acum", /action="\/comenzi\/\d+\/factureaza"/.test(agent2.corp));
+  bine("agentul poate factura acum", /href="\/comenzi\/\d+\/facturare"/.test(agent2.corp));
   bine("pe comanda lui, marfa e „preluată în depozit”", (agent2.corp.match(/preluată în depozit/g) || []).length === 2);
   const depGol = await cer("get", "/depozit", DEPOZIT);
   bine("în depozit nu mai e nimic de preluat pentru comanda asta", !depGol.corp.includes(`/depozit/receptie/${r1}"`) && !depGol.corp.includes(`/depozit/receptie/${r2b}"`));

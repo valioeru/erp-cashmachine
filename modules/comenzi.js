@@ -2046,8 +2046,8 @@ function register(router) {
       .all(comanda.id);
     const total = linii.reduce((s, l) => s + l.cantitate * l.pret_unitar, 0);
     const facturi = await db
-      .prepare("SELECT id, serie, numar, status FROM (SELECT * FROM facturi WHERE activ = 1) facturi WHERE comanda_id = ? ORDER BY id")
-      .all(comanda.id);
+      .prepare("SELECT id, serie, numar, status FROM (SELECT * FROM facturi WHERE activ = 1) facturi WHERE comanda_id = ? OR id IN (SELECT factura_id FROM facturi_comenzi WHERE comanda_id = ?) ORDER BY id")
+      .all(comanda.id, comanda.id);
     const factura = facturi[0] || null;
     // Proformele comenzii și dacă omul are voie să emită una (modules/proforme.js).
     const PFM = require("./proforme");
@@ -2070,6 +2070,8 @@ function register(router) {
     const rezervareActiva = stoc.linii.find((l) => l.rezervare);
     // Ce a ieșit din depozit pe comandă și ce se poate factura (lib/iesit-comanda.js).
     const iesitDinDepozit = await require("../lib/iesit-comanda").stare(comanda.id).catch(() => null);
+    // Livrat cu aviz și rămas de livrat (Vali, 04.12.2026; lib/livrat-aviz.js).
+    const livratCuAviz = await require("../lib/livrat-aviz").stare(comanda.id).catch(() => null);
     const aprovizionari = await db
       .prepare(
         `SELECT a.*, p.denumire AS produs, ${require("../lib/um-cerere").SQL_UM} AS um_cerere
@@ -2297,6 +2299,10 @@ function register(router) {
       }
       ${
         require("../lib/iesit-comanda").rezumatHtml(iesitDinDepozit, esc) +
+        require("../lib/livrat-aviz").html(livratCuAviz, {
+          esc, comandaId: comanda.id, bani: (v) => sumaIn(v, comanda.moneda),
+          poateFactura: Boolean(iesitDinDepozit && iesitDinDepozit.cevaFacturabil && !comanda.factura_id && comanda.status !== "anulata"),
+        }) +
         (ctx.query.rezervare_eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.rezervare_eroare))}</div>` : "") +
         (ctx.query.rezervare_ok ? `<div class="flash" role="status">${esc(String(ctx.query.rezervare_ok))}</div>` : "") +
         (rezervareActiva
@@ -2364,9 +2370,9 @@ function register(router) {
              <div class="toolbar" style="flex-wrap:wrap;gap:8px">
                ${
                  stoc.acoperiteTot
-                   ? `<form method="post" action="/comenzi/${comanda.id}/factureaza" class="inline-form"><button class="btn" type="submit">Facturează tot</button></form>`
+                   ? `<a class="btn" href="/comenzi/${comanda.id}/facturare" data-spre-facturare>Facturează tot</a>`
                    : acceptaPartial
-                     ? `<form method="post" action="/comenzi/${comanda.id}/factureaza-partial" class="inline-form"><button class="btn" type="submit">Facturează parțial ce e în stoc</button></form>`
+                     ? `<a class="btn" href="/comenzi/${comanda.id}/facturare" data-spre-facturare>Facturează parțial ce e în stoc</a>`
                      : `<span style="color:var(--text-muted);font-size:13px;max-width:460px">
                           ${livrare.raspuns(comanda) === "nu" ? "Clientul a cerut comanda completă" : "Nu știm dacă clientul acceptă parțial"} —
                           nu se facturează pe bucăți. Comanda așteaptă marfa, sau schimbi răspunsul mai sus.
@@ -2418,9 +2424,12 @@ function register(router) {
                   (f) =>
                     `<a href="/facturi/${f.id}" class="btn secondary">Factura ${esc(f.serie || "")}${esc(String(f.numar || f.id))}${String(f.status) === "ciorna" ? " (ciornă)" : ""}</a>`
                 )
-                .join(" ")
+                .join(" ") +
+              (iesitDinDepozit && iesitDinDepozit.cevaFacturabil && !comanda.factura_id && comanda.status !== "anulata"
+                ? ` <a class="btn" href="/comenzi/${comanda.id}/facturare" data-spre-facturare>Facturează ce a mai ieșit</a>`
+                : "")
             : poateFactura(comanda)
-              ? `<form method="post" action="/comenzi/${comanda.id}/factureaza" class="inline-form"><button type="submit" class="btn">Facturează</button></form>`
+              ? `<a class="btn" href="/comenzi/${comanda.id}/facturare" data-spre-facturare>Facturează</a>`
               : `<span style="color:var(--text-muted);font-size:13px">Facturarea se deblochează la statusul „în stoc depozit”.</span>`
         }
         ${
@@ -3295,6 +3304,59 @@ function register(router) {
     else if (h.schimbari.length) await require("../lib/anunturi").despreComanda(c.id, ctx.user, { ce: `${h.schimbari.length === 1 ? "un produs trecut" : h.schimbari.length + " produse trecute"} pe „${SL.text(h.schimbari[0].nou)}”`, detaliu: h.schimbari.map((s) => s.linie.denumire || "produs").join("; ").slice(0, 400) });
     console.log(`[comenzi] ${c.numar || "#" + c.id}: status pe produse de ${cine} — ${istoric.map((x) => `${x.ce}: ${x.vechi} → ${x.nou}`).join("; ").slice(0, 500)}`);
     return inapoi("status_linii_ok", mesaj);
+  });
+
+  // Întrebarea de la facturare (Vali, 04.12.2026): total sau parțial, și ce
+  // alte comenzi ale aceluiași client, cu marfă deja ieșită, intră pe aceeași
+  // factură. Vezi lib/facturare-comenzi.js. Rutele vechi (`/factureaza`,
+  // `/factureaza-partial`) rămân, pentru cine le cheamă direct.
+  const grupuriFacturare = async (comanda) => {
+    const FCm = require("../lib/facturare-comenzi");
+    const stareP = await require("../lib/iesit-comanda").stare(comanda.id);
+    if (!stareP) return null;
+    const alte = stareP.cevaFacturabil ? await FCm.alteComenzi(comanda) : [];
+    return [{ comanda, stare: stareP, principala: true }, ...alte.map((a) => ({ comanda: a.comanda, stare: a.stare, principala: false }))];
+  };
+  const refuzFacturare = (ctx, comanda, stareP) => {
+    const IC = require("../lib/iesit-comanda");
+    return send(ctx.res, 200, layout({
+      user: ctx.user, title: "Nimic de facturat", active: "/comenzi",
+      body: `<div data-refuz-iesire><p style="max-width:720px">${esc(stareP && stareP.deScos.length ? IC.refuz(stareP) : "Tot ce a ieșit din depozit pe comanda asta e deja facturat.")}</p>
+        <a class="btn secondary" href="/stocuri/ct-park/iesire?comanda_id=${comanda.id}">Scoate marfa din depozit</a>
+        <a class="btn secondary" href="/comenzi/${comanda.id}">Înapoi la comandă</a></div>`,
+    }));
+  };
+  router.get("/comenzi/:id/facturare", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
+    if (!comanda) return redirect(ctx.res, "/comenzi");
+    if (comanda.factura_id) return redirect(ctx.res, `/facturi/${comanda.factura_id}`);
+    if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
+    const grupuri = await grupuriFacturare(comanda);
+    if (!grupuri || !grupuri[0].stare.cevaFacturabil) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
+    return send(ctx.res, 200, layout({
+      user: ctx.user, title: "Facturează comanda", active: "/comenzi",
+      body: (ctx.query.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : "") +
+        require("../lib/facturare-comenzi").html({ esc, principala: comanda, grupuri, bani: (v, c) => pretIn(v, String(c.moneda || "RON").toUpperCase()) }),
+    }));
+  });
+  router.post("/comenzi/:id/facturare", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
+    if (!comanda) return redirect(ctx.res, "/comenzi");
+    if (comanda.factura_id) return redirect(ctx.res, `/facturi/${comanda.factura_id}`);
+    if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
+    const FCm = require("../lib/facturare-comenzi");
+    const grupuri = await grupuriFacturare(comanda);
+    if (!grupuri || !grupuri[0].stare.cevaFacturabil) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
+    const alese = FCm.alege(grupuri, ctx.body || {});
+    if (!alese.length) return redirect(ctx.res, `/comenzi/${comanda.id}/facturare?eroare=${encodeURIComponent("N-am făcut nicio factură: toate cantitățile sunt 0.")}`);
+    const azi = new Date().toISOString().slice(0, 10);
+    const termen = TP.efectiv(comanda, { termen_plata_zile: await TP.alPartenerului(db, comanda.partener_id) });
+    const r = await FCm.emite({ principala: comanda, alese, user: ctx.user, inLei: facturaInLei, scadenta: TP.scadenta(azi, termen) || null });
+    if (!r.ok) return paginaFaraCurs(ctx, r.faraCurs, r.moneda);
+    await require("../lib/anunturi").facturaDeValidat({ facturaId: r.facturaId, user: ctx.user });
+    redirect(ctx.res, `/facturi/${r.facturaId}`);
   });
 
   // „Facturează” — agentul poate apăsa DOAR după ce marfa e în stoc la

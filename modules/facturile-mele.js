@@ -83,7 +83,7 @@ function register(router) {
                 esc(String(c.data || "").slice(0, 10)),
                 esc(c.client),
                 `${esc(Number(c.total || 0).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))} ${esc(String(c.moneda || "RON").toUpperCase() === "RON" ? "lei" : String(c.moneda).toUpperCase())}`,
-                `<form method="post" action="/comenzi/${c.id}/factureaza" class="inline-form"><button class="btn" type="submit" data-fa-factura="${c.id}">Fă factura</button></form>`,
+                `<a class="btn" href="/comenzi/${c.id}/facturare" data-fa-factura="${c.id}">Fă factura</a>`,
               ])
             )
           : `<p style="color:var(--text-muted)" data-nimic-de-facturat>Nicio comandă de-a ta nu e gata de facturat. Factura se poate face când comanda ajunge „în stoc depozit”.</p>`

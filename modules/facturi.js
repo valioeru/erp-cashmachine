@@ -1516,12 +1516,18 @@ function register(router) {
     // toată marfa scoasă; cea parțială, cât s-a facturat până acum.
     // Fără scutiri (Vali, 04.12.2026): nici comanda veche, nici factura fără
     // comandă nu mai trec cu marfă nescoasă din depozit.
-    if (factura.comanda_id) {
+    // Factura poate aduna mai multe comenzi ale clientului (04.12.2026,
+    // lib/facturare-comenzi.js): regula se ține pe fiecare.
+    const comenzileEi = await require("../lib/facturare-comenzi").comenzileFacturii(factura);
+    if (comenzileEi.length) {
       const IC = require("../lib/iesit-comanda");
-      const iesit = await IC.stare(factura.comanda_id).catch(() => null);
-      if (iesit) {
-        const cmd = await db.prepare("SELECT factura_id FROM comenzi WHERE id = ?").get(factura.comanda_id).catch(() => null);
-        const intreaga = cmd && Number(cmd.factura_id) === Number(factura.id);
+      for (const cid of comenzileEi) {
+        const iesit = await IC.stare(cid).catch(() => null);
+        if (!iesit) continue;
+        const cmd = await db.prepare("SELECT factura_id FROM comenzi WHERE id = ?").get(cid).catch(() => null);
+        // „Întreagă" doar pe drumul vechi (comanda facturată dintr-un foc, fără
+        // cantitate_livrata); altfel se compară ce s-a facturat cu ce a ieșit.
+        const intreaga = cmd && Number(cmd.factura_id) === Number(factura.id) && !iesit.linii.some((l) => l.facturat > IC.EPS);
         const lipsa = intreaga ? iesit.deScos.length > 0 : iesit.linii.some((l) => l.cere && l.facturat > l.iesit + IC.EPS);
         if (lipsa) return redirect(ctx.res, `/facturi/${factura.id}?mesaj=${encodeURIComponent("N-am validat-o. " + IC.refuz(iesit))}`);
       }
@@ -1605,6 +1611,12 @@ function register(router) {
       // cea facturată acum rămâne facturată și după ce se livrează.
       // Vezi lib/comenzi-stari.js, etichetaComenzii.
       await db.prepare("UPDATE comenzi SET facturata_la = ? WHERE id = ?").run(new Date().toISOString().slice(0, 19).replace("T", " "), factura.comanda_id).catch((e) => console.error("[facturi] facturata_la:", e.message));
+    }
+    // Celelalte comenzi adunate pe factura asta (lib/facturare-comenzi.js):
+    // „facturată" pe drum doar cea facturată până la capăt.
+    for (const cid of comenzileEi.filter((x) => Number(x) !== Number(factura.comanda_id))) {
+      await db.prepare("UPDATE comenzi SET status = 'facturata' WHERE id = ? AND factura_id = ? AND status NOT IN ('in_livrare', 'livrata', 'livrata_partial')").run(cid, factura.id).catch((e) => console.error("[facturi] status comanda adunata:", e.message));
+      await db.prepare("UPDATE comenzi SET facturata_la = ? WHERE id = ?").run(new Date().toISOString().slice(0, 19).replace("T", " "), cid).catch((e) => console.error("[facturi] facturata_la:", e.message));
     }
 
     // Trimite în SmartBill, dacă e configurat. Dacă nu, factura rămâne validă
