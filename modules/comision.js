@@ -25,6 +25,8 @@ const cb = require("../lib/comision-baza");
 const { esc, money, cantitate, unitate, layout, table, subnavCrm } = require("../lib/render");
 const { send, redirect } = require("../lib/router");
 
+const GL = require("../lib/glume-comision");
+
 const nr = (v) => Number(v || 0);
 const ZI_DESCHIDERE = 25;
 const EMAIL_COMISION = "valentin.oeru@cashmachine.ro";
@@ -542,6 +544,13 @@ function register(router) {
       ${eroare ? `<div class="detail-box" style="border-left:4px solid var(--danger)">${esc(eroare)}</div>` : ""}
 
       <h1 style="margin:6px 0 2px">Comisionul meu — ${esc(agent.nume)}</h1>
+      ${
+        // O vorbă în glumă, doar agentului pe pagina lui (Vali, 04.12.2026;
+        // lib/glume-comision.js): alta după ce a trimis cererea, alta la privit.
+        Number(agentId) === Number(ctx.user.id) && !eroare
+          ? GL.html(ctx.query.trimis ? GL.dupaTrimis({ agent }) : GL.laPrivit({ agent, disponibil: acum.disponibil, deschisa: f.deschisa, zi: aziISO }), esc)
+          : ""
+      }
       <p style="margin:0 0 16px;color:var(--text-muted);font-size:13px">
         ${numeLuna(lunaAcum)} · procentul tău: <strong>${pct.toLocaleString("ro-RO")}%</strong>
         ${pct ? "" : ' — <span style="color:var(--danger)">nu e setat, deci comisionul iese 0. Se pune din Utilizatori.</span>'}
@@ -1233,7 +1242,7 @@ function register(router) {
       ? `Mailul a plecat (${stare.replace(/^trimis /, "")}).`
       : `Mailul n-a plecat (${stare}), dar cererea e înregistrată — banii nu depind de serverul de email. ` +
         `Se repară din Profil → Email: Gmail cere o „parolă de aplicație", nu parola contului.`;
-    redirect(ctx.res, cuMesaj("mesaj", `Cerere înregistrată: ${money(suma)}. ${coada}`));
+    redirect(ctx.res, cuMesaj("mesaj", `Cerere înregistrată: ${money(suma)}. ${coada}`) + "&trimis=1");
   });
 }
 
