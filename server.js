@@ -94,6 +94,7 @@ require("./modules/pungi").register(router);
 require("./modules/cutii").register(router);
 require("./modules/generator-cutii").register(router);
 require("./modules/anunturi").register(router);
+require("./modules/cerere-site").register(router);
 require("./modules/liste-preturi").register(router);
 require("./modules/calculator-stretch").register(router);
 require("./modules/dezvoltare").register(router);
@@ -156,6 +157,7 @@ const RUTE_PUBLICE = new Set([
   "/healthz",
   "/login",
   "/api/ingest",
+  "/api/cerere-site",
   "/punte/facturi-linii.js",
   "/punte/sincronizare.js",
   "/punte/awb-sameday.py",
