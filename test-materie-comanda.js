@@ -131,9 +131,21 @@ const CP_SCRIS = 97934;
 const PREFIX = "TMC";
 const PRODUSE = [M1, M2, P_FINIT, P_NESTOC, P_PROD, P_RETETA, DUBLU_A, DUBLU_B, M_NESCRIS];
 
+// De la 07.12.2026 materia se ADAUGĂ. Verificările de mai jos, scrise pentru
+// „o singură materie", o pun pe curat: întâi scot tot, apoi adaugă.
+async function pune(cp, user, opt) {
+  for (let i = 0; i < 20; i++) {
+    const c = q(`SELECT * FROM comenzi_productie WHERE id = ${cp}`)[0];
+    const m = c ? await FC.materiileComenzii(c) : [];
+    if (!m.length) break;
+    await FC.scoateMaterie(cp, m[0].cheie);
+  }
+  return cer("post", `/productie/${cp}/materie`, user, opt);
+}
 function curata() {
   const pr = PRODUSE.join(",");
   const cp = [CP, CP_RETETA, CP_CU_FURNIZOR, CP_SCRIS].join(",");
+  q(`DELETE FROM comenzi_productie_materii WHERE comanda_productie_id IN (${cp})`);
   const pal = q(`SELECT id FROM ct_paleti WHERE cod LIKE '${PREFIX}-PAL-%' OR produs_id IN (${pr})`).map((x) => Number(x.id)).join(",") || "0";
   q(`DELETE FROM ct_ocupari WHERE palet_id IN (${pal})`);
   q(`DELETE FROM ct_palet_linii WHERE palet_id IN (${pal})`);
@@ -227,28 +239,28 @@ function palet(produs, cant, um, categorie, furnizorId, furnizorText, iesit) {
   cas = caseta(pag);
   bine("caseta arată materia aleasă, cu codul și cine a ales-o", cas.includes(`<a href="/produse/${M1}">${PREFIX} Carton ondulat CO3</a>`) && cas.includes("· TMC-CO3") && cas.includes("aleasă de Mihai Productie"), cas.slice(0, 400));
   bine("…și stocul ei: 1.000 buc pe 2 paleți, de la furnizorul lor", /Pe stoc în CT-Park: 1\.000 buc pe 2 paleți \(TMC Carton Unu SRL\)\./.test(cas));
-  bine("…iar butonul devine „Schimbă materia primă”", cas.includes("Schimbă materia primă") && cas.includes(`value="${PREFIX} Carton ondulat CO3"`));
+  bine("…iar butonul devine „+ Adaugă încă o materie primă”, cu câmpul gol, gata de următoarea", cas.includes("+ Adaugă încă o materie primă") && cas.includes('data-materie-rand="p"') && cas.includes('name="materie" list=') && cas.includes('value="" placeholder="caută încă o materie primă…"'));
 
-  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "tmc-co5", inapoi: "/altundeva" } });
+  r = await pune(CP, MIHAI, { body: { materie: "tmc-co5", inapoi: "/altundeva" } });
   x = rand(CP);
   egal("codul exact merge și el; întoarcerea doar pe paginile comenzii", [unde(r), Number(x.materie_produs_id)], [`/productie/${CP}`, M2]);
   egal("furnizorul ales înainte nu se rescrie", Number(x.furnizor_id), S1);
-  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "Carton adus de client, 3 straturi" } });
+  r = await pune(CP, MIHAI, { body: { materie: "Carton adus de client, 3 straturi" } });
   x = rand(CP);
   egal("ce nu e în catalog rămâne text", [x.materie_produs_id, x.materie_text], [null, "Carton adus de client, 3 straturi"]);
   cas = caseta((await cer("get", `/productie/${CP}`, MIHAI)).corp);
   bine("…și caseta spune că nu i se vede stocul", cas.includes("<strong>Carton adus de client, 3 straturi</strong>") && /Scrisă ca text/.test(cas));
-  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton fără` } });
+  r = await pune(CP, MIHAI, { body: { materie: `${PREFIX} Carton fără` } });
   x = rand(CP);
   egal("o bucată din numele unui produs nu e produsul: rămâne text", [x.materie_produs_id, x.materie_text], [null, `${PREFIX} Carton fără`]);
-  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton dublat` } });
+  r = await pune(CP, MIHAI, { body: { materie: `${PREFIX} Carton dublat` } });
   x = rand(CP);
   egal("două produse cu același nume: rămâne text, nu se ghicește", [x.materie_produs_id, x.materie_text], [null, `${PREFIX} Carton dublat`]);
-  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie_produs_id: String(P_NESTOC), materie: "altceva" } });
+  r = await pune(CP, MIHAI, { body: { materie_produs_id: String(P_NESTOC), materie: "altceva" } });
   egal("produsul trimis de buton bate textul", Number(rand(CP).materie_produs_id), P_NESTOC);
   cas = caseta((await cer("get", `/productie/${CP}`, MIHAI)).corp);
   bine("un produs din catalog care nu e pe stoc: spune că nu e", /Nu e pe stoc în CT-Park acum\./.test(cas));
-  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "   " } });
+  r = await pune(CP, MIHAI, { body: { materie: "   " } });
   x = rand(CP);
   egal("gol și salvat: fără materie primă", [x.materie_produs_id, x.materie_text, x.materie_aleasa_de, x.materie_aleasa_la], [null, null, null, null]);
   r = await cer("post", `/productie/99999999/materie`, MIHAI, { body: { materie: "x" } });
@@ -258,26 +270,26 @@ function palet(produs, cant, um, categorie, furnizorId, furnizorText, iesit) {
   console.log("\n3. Furnizorul vine singur doar când nu e nimic de ales");
   q(`UPDATE comenzi_productie SET furnizor_id = NULL, furnizor_text = NULL WHERE id = ${CP}`);
   q(`UPDATE comenzi_linii SET furnizor_id = NULL, furnizor_text = NULL, furnizor_sursa = NULL WHERE comanda_id = ${CMD}`);
-  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO5` } });
+  await pune(CP, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO5` } });
   x = rand(CP);
   egal("materia pe stoc de la doi furnizori: furnizorul rămâne de ales", [Number(x.materie_produs_id), x.furnizor_id, x.furnizor_text, linieClient().furnizor_id], [M2, null, null, null]);
   pag = (await cer("get", `/productie/${CP}`, MIHAI)).corp;
   bine("…dar caseta îi propune pe cei de pe stocul materiei alese", /furnizor-sugestii[\s\S]*TMC Carton Unu SRL/.test(pag) && /furnizor-sugestii[\s\S]*TMC Furnizor scris de mână/.test(pag));
-  await cer("post", `/productie/${CP_CU_FURNIZOR}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO3` } });
+  await pune(CP_CU_FURNIZOR, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO3` } });
   x = rand(CP_CU_FURNIZOR);
   egal("comanda care avea deja furnizor și-l păstrează", [Number(x.materie_produs_id), Number(x.furnizor_id)], [M1, S2]);
-  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton fără stoc` } });
+  await pune(CP, MIHAI, { body: { materie: `${PREFIX} Carton fără stoc` } });
   egal("materia care nu e pe stoc nu aduce niciun furnizor", [Number(rand(CP).materie_produs_id), rand(CP).furnizor_id], [P_NESTOC, null]);
   // Un singur furnizor știut, dar și un palet fără furnizor scris: nu se poate
   // spune de la cine e materia care va intra în comandă.
-  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} Hartie kraft` } });
+  await pune(CP, MIHAI, { body: { materie: `${PREFIX} Hartie kraft` } });
   x = rand(CP);
   egal("un furnizor știut și un palet fără furnizor scris: furnizorul rămâne de ales", [Number(x.materie_produs_id), x.furnizor_id, x.furnizor_text], [M_NESCRIS, null, null]);
   // Comanda din registrul vechi, cu produsul scris de mână: n-are rețetă din
   // care să se afle materialul, deci furnizorii se propun după materia aleasă.
   pag = (await cer("get", `/productie/${CP_SCRIS}`, MIHAI)).corp;
   bine("comanda cu produsul scris de mână, fără materie: niciun furnizor propus", !/furnizor-sugestii[\s\S]*TMC Carton Unu SRL/.test(pag));
-  await cer("post", `/productie/${CP_SCRIS}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO5` } });
+  await pune(CP_SCRIS, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO5` } });
   pag = (await cer("get", `/productie/${CP_SCRIS}`, MIHAI)).corp;
   bine("…iar după ce își alege materia, îi propune furnizorii de pe stocul ei", /furnizor-sugestii[\s\S]*TMC Carton Unu SRL/.test(pag) && /furnizor-sugestii[\s\S]*TMC Furnizor scris de mână/.test(pag), (pag.match(/furnizor-sugestii[\s\S]{0,300}/) || ["fără sugestii"])[0]);
 
@@ -286,7 +298,7 @@ function palet(produs, cant, um, categorie, furnizorId, furnizorText, iesit) {
   cas = caseta((await cer("get", `/productie/${CP_RETETA}`, MIHAI)).corp);
   bine("apar ca butoane, cu cât e pe stoc", /materie-sugestii[\s\S]*name="materie_produs_id" value="97901"[\s\S]*TMC Carton ondulat CO3 <span class="mic">· 1\.000 buc<\/span>/.test(cas), cas.slice(0, 600));
   bine("…doar cele care sunt pe stoc", !/name="materie_produs_id" value="97904"/.test(cas));
-  await cer("post", `/productie/${CP_RETETA}/materie`, MIHAI, { body: { materie_produs_id: String(M1) } });
+  await pune(CP_RETETA, MIHAI, { body: { materie_produs_id: String(M1) } });
   cas = caseta((await cer("get", `/productie/${CP_RETETA}`, MIHAI)).corp);
   bine("materia deja aleasă nu mai e propusă", !cas.includes("materie-sugestii") && Number(rand(CP_RETETA).materie_produs_id) === M1);
 
@@ -294,13 +306,42 @@ function palet(produs, cant, um, categorie, furnizorId, furnizorText, iesit) {
   console.log("\n5. Necesarul și fișa de lot");
   const nec = (await cer("get", `/productie/${CP}/necesar`, MIHAI)).corp;
   bine("necesarul are aceeași casetă, cu întoarcerea pe el", caseta(nec).includes(`action="/productie/${CP}/materie"`) && caseta(nec).includes(`name="inapoi" value="/productie/${CP}/necesar"`));
-  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO3` } });
+  await pune(CP, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO3` } });
   let fisa = (await cer("get", `/productie/${CP}/pdf`, MIHAI)).corp;
   bine("fișa de lot arată materia primă, cu codul și furnizorul", /Raw material<div class="mic">Materie primă<\/div><\/th>\s*<td colspan="3">TMC Carton ondulat CO3 \(TMC-CO3\) · supplier \/ furnizor: TMC Carton Unu SRL<\/td>/.test(fisa), (fisa.match(/Raw material[\s\S]{0,200}/) || [""])[0]);
   bine("…iar codul de bare se întinde și peste rândul ei", /class="cod-lot" rowspan="4"/.test(fisa));
-  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "" } });
+  await pune(CP, MIHAI, { body: { materie: "" } });
   fisa = (await cer("get", `/productie/${CP}/pdf`, MIHAI)).corp;
   bine("fără materie primă, fișa e ca înainte", !/Raw material<div/.test(fisa) && /class="cod-lot" rowspan="3"/.test(fisa));
+
+  // ------------------------------------------------------------------------
+  console.log("\n5b. Mai multe materii prime pe aceeași comandă (Vali, 07.12.2026)");
+  const materii = async () => (await FC.materiileComenzii(q(`SELECT * FROM comenzi_productie WHERE id = ${CP}`)[0])).map((m) => [m.cheie === "p" ? "p" : "r", m.produs_id, m.nume, m.cantitate]);
+  await pune(CP, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO3`, cantitate: " 70% " } });
+  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "tmc-co5", cantitate: "30%" } });
+  egal("a doua materie se adaugă lângă prima, nu o înlocuiește; fiecare cu cantitatea ei", await materii(), [["p", M1, `${PREFIX} Carton ondulat CO3`, "70%"], ["r", M2, `${PREFIX} Carton ondulat CO5`, "30%"]]);
+  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "Colorant adus de client" } });
+  egal("a treia poate fi și text, fără cantitate", (await materii()).length, 3);
+  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} carton ondulat co5` } });
+  egal("aceeași materie nu intră de două ori: se spune, nu se scrie", [(await materii()).length, /eroare_materie=/.test(unde(r))], [3, true]);
+  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "  " } });
+  egal("gol și salvat nu șterge nimic", [(await materii()).length, /eroare_materie=/.test(unde(r))], [3, true]);
+  cas = caseta((await cer("get", `/productie/${CP}`, MIHAI, { query: { eroare_materie: "e deja" } })).corp);
+  bine("caseta le arată pe toate trei, cu „Scoate” pe fiecare, cantitățile și stocul fiecăreia", (cas.match(/data-materie-rand=/g) || []).length === 3 && cas.includes("Materia primă — 3") && (cas.match(/\/scoate"/g) || []).length === 3 && cas.includes(">70%<") && cas.includes(">30%<") && /Pe stoc în CT-Park: 1\.000 buc pe 2 paleți/.test(cas) && /Pe stoc în CT-Park: 500 buc pe 2 paleți/.test(cas) && cas.includes("Scrisă ca text") && cas.includes("data-eroare-materie"), cas.slice(0, 500));
+  const casAgent = caseta((await cer("get", `/productie/${CP}`, AGENT)).corp);
+  bine("agentul le vede, dar fără „Scoate”", (casAgent.match(/data-materie-rand=/g) || []).length === 3 && !casAgent.includes('/scoate"'));
+  fisa = (await cer("get", `/productie/${CP}/pdf`, MIHAI)).corp;
+  bine("fișa de lot le scrie pe toate, cu cantitățile", fisa.includes("TMC Carton ondulat CO3 (TMC-CO3) — 70% + TMC Carton ondulat CO5 (TMC-CO5) — 30% + Colorant adus de client"), (fisa.match(/Raw material[\s\S]{0,260}/) || [""])[0]);
+  r = await cer("post", `/productie/${CP}/materie/p/scoate`, AGENT, { body: {} });
+  egal("agentul nu poate scoate", (await materii()).length, 3);
+  r = await cer("post", `/productie/${CP}/materie/p/scoate`, MIHAI, { body: { inapoi: `/productie/${CP}/necesar` } });
+  egal("scoasă prima: a doua îi ia locul pe comandă, cu cantitatea ei; întoarcerea pe pagina cerută", [await materii(), unde(r), Number(unul(`SELECT materie_produs_id FROM comenzi_productie WHERE id = ${CP}`))], [[["p", M2, `${PREFIX} Carton ondulat CO5`, "30%"], ["r", null, "Colorant adus de client", ""]], `/productie/${CP}/necesar`, M2]);
+  const idText = (await FC.materiileComenzii(q(`SELECT * FROM comenzi_productie WHERE id = ${CP}`)[0]))[1].cheie;
+  await cer("post", `/productie/${CP_RETETA}/materie/${idText}/scoate`, MIHAI, { body: {} });
+  egal("rândul unei comenzi nu se scoate prin altă comandă", (await materii()).length, 2);
+  await cer("post", `/productie/${CP}/materie/${idText}/scoate`, MIHAI, { body: {} });
+  await cer("post", `/productie/${CP}/materie/p/scoate`, MIHAI, { body: {} });
+  egal("scoase toate: comanda rămâne fără materie primă", [await materii(), unul(`SELECT materie_produs_id FROM comenzi_productie WHERE id = ${CP}`), unul(`SELECT materie_cantitate FROM comenzi_productie WHERE id = ${CP}`)], [[], null, null]);
 
   // ------------------------------------------------------------------------
   console.log("\n6. Socoteala din spate");

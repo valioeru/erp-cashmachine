@@ -159,7 +159,7 @@ function curataGhicit() {
   q(`INSERT INTO fluxuri_pasi (flux_id, pas_nr, utilaj_cod, operatie) VALUES (${flux}, 1, 'TAU-01', 'Extrudare'), (${flux}, 2, 'TAU-02', 'Debitare/rebobinare')`);
   q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, status, flux_id, client_text)
        VALUES (${CMD}, 'TAU-20261109-020', 'TAU Folie manuala 12my', '720', 'buc', 'noua', ${flux}, 'TAU Client'),
-              (${CMD2}, 'TAU-20261109-021', 'TAU Folie manuala 12my', 'cât iese din jumbo', 'buc', 'noua', NULL, 'TAU Client')`);
+              (${CMD2}, 'TAU-20261109-021', 'TAU Folie manuala 12my', 'cât iese din jumbo', 'buc', 'noua', ${flux}, 'TAU Client')`);
   q(`INSERT INTO resurse (id, nume, activ) VALUES (${OM_STRETCH}, 'TAU Om Stretch', 1), (${OM_EXT}, 'TAU Om Extruder', 1)`);
   q(`INSERT INTO resurse_competente (resursa_id, utilaj_id, nivel) VALUES (${OM_STRETCH}, ${U_STRETCH}, 2), (${OM_EXT}, ${U_EXT}, 2)`);
   q(`INSERT INTO resurse_program (resursa_id, data, schimb) VALUES (${OM_STRETCH}, '${ZI}', 'S1'), (${OM_EXT}, '${ZI}', 'S1')`);

@@ -127,6 +127,7 @@ function curata() {
   q(`DELETE FROM alocari_resurse WHERE alocare_id IN (SELECT id FROM alocari_productie WHERE comanda_productie_id IN (${CMD}, ${CMD_ALTA}))`);
   q(`DELETE FROM alocari_productie WHERE comanda_productie_id IN (${CMD}, ${CMD_ALTA})`);
   q(`DELETE FROM comenzi_productie WHERE id IN (${CMD}, ${CMD_ALTA})`);
+  q(`DELETE FROM fluxuri WHERE id = 98899`);
   q(`DELETE FROM resurse_program WHERE resursa_id IN (${OM_A}, ${OM_B}, ${OM_STRAIN})`);
   q(`DELETE FROM resurse_competente WHERE resursa_id IN (${OM_A}, ${OM_B}, ${OM_STRAIN})`);
   q(`DELETE FROM resurse WHERE id IN (${OM_A}, ${OM_B}, ${OM_STRAIN})`);
@@ -182,6 +183,9 @@ const sterge = (cmd) => {
   q(`INSERT INTO utilaje (id, cod, denumire, activ, ore_pe_zi) VALUES (${U1}, 'TAZ-01', 'TAZ Mașină cartoane', 1, 8), (${U_24}, 'TAZ-02', 'TAZ Extruder', 1, 24), (${U_OPRIT}, 'TAZ-03', 'TAZ Scoasă din uz', 0, 8)`);
   q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, status, client_text) VALUES
        (${CMD}, 'TAZ-1', 'TAZ Cutie D5', '10000', 'buc', 'noua', 'TAZ Client'), (${CMD_ALTA}, 'TAZ-2', 'TAZ Altă cutie', '500', 'buc', 'in_productie', 'TAZ Client')`);
+  // De la 07.12.2026 alocarea cere fluxul ales pe comandă (lib/flux-etape.js).
+  q(`INSERT INTO fluxuri (id, cod, denumire, activ) VALUES (98899, 'F-TAZ', 'TAZ flux', 1)`);
+  q(`UPDATE comenzi_productie SET flux_id = 98899 WHERE id IN (${CMD}, ${CMD_ALTA})`);
   q(`INSERT INTO resurse (id, nume, activ) VALUES (${OM_A}, 'TAZ Om A', 1), (${OM_B}, 'TAZ Om B', 1), (${OM_STRAIN}, 'TAZ Om fără competență', 1)`);
   q(`INSERT INTO resurse_competente (resursa_id, utilaj_id, nivel) VALUES (${OM_A}, ${U1}, 2), (${OM_B}, ${U1}, 2)`);
   // Programul: luni amândoi; marți doar A; miercuri doar B; joi nu e scris nimic.
