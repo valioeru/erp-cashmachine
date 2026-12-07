@@ -126,17 +126,33 @@ function interval(query) {
 
 async function culege({ deLa, panaLa, prag, separat }) {
   const GRUPURI = grupuri(separat);
+  // CLIENȚII RECURENȚI (Vali, 07.12.2026: „dă-mi și clienții recurenți de la
+  // o lună la alta"). Recurent într-o lună = client facturat și în luna
+  // calendaristică de dinainte. Ca prima lună din interval să aibă cu ce se
+  // compara, se citește și luna dinaintea ei — doar pentru comparație, banii
+  // ei nu intră nicăieri.
+  const lunaInainte = (l) => {
+    const [a, m] = String(l).split("-").map(Number);
+    return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, "0")}`;
+  };
+  const deLaExtins = lunaInainte(deLa.slice(0, 7)) + "-01";
+  const inainteToti = new Map(); // luna → Set(clienți), doar pentru zilele dinaintea intervalului
+  const inainteAgent = new Map(); // agent → luna → Set
   const randuri = await db
     .prepare(
       `SELECT SUBSTR(f.data_emiterii, 1, 7) AS luna,
+              SUBSTR(f.data_emiterii, 1, 10) AS zi,
               p.id AS partener_id,
               p.nume AS partener,
               COALESCE(fi.nume, '') AS firma,
+              COALESCE(f.agent_id, p.agent_id) AS agent_id,
+              ag.nume AS agent,
               COALESCE(l.net, 0) AS net,
               CASE WHEN l.net IS NULL THEN 1 ELSE 0 END AS fara_linii
          FROM (SELECT * FROM facturi WHERE activ = 1) f
          JOIN parteneri p ON p.id = f.partener_id
          LEFT JOIN firme fi ON fi.id = f.firma_id
+         LEFT JOIN utilizatori ag ON ag.id = COALESCE(f.agent_id, p.agent_id)
          LEFT JOIN (SELECT factura_id, SUM(cantitate * pret_unitar) AS net
                       FROM facturi_linii GROUP BY factura_id) l ON l.factura_id = f.id
         WHERE f.directie = 'vanzare'
@@ -145,7 +161,7 @@ async function culege({ deLa, panaLa, prag, separat }) {
           AND SUBSTR(f.data_emiterii, 1, 10) >= ?
           AND SUBSTR(f.data_emiterii, 1, 10) <= ?`
     )
-    .all(deLa, panaLa);
+    .all(deLaExtins, panaLa);
 
   const luni = new Map();
   const cheile = GRUPURI.map((g) => g.cheie);
@@ -178,6 +194,12 @@ async function culege({ deLa, panaLa, prag, separat }) {
   // adunare ca restul coloanelor.
   const totiClientii = new Set();
   let faraLinii = 0;
+  // PE AGENȚI (Vali, 07.12.2026: „fă și sumele defalcate pe agenți, și
+  // clienți activi etc., tot"). Agentul unei facturi e cel scris pe ea; dacă
+  // nu e niciunul, agentul clientului; altfel „fără agent". Aceleași facturi,
+  // aceleași excluderi ca mai sus — suma agenților dă exact totalul paginii.
+  const agenti = new Map();
+  const agentGol = (nume) => Object.assign(lunaGoala(), { nume, luni: new Map() });
 
   for (const r of randuri) {
     const luna = String(r.luna || "").slice(0, 7);
@@ -199,6 +221,16 @@ async function culege({ deLa, panaLa, prag, separat }) {
       continue;
     }
 
+    if (String(r.zi || "") < deLa) {
+      // Dinaintea intervalului: ține minte doar cine a fost facturat.
+      if (!inainteToti.has(luna)) inainteToti.set(luna, new Set());
+      inainteToti.get(luna).add(r.partener_id);
+      const ia = Number(r.agent_id) || 0;
+      if (!inainteAgent.has(ia)) inainteAgent.set(ia, new Map());
+      if (!inainteAgent.get(ia).has(luna)) inainteAgent.get(ia).set(luna, new Set());
+      inainteAgent.get(ia).get(luna).add(r.partener_id);
+      continue;
+    }
     if (!luni.has(luna)) luni.set(luna, lunaGoala());
     const L = luni.get(luna);
     L.total += net;
@@ -210,6 +242,18 @@ async function culege({ deLa, panaLa, prag, separat }) {
       faraLinii++;
     }
     const grup = potrivit(GRUPURI, nume);
+    const idAgent = Number(r.agent_id) || 0;
+    if (!agenti.has(idAgent)) agenti.set(idAgent, agentGol(idAgent ? r.agent || "agent #" + idAgent : "fără agent"));
+    const A = agenti.get(idAgent);
+    A.total += net;
+    A.nr++;
+    A.clienti.add(r.partener_id);
+    if (grup) A[grup.cheie] += net; else A.altii += net;
+    if (!A.luni.has(luna)) A.luni.set(luna, { total: 0, nr: 0, clienti: new Set() });
+    const AL = A.luni.get(luna);
+    AL.total += net;
+    AL.nr++;
+    AL.clienti.add(r.partener_id);
     if (grup) {
       L[grup.cheie] += net;
       if (!numeGasite.has(grup.cheie)) numeGasite.set(grup.cheie, new Set());
@@ -238,7 +282,32 @@ async function culege({ deLa, panaLa, prag, separat }) {
   // Aici NU se adună: clienții distincți pe toată perioada sunt cei din
   // Set-ul global, nu suma celor lunari (vezi comentariul de la declarare).
   total.clienti = totiClientii;
-  return { luni: ordonate, total, scoase, numeGasite, faraLinii, grupuri: GRUPURI };
+  // Recurenți / noi / pierduți față de luna calendaristică de dinainte.
+  // Dacă prima lună din interval începe la mijlocul ei, zilele ei de dinainte
+  // se pun la un loc cu luna întreagă de dinainte — tot „înainte" sunt.
+  const fataDe = (acum, inainte) => {
+    let rec = 0;
+    for (const c of acum) if (inainte.has(c)) rec++;
+    return { recurenti: rec, noi: acum.size - rec, pierduti: inainte.size - rec, inainte: inainte.size };
+  };
+  const reuniune = (...s) => { const o = new Set(); for (const x of s) if (x) for (const c of x) o.add(c); return o; };
+  for (const [luna, L] of luni) {
+    const pr = lunaInainte(luna);
+    Object.assign(L, fataDe(L.clienti, reuniune(luni.has(pr) ? luni.get(pr).clienti : null, inainteToti.get(pr))));
+  }
+  for (const [id, A] of agenti) {
+    const ia = inainteAgent.get(id) || new Map();
+    for (const [luna, x] of A.luni) {
+      const pr = lunaInainte(luna);
+      Object.assign(x, fataDe(x.clienti, reuniune(A.luni.has(pr) ? A.luni.get(pr).clienti : null, ia.get(pr))));
+    }
+  }
+
+  // Agenții, de la cel cu cea mai mare sumă în jos; „fără agent" mereu ultimul.
+  const agentiOrdonati = [...agenti.entries()]
+    .map(([id, a]) => Object.assign(a, { id }))
+    .sort((a, b) => (a.id === 0) - (b.id === 0) || b.total - a.total || String(a.nume).localeCompare(String(b.nume), "ro"));
+  return { luni: ordonate, total, scoase, numeGasite, faraLinii, grupuri: GRUPURI, agenti: agentiOrdonati };
 }
 
 const LUNI_RO = ["ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sep", "oct", "nov", "dec"];
@@ -261,7 +330,8 @@ function register(router) {
       "/rapoarte/clienti-cheie?de_la=" + encodeURIComponent(deLa) + "&pana_la=" + encodeURIComponent(panaLa) +
       "&prag=" + prag + (extra || "");
 
-    const capete = ["Luna", ...GRUPURI.map((g) => g.nume), "Ceilalți", "Total lună", "Facturi", "Clienți activi"];
+    const capete = ["Luna", ...GRUPURI.map((g) => g.nume), "Ceilalți", "Total lună", "Facturi", "Clienți activi", "Recurenți", "Noi", "Pierduți"];
+    const mic = (t) => `<br><span style="color:var(--text-muted);font-size:12px">${t}</span>`;
     const randuri = d.luni.map(([luna, L]) => [
       `<strong>${esc(numeLuna(luna))}</strong>`,
       ...GRUPURI.map((g) => `${money(L[g.cheie])}<br>${pct(L[g.cheie], L.total)}`),
@@ -269,6 +339,9 @@ function register(router) {
       `<strong>${money(L.total)}</strong>`,
       String(L.nr) + (L.faraLinii ? ` <span style="color:var(--danger)" title="fără linii, valorează 0">(${L.faraLinii})</span>` : ""),
       `<strong>${L.clienti.size}</strong>`,
+      `<strong data-recurenti="${esc(luna)}">${L.recurenti}</strong>${mic(proc(L.recurenti, L.clienti.size).toFixed(0) + "% din activi")}`,
+      String(L.noi),
+      `${L.pierduti}${mic("din " + L.inainte + " luna dinainte")}`,
     ]);
     randuri.push([
       "<strong>TOTAL</strong>",
@@ -278,6 +351,40 @@ function register(router) {
       `<strong>${d.total.nr}</strong>`,
       // Nu e suma coloanei de deasupra, și e bine să se vadă de ce.
       `<strong>${d.total.clienti.size}</strong><br><span style="color:var(--text-muted);font-size:11px" title="Un client care cumpără în mai multe luni e numărat o singură dată aici, deși apare în fiecare lună mai sus.">distincți, nu suma</span>`,
+      "", "", "",
+    ]);
+
+    // Pe agenți, toată perioada: aceleași coloane ca tabelul lunar, plus cota
+    // agentului din total.
+    const capeteAgenti = ["Agent", ...GRUPURI.map((g) => g.nume), "Ceilalți", "Total agent", "Din total", "Facturi", "Clienți activi"];
+    const randuriAgenti = d.agenti.map((a) => [
+      `<strong data-agent="${a.id}">${esc(a.nume)}</strong>`,
+      ...GRUPURI.map((g) => `${money(a[g.cheie])}<br>${pct(a[g.cheie], a.total)}`),
+      `${money(a.altii)}<br>${pct(a.altii, a.total)}`,
+      `<strong>${money(a.total)}</strong>`,
+      `${proc(a.total, d.total.total).toFixed(1).replace(".", ",")}%`,
+      String(a.nr),
+      `<strong>${a.clienti.size}</strong>`,
+    ]);
+    randuriAgenti.push([
+      "<strong>TOTAL</strong>",
+      ...GRUPURI.map((g) => `<strong>${money(d.total[g.cheie])}</strong>`),
+      `<strong>${money(d.total.altii)}</strong>`,
+      `<strong>${money(d.total.total)}</strong>`,
+      "100,0%",
+      `<strong>${d.total.nr}</strong>`,
+      `<strong>${d.total.clienti.size}</strong><br><span style="color:var(--text-muted);font-size:11px" title="Un client facturat de doi agenți e numărat la fiecare dintre ei, dar o singură dată aici.">distincți, nu suma</span>`,
+    ]);
+    // Agenții lună cu lună: suma, cota din lună și câți clienți a facturat.
+    const capeteAgentiLuni = ["Luna", ...d.agenti.map((a) => esc(a.nume)), "Total lună"];
+    const randuriAgentiLuni = d.luni.map(([luna, L]) => [
+      `<strong>${esc(numeLuna(luna))}</strong>`,
+      ...d.agenti.map((a) => {
+        const x = a.luni.get(luna);
+        if (!x) return '<span style="color:var(--text-muted)">—</span>';
+        return `${money(x.total)}<br>${pct(x.total, L.total)} <span style="color:var(--text-muted);font-size:12px">· ${x.clienti.size} ${x.clienti.size === 1 ? "client" : "clienți"}, ${x.recurenti} ${x.recurenti === 1 ? "recurent" : "recurenți"} · ${x.nr} fact.</span>`;
+      }),
+      `<strong>${money(L.total)}</strong><br><span style="color:var(--text-muted);font-size:12px">${L.clienti.size} clienți · ${L.nr} fact.</span>`,
     ]);
 
     const ceAIntrat = GRUPURI.map((g) => {
@@ -333,7 +440,27 @@ function register(router) {
       }
 
       <h2>Lună cu lună</h2>
+      <p style="margin:0 0 8px;color:var(--text-muted);font-size:13px;max-width:900px">
+        <strong>Recurenți</strong> = clienți facturați și în luna dinainte. <strong>Noi</strong> = facturați luna asta, dar nu și luna dinainte
+        (pot fi clienți vechi care au sărit o lună). <strong>Pierduți</strong> = facturați luna dinainte, dar nu și luna asta.
+        Luna în curs e incompletă, deci la ea „pierduți” înseamnă doar „încă nefacturați”.
+      </p>
       ${d.luni.length ? table(capete, randuri) : "<p>Nicio factură în intervalul ales.</p>"}
+
+      ${
+        d.luni.length
+          ? `<h2 id="agenti">Pe agenți</h2>
+             <p style="margin:0 0 8px;color:var(--text-muted);font-size:13px;max-width:900px">
+               Aceleași facturi și aceleași excluderi ca mai sus, împărțite după agentul scris pe factură
+               (dacă factura n-are, agentul clientului). Suma agenților dă exact totalul. „Clienți activi” =
+               clienți diferiți cărora agentul le-a facturat în interval.
+             </p>
+             <div data-pe-agenti>${table(capeteAgenti, randuriAgenti)}</div>
+             <h2>Agenții, lună cu lună</h2>
+             <p style="margin:0 0 8px;color:var(--text-muted);font-size:13px">Sub fiecare sumă: cât e din luna respectivă, câți clienți activi, câți dintre ei recurenți (facturați de același agent și luna dinainte) și câte facturi.</p>
+             <div data-agenti-luni>${table(capeteAgentiLuni, randuriAgentiLuni)}</div>`
+          : ""
+      }
 
       <h2>Ce s-a scos din calcul</h2>
       <ul style="font-size:13px;line-height:1.7">
