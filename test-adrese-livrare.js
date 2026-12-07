@@ -129,7 +129,7 @@ const mesaj = (r) => decodeURIComponent((String(locatie(r)).match(/adresa_livrar
 
 (async () => {
   console.log("── Fără bază ────────────────────────────────────────────────");
-  egal("adresa din formular: curățată, cu numele ei", ADRL.dinFormular({ denumire: "  Depozit   Cluj ", adresa: " Str. Fabricii  12,\n Cluj-Napoca " }, []), { ok: true, denumire: "Depozit Cluj", adresa: "Str. Fabricii 12, Cluj-Napoca" });
+  egal("adresa din formular: curățată, cu numele ei", ADRL.dinFormular({ denumire: "  Depozit   Cluj ", adresa: " Str. Fabricii  12,\n Cluj-Napoca " }, []), { ok: true, denumire: "Depozit Cluj", adresa: "Str. Fabricii 12, Cluj-Napoca", contact: "", telefon: "" });
   egal("fără adresă, prea lungă, nume prea lung: refuzate cu mesaj", [/Scrie adresa/.test(ADRL.dinFormular({ denumire: "X" }, []).eroare), /prea lungă/.test(ADRL.dinFormular({ adresa: "a".repeat(401) }, []).eroare), /Numele adresei/.test(ADRL.dinFormular({ adresa: "a", denumire: "n".repeat(61) }, []).eroare)], [true, true, true]);
   egal("aceeași adresă scrisă puțin altfel nu intră a doua oară", [ADRL.dinFormular({ adresa: "STR. FABRICII, 12 — Cluj-Napoca" }, ["Str. Fabricii 12, Cluj-Napoca"]).eroare, ADRL.eDeja("", ["x"]), ADRL.eDeja("Altă stradă 1", ["Str. Fabricii 12"])], ["Clientul are deja adresa asta de livrare.", false, false]);
   const o = LL.optiuni({ adresa: "Str. Lungă 5", localitate: "Craiova", adresa_livrare: "Depozit Nord, Pitești" }, [], [{ denumire: "Magazin Unirii", adresa: "Bd. Unirii 10, București" }, { denumire: "", adresa: "Hala 2, Brașov" }, { denumire: "Dublura", adresa: "depozit nord pitesti" }]);

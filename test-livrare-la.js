@@ -128,11 +128,11 @@ const json = async (partener, user) => { const r = await cer("/comenzi/livrare-l
   const P = { adresa: "Str. Lungă 5", localitate: "Craiova", judet: "Dolj", adresa_livrare: "Depozit Nord\nHala 3, Pitești", persoana_contact: "Ion Popescu", telefon: "0722 111 222", email: "ion@firma.ro" };
   const C = [{ nume: "Ana Marin", functie: "Achiziții", telefon: "0733 000 111", email: "ana@firma.ro" }, { nume: "ion popescu", functie: "Director", telefon: "", email: "ion2@firma.ro" }, { nume: " ", telefon: "1" }];
   let o = LL.optiuni(P, C);
-  egal("adresele: întâi cea de livrare, apoi a firmei (întregită cu localitatea și județul)", o.adrese, [{ text: "Depozit Nord, Hala 3, Pitești", fel: "adresa de livrare" }, { text: "Str. Lungă 5, Craiova, Jud. Dolj", fel: "adresa firmei" }]);
+  egal("adresele: întâi cea de livrare, apoi a firmei (întregită cu localitatea și județul)", o.adrese.map((x) => ({ text: x.text, fel: x.fel })), [{ text: "Depozit Nord, Hala 3, Pitești", fel: "adresa de livrare" }, { text: "Str. Lungă 5, Craiova, Jud. Dolj", fel: "adresa firmei" }]);
   egal("persoanele: cea de pe fișă, apoi cele de la Contacte; aceeași persoană nu apare de două ori, iar cele fără nume nu apar", o.contacte, [{ nume: "Ion Popescu", telefon: "0722 111 222", email: "ion@firma.ro", fel: "de pe fișa firmei" }, { nume: "Ana Marin", telefon: "0733 000 111", email: "ana@firma.ro", fel: "Achiziții" }]);
   egal("din start: adresa de livrare și persoana de pe fișă, cu telefonul și emailul ei", o.implicit, { livrare_adresa: "Depozit Nord, Hala 3, Pitești", livrare_contact: "Ion Popescu", livrare_telefon: "0722 111 222", livrare_email: "ion@firma.ro" });
   o = LL.optiuni({ adresa: "Str. Lungă 5, Craiova", localitate: "Craiova", judet: "Dolj", telefon: "0722", email: "office@firma.ro" }, []);
-  egal("partener cu livrarea „aceeași” și fără persoană pe fișă: adresa firmei (localitatea nu se repetă), telefonul și emailul firmei", [o.adrese, o.contacte, o.implicit], [[{ text: "Str. Lungă 5, Craiova, Jud. Dolj", fel: "adresa firmei (și de livrare)" }], [], { livrare_adresa: "Str. Lungă 5, Craiova, Jud. Dolj", livrare_contact: "", livrare_telefon: "0722", livrare_email: "office@firma.ro" }]);
+  egal("partener cu livrarea „aceeași” și fără persoană pe fișă: adresa firmei (localitatea nu se repetă), telefonul și emailul firmei", [o.adrese.map((x) => ({ text: x.text, fel: x.fel })), o.contacte, o.implicit], [[{ text: "Str. Lungă 5, Craiova, Jud. Dolj", fel: "adresa firmei (și de livrare)" }], [], { livrare_adresa: "Str. Lungă 5, Craiova, Jud. Dolj", livrare_contact: "", livrare_telefon: "0722", livrare_email: "office@firma.ro" }]);
   o = LL.optiuni({ adresa: "Str. Lunga 5", adresa_livrare: "STR. LUNGĂ, 5" }, null);
   egal("adresa de livrare scrisă la fel ca a firmei nu apare de două ori", o.adrese.length, 1);
   egal("fără partener: nimic, fără să pice", LL.optiuni(null, null), { adrese: [], contacte: [], implicit: { livrare_adresa: "", livrare_contact: "", livrare_telefon: "", livrare_email: "" } });
@@ -153,6 +153,19 @@ const json = async (partener, user) => { const r = await cer("/comenzi/livrare-l
     "INSERT INTO mk_contacte (partener_id, nume, functie, telefon, email, activ) VALUES (98301, 'Plecat Demult', 'Fost', '0700', 'p@lltest.ro', 0)",
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, cota_tva) VALUES (98321,'LL-1','Produs LL','buc',10,21)",
   ]) exec(s);
+
+  // Persoana de contact pentru livrare, pe adresă (Vali, 07.12.2026).
+  {
+    const pf = { adresa: "Str. Lungă 5", localitate: "Craiova", judet: "Dolj", adresa_livrare: "Depozit Nord, Hala 3, Pitești", livrare_contact: "Magazioner Dan", livrare_telefon: "0733 000 111", persoana_contact: "Ion Popescu", telefon: "0722", email: "office@firma.ro" };
+    const x = LL.optiuni(pf, [{ nume: "Ana Achiziții", telefon: "0744", email: "ana@firma.ro", functie: "achiziții" }], [{ denumire: "Depozit Cluj", adresa: "Str. Fabricii 1, Cluj", contact: "Vasile Cluj", telefon: "0755" }, { denumire: "Fără om", adresa: "Str. Goală 2, Iași" }]);
+    egal("fiecare adresă își aduce omul de la livrare: cea de pe fișă pe al ei, a firmei niciunul, celelalte pe ai lor", x.adrese.map((a) => [a.fel, a.contact, a.telefon]), [["adresa de livrare", "Magazioner Dan", "0733 000 111"], ["adresa firmei", "", ""], ["Depozit Cluj", "Vasile Cluj", "0755"], ["Fără om", "", ""]]);
+    egal("comanda nouă pornește cu omul adresei de livrare, nu cu cel de pe fișa firmei; emailul rămâne al firmei", x.implicit, { livrare_adresa: "Depozit Nord, Hala 3, Pitești", livrare_contact: "Magazioner Dan", livrare_telefon: "0733 000 111", livrare_email: "office@firma.ro" });
+    egal("oamenii de la adrese se pot alege și din lista de persoane", x.contacte.map((c) => c.nume), ["Ion Popescu", "Ana Achiziții", "Magazioner Dan", "Vasile Cluj"]);
+    const y = LL.optiuni({ adresa: "Str. Lungă 5", persoana_contact: "Ion Popescu", telefon: "0722", livrare_contact: "Portar Gică", livrare_telefon: "0766" }, []);
+    egal("cu livrarea „aceeași cu adresa firmei”, omul de la livrare e tot cel scris pentru livrare", [y.adrese.map((a) => [a.fel, a.contact]), y.implicit.livrare_contact, y.implicit.livrare_telefon], [[["adresa firmei (și de livrare)", "Portar Gică"]], "Portar Gică", "0766"]);
+    const z = LL.optiuni({ adresa: "Str. Lungă 5", persoana_contact: "Ion Popescu", telefon: "0722" }, []);
+    egal("fără om la livrare rămâne ca până acum: persoana de contact a firmei", [z.implicit.livrare_contact, z.implicit.livrare_telefon], ["Ion Popescu", "0722"]);
+  }
 
   console.log("\n── Ce primește formularul când se alege clientul ────────────");
   let x = await json(98301);
