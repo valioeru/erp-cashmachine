@@ -279,7 +279,8 @@ const rot = (v) => Math.round(Number(v) * 100) / 100;
   // sus trebuia derulat până jos de fiecare dată.
   {
     const p = await cer("/rapoarte/clienti-cheie", { de_la: "2025-10-01", pana_la: "2026-10-24" });
-    const luni = (p.corp.match(/>(ian|feb|mar|apr|mai|iun|iul|aug|sep|oct|nov|dec) (\d{4})</g) || [])
+    // Doar tabelul „Lună cu lună": cel pe agenți, de dedesubt, are și el lunile lui.
+    const luni = (p.corp.split('id="agenti"')[0].match(/>(ian|feb|mar|apr|mai|iun|iul|aug|sep|oct|nov|dec) (\d{4})</g) || [])
       .map((x) => x.replace(/[><]/g, ""));
     if (luni.length < 2) ok("prea puține luni ca să verific ordinea (" + luni.length + ")");
     else {
@@ -289,6 +290,51 @@ const rot = (v) => Math.round(Number(v) * 100) / 100;
       if (descrescator) ok("lunile vin de la cea mai recentă în jos (" + luni[0] + " prima)");
       else rau("lunile nu sunt în ordine inversă: " + luni.slice(0, 4).join(" → "));
     }
+  }
+
+  // --- pe agenți (Vali, 07.12.2026) -----------------------------------------
+  // Agentul facturii bate agentul clientului; fără niciunul → „fără agent".
+  // Suma agenților trebuie să dea exact totalul, iar clienții activi ai unui
+  // agent sunt cei DISTINCȚI facturați de el.
+  {
+    exec("UPDATE facturi SET agent_id = 2 WHERE id IN (96501, 96502)");      // Delivery + Cargus → agentul 2
+    exec("UPDATE parteneri SET agent_id = 3 WHERE id = 96506");               // clientul oarecare → agentul 3 (pe client)
+    exec("UPDATE facturi SET agent_id = 2 WHERE id = 96507");                 // exclusă: nu trebuie să apară la nimeni
+    const da = await mod.culege({ deLa: "2026-01-01", panaLa: "2026-02-28", prag: 100000 });
+    const a2 = da.agenti.find((x) => x.id === 2), a3 = da.agenti.find((x) => x.id === 3), a0 = da.agenti.find((x) => x.id === 0);
+    egal("agentul 2: suma facturilor lui (fără cea exclusă)", a2 && rot(a2.total), 15000);
+    egal("agentul 2: totul e la curieri", a2 && rot(a2.curieri), 15000);
+    egal("agentul 2: 2 clienți activi", a2 && a2.clienti.size, 2);
+    egal("agentul 3 ia facturile clientului lui, prin fișa clientului", a3 && a3.nr >= 1 && [...a3.clienti].join(","), "96506");
+    egal("agentul 3: totul e la «Ceilalți»", a3 && rot(a3.altii), a3 && rot(a3.total));
+    if (a0 && a0.nume === "fără agent") ok("restul stă la «fără agent»"); else rau("lipsește rândul «fără agent»");
+    egal("«fără agent» e ultimul", da.agenti[da.agenti.length - 1].id, 0);
+    egal("suma agenților = totalul", rot(da.agenti.reduce((s, x) => s + x.total, 0)), rot(da.total.total));
+    egal("facturile agenților = toate facturile", da.agenti.reduce((s, x) => s + x.nr, 0), da.total.nr);
+    const ian = a2 && a2.luni.get("2026-01");
+    egal("agentul 2, ianuarie: suma și clienții", ian && [rot(ian.total), ian.clienti.size, ian.nr], [15000, 2, 2]);
+    const p = await cer("/rapoarte/clienti-cheie", { query: { de_la: "2026-01-01", pana_la: "2026-02-28" } });
+    if (/data-pe-agenti/.test(p.corp) && /data-agenti-luni/.test(p.corp) && /fără agent/.test(p.corp)) ok("pagina arată «Pe agenți» și «Agenții, lună cu lună»");
+    else rau("pagina n-are tabelele pe agenți");
+    exec("UPDATE parteneri SET agent_id = NULL WHERE id = 96506");
+  }
+
+  // --- recurenți de la o lună la alta (Vali, 07.12.2026) ----------------------
+  {
+    const dr = await mod.culege({ deLa: "2026-01-01", panaLa: "2026-02-28", prag: 100000 });
+    const ian = dr.luni.find((x) => x[0] === "2026-01")[1], feb = dr.luni.find((x) => x[0] === "2026-02")[1];
+    egal("februarie: recurenți + noi = activi", feb.recurenti + feb.noi, feb.clienti.size);
+    egal("februarie: recurenți + pierduți = activii din ianuarie", feb.recurenti + feb.pierduti, ian.clienti.size);
+    if (feb.recurenti >= 1) ok("clientul facturat și în ianuarie, și în februarie e recurent"); else rau("niciun recurent în februarie");
+    // Doar februarie în interval: ianuarie se citește tot, pentru comparație,
+    // dar banii lui nu intră.
+    const d2 = await mod.culege({ deLa: "2026-02-01", panaLa: "2026-02-28", prag: 100000 });
+    egal("interval doar pe februarie: o singură lună", d2.luni.map((x) => x[0]), ["2026-02"]);
+    egal("…cu aceiași recurenți, luați din ianuarie de dinaintea intervalului", d2.luni[0][1].recurenti, feb.recurenti);
+    egal("…și cu același total al lunii", rot(d2.luni[0][1].total), rot(feb.total));
+    const p = await cer("/rapoarte/clienti-cheie", { query: { de_la: "2026-01-01", pana_la: "2026-02-28" } });
+    if (/data-recurenti="2026-02"/.test(p.corp) && />Recurenți</.test(p.corp) && />Pierduți</.test(p.corp)) ok("tabelul lunar are Recurenți, Noi, Pierduți");
+    else rau("lipsesc coloanele de recurență");
   }
 
   // --- curățenie după noi ----------------------------------------------------
