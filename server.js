@@ -73,6 +73,8 @@ require("./modules/etichete-produs").register(router);
 // ordinea inregistrarii, iar "/productie/:id" din productie.js ar inghiti
 // "/productie/utilaje" daca ar veni primul.
 require("./modules/utilaje").register(router);
+// Etapele de pe monitorul halei: tot inaintea productiei, din acelasi motiv.
+require("./modules/etape-lucru").register(router);
 require("./modules/program").register(router);
 // Rutele rețetelor se înregistrează ÎNAINTEA producției: acolo există
 // „/productie/:id", care altfel ar înghiți „/productie/retete" ca pe un id.
