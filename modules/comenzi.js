@@ -1490,6 +1490,13 @@ function register(router) {
       const k = Number(l.comanda_id);
       (liniiPeComanda.get(k) || liniiPeComanda.set(k, []).get(k)).push(l);
     }
+    // Comenzile care așteaptă marfă: când ții mouse-ul pe status apare căsuța cu
+    // estimarea de intrare în stoc, pe produs (Vali, 07.12.2026; lib/estimare-intrare.js).
+    const EI = require("../lib/estimare-intrare");
+    const estimari = await EI.pentruComenzi(comenzi.filter((c) => c.status === "asteapta_marfa").map((c) => c.id)).catch((e) => {
+      console.error("[comenzi] estimarea de intrare:", e.message);
+      return new Map();
+    });
     const celulaStatus = (c) => {
       const r = liniiPeComanda.has(Number(c.id)) ? SL.rezumat(liniiPeComanda.get(Number(c.id)), c) : "";
       // De unde se livrează, cum a hotărât administratorul (lib/indrumare-comanda.js) —
@@ -1497,7 +1504,7 @@ function register(router) {
       const IND = require("../lib/indrumare-comanda");
       const spre = IND.varianta(c.indrumare) && !["anulata", "livrata", "facturata", "in_livrare", "livrata_partial"].includes(String(c.status))
         ? `<div data-indrumare-lista="${IND.varianta(c.indrumare)}" style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(IND.VARIANTE[IND.varianta(c.indrumare)].text)}</div>` : "";
-      return stari.etichetaComenzii(c) + spre + (r ? `<div class="mic" data-status-produse style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(r)}</div>` : "");
+      return EI.invelit(stari.etichetaComenzii(c), estimari.get(Number(c.id)), esc, stari.textComenzii(c)) + spre + (r ? `<div class="mic" data-status-produse style="color:var(--text-muted);font-size:12px;margin-top:2px">${esc(r)}</div>` : "");
     };
     // Marja fiecărei comenzi, cu vorba ei (Vali, 18.11.2026; lib/marja-comanda.js).
     // Dacă liniile nu se pot citi, lista merge mai departe fără coloana asta.
@@ -1529,6 +1536,7 @@ function register(router) {
         }</span>`;
     };
     const body = `
+      ${estimari.size ? EI.STIL : ""}
       <div class="toolbar"><a href="/comenzi/nou" class="btn">+ Comandă nouă</a></div>
       <form class="filtre perioade" method="get" action="/comenzi">
         <span class="perioade-titlu">Perioada</span>
