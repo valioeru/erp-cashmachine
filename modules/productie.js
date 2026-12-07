@@ -1862,7 +1862,7 @@ function register(router) {
 
     // Materia primă aleasă pe comandă și furnizorul ei, ca omul de la post să
     // știe ce material ia din depozit.
-    const materiePdf = await FC.materiaComenzii(c);
+    const materiePdf = { nume: await FC.materiileText(c), cod: "" };
     const furnizorPdf = materiePdf.nume ? await FC.furnizorulComenzii(c) : "";
 
     const html = FL.fisa({
@@ -2014,6 +2014,18 @@ function register(router) {
             : ""
         }
       </details>`;
+
+    // Fluxul de producție și utilajul fiecărei etape (Vali, 07.12.2026;
+    // lib/flux-etape.js): se aleg ÎNAINTE de alocarea pe utilaj.
+    const FE = require("../lib/flux-etape");
+    const stareFlux = await FE.stare(c, liniiComanda);
+    const blocFlux = FE.bloc(c, stareFlux, {
+      poateScrie: FE.POATE(ctx.user),
+      fluxuri: fluxuriLista,
+      utilaje: await db.prepare("SELECT id, cod, denumire FROM utilaje WHERE activ = 1 ORDER BY denumire").all().catch(() => []),
+      eroare: ctx.query.eroare_flux,
+      mesaj: ctx.query.ok_flux,
+    });
 
     // Alocările: pe ce mașină și cu cine stă comanda asta. Fără ele, pagina
     // spune ce e de făcut, dar nu și cine o face.
@@ -2195,10 +2207,16 @@ function register(router) {
           : ""
       }
 
-      ${await FC.casetaProductie(c, { inapoi: `/productie/${c.id}`, poateScrie: poateAlegeFurnizor(ctx.user) })}
+      ${await FC.casetaProductie(c, { inapoi: `/productie/${c.id}`, poateScrie: poateAlegeFurnizor(ctx.user), eroareMaterie: ctx.query.eroare_materie })}
+
+      ${blocFlux}
 
       <h2 style="margin-bottom:4px">Pe ce se lucrează</h2>
-      <div class="toolbar" style="margin-top:0"><a class="btn" href="/productie/aloca/${c.id}">+ Alocă pe un utilaj</a>
+      <div class="toolbar" style="margin-top:0">${
+        stareFlux.flux
+          ? `<a class="btn secondary" href="/productie/aloca/${c.id}">+ Altă alocare, în afara etapelor</a>`
+          : `<span class="btn secondary" aria-disabled="true" data-aloca-oprita style="opacity:.55;cursor:not-allowed" title="Alege întâi fluxul de producție">+ Alocă pe un utilaj</span> <a href="#flux">alege întâi fluxul</a>`
+      }
         <a class="btn secondary" href="/productie/planificare">Vezi planificarea</a></div>
       ${
         alocari.length
@@ -2428,8 +2446,32 @@ function register(router) {
     const cerut = String(b.inapoi || "");
     const inapoi = cerut === `/productie/${id}/necesar` ? cerut : `/productie/${id}`;
     if (!poateAlegeFurnizor(ctx.user)) return redirect(ctx.res, inapoi);
+    // De la 07.12.2026 materia se ADAUGĂ (pot fi mai multe pe comandă), nu o
+    // înlocuiește pe cea dinainte; se scoate cu ruta de mai jos.
     const ales = await FC.rezolvaMaterie(b);
-    const r = await FC.seteazaMaterie(id, ales, ctx.user);
+    const r = await FC.adaugaMaterie(id, ales, ctx.user, b.cantitate);
+    if (!r.gasita) return redirect(ctx.res, "/productie");
+    redirect(ctx.res, inapoi + (r.eroare ? "?eroare_materie=" + encodeURIComponent(r.eroare) : ""));
+  });
+  // Fluxul comenzii și utilajul fiecărei etape (lib/flux-etape.js).
+  router.post("/productie/:id/flux", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10);
+    const r = await require("../lib/flux-etape").seteazaFlux(id, (ctx.body || {}).flux_id, ctx.user);
+    if (r.lipsa) return redirect(ctx.res, "/productie");
+    redirect(ctx.res, `/productie/${id}?${r.ok ? "ok_flux=" + encodeURIComponent(r.schimbat ? "Fluxul e ales. Alege acum utilajul fiecărei etape." : "Fluxul era deja acesta.") : "eroare_flux=" + encodeURIComponent(r.eroare)}#flux`);
+  });
+  router.post("/productie/:id/flux/utilaje", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10);
+    const r = await require("../lib/flux-etape").seteazaUtilaje(id, ctx.body || {}, ctx.user);
+    if (r.lipsa) return redirect(ctx.res, "/productie");
+    redirect(ctx.res, `/productie/${id}?${r.ok ? "ok_flux=" + encodeURIComponent("Utilajele etapelor sunt salvate. Alocă fiecare etapă de pe rândul ei.") : "eroare_flux=" + encodeURIComponent(r.eroare)}#flux`);
+  });
+  router.post("/productie/:id/materie/:cheie/scoate", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10);
+    const cerut = String((ctx.body || {}).inapoi || "");
+    const inapoi = cerut === `/productie/${id}/necesar` ? cerut : `/productie/${id}`;
+    if (!poateAlegeFurnizor(ctx.user)) return redirect(ctx.res, inapoi);
+    const r = await FC.scoateMaterie(id, ctx.params.cheie);
     if (!r.gasita) return redirect(ctx.res, "/productie");
     redirect(ctx.res, inapoi);
   });

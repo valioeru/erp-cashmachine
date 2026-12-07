@@ -1313,6 +1313,19 @@ function register(router) {
       .get(ctx.params.id);
     if (!c) return send(ctx.res, 404, layout({ user: ctx.user, title: "Negăsită", active: "/productie", body: "<p>Comanda nu există.</p>" }));
 
+    // Întâi fluxul, apoi alocarea (Vali, 07.12.2026: „înainte de alocare pe
+    // utilaj se alege fluxul de producție și pentru fiecare etapă din flux se
+    // alege utilaj"; lib/flux-etape.js). Fără flux ales pe comandă, omul e
+    // trimis să-l aleagă. Venit de pe o etapă, utilajul ei vine gata ales.
+    if (!nr(c.flux_id)) {
+      return redirect(ctx.res, `/productie/${c.id}?eroare_flux=${encodeURIComponent("Alege întâi fluxul de producție; apoi, pe fiecare etapă, utilajul. Abia după aceea se alocă.")}#flux`);
+    }
+    const pasCerut = nr((ctx.query || {}).pas) || null;
+    const etapaCeruta = pasCerut
+      ? await db.prepare("SELECT pas_nr, operatie FROM fluxuri_pasi WHERE flux_id = ? AND pas_nr = ?").get(nr(c.flux_id), pasCerut).catch(() => null)
+      : null;
+    const utilajEtapa = etapaCeruta ? await require("../lib/flux-etape").utilajulEtapei(c.id, pasCerut) : null;
+
     const caps = await capacitati();
     const variante = estimeaza([c], caps).get(Number(c.id)) || [];
 
@@ -1394,6 +1407,12 @@ function register(router) {
       </div>
 
       <form class="form" method="post" action="/productie/aloca/${c.id}" style="max-width:900px">
+        ${
+          etapaCeruta
+            ? `<input type="hidden" name="pas_nr" value="${nr(etapaCeruta.pas_nr)}">
+               <p data-etapa-alocata style="margin:0 0 10px"><span class="badge albastru">etapa ${nr(etapaCeruta.pas_nr)}</span> <strong>${esc(etapaCeruta.operatie || "")}</strong>${utilajEtapa ? " — utilajul etapei e ales mai jos; îl poți schimba." : ""}</p>`
+            : ""
+        }
         <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 10px">
           Apar toate utilajele active din hală — alegi tu pe ce se face comanda.
           ${
@@ -1406,7 +1425,7 @@ function register(router) {
         <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:14px">
           <label class="field">Utilaj
             <select name="utilaj_id" id="alocUtilaj" required>
-              <option value="" selected>— alege —</option>
+              <option value=""${utilajEtapa ? "" : " selected"}>— alege —</option>
               ${utilaje
                 .map((u) => {
                   const v = variante.find((x) => Number(x.utilaj_id) === Number(u.id));
@@ -1416,7 +1435,7 @@ function register(router) {
                     (u.cod ? ` (${esc(u.cod)})` : "") +
                     (String(u.status_date || "").toUpperCase() === "STANDBY" ? " — în standby" : "") +
                     (oreEstimate ? ` · ~${ore(v.ore)} h` : "");
-                  return `<option value="${u.id}" data-ore="${oreEstimate}">${eticheta}</option>`;
+                  return `<option value="${u.id}" data-ore="${oreEstimate}"${Number(u.id) === Number(utilajEtapa) ? " selected" : ""}>${eticheta}</option>`;
                 })
                 .join("")}
             </select>
@@ -1650,6 +1669,11 @@ function register(router) {
 
   router.post("/productie/aloca/:id", async (ctx) => {
     const b = ctx.body;
+    // Fără flux ales pe comandă nu se alocă (Vali, 07.12.2026).
+    const cuFlux = await db.prepare("SELECT id, flux_id FROM comenzi_productie WHERE id = ?").get(ctx.params.id).catch(() => null);
+    if (cuFlux && !nr(cuFlux.flux_id)) {
+      return redirect(ctx.res, `/productie/${cuFlux.id}?eroare_flux=${encodeURIComponent("Alege întâi fluxul de producție; apoi, pe fiecare etapă, utilajul. Abia după aceea se alocă.")}#flux`);
+    }
     const utilajId = nr(b.utilaj_id) || null;
     const data = String(b.data || "").slice(0, 10) || azi();
 
@@ -1740,8 +1764,8 @@ function register(router) {
       const x = bucati[i];
       const r = await db
         .prepare(
-          `INSERT INTO alocari_productie (comanda_productie_id, utilaj_id, data, ora_start, ore, cantitate, status, observatii, creat_de)
-           VALUES (?, ?, ?, ?, ?, ?, 'planificata', ?, ?) RETURNING id`
+          `INSERT INTO alocari_productie (comanda_productie_id, utilaj_id, data, ora_start, ore, cantitate, status, observatii, creat_de, pas_nr)
+           VALUES (?, ?, ?, ?, ?, ?, 'planificata', ?, ?, ?) RETURNING id`
         )
         .run(
           ctx.params.id,
@@ -1751,7 +1775,9 @@ function register(router) {
           x.ore,
           cantitati[i] || null,
           String(b.observatii || "").trim() || null,
-          ctx.user ? ctx.user.nume : null
+          ctx.user ? ctx.user.nume : null,
+          // Etapa din flux pe care s-a făcut alocarea (lib/flux-etape.js).
+          nr(b.pas_nr) || null
         );
       const alocareId = r.lastInsertRowid;
       if (!alocareId) continue;

@@ -175,6 +175,7 @@ const NUME_TABEL = {
   "comenzi_productie.produs_id": "comenzi de producție",
   "comenzi_productie_linii.produs_id": "linii de comandă de producție",
   "comenzi_productie.materie_produs_id": "comenzi de producție (ca materie primă)",
+  "comenzi_productie_materii.produs_id": "comenzi de producție (ca materie primă în plus)",
   "retete_componente.produs_id": "rânduri de rețetă (ca produs)",
   "retete_componente.componenta_id": "rânduri de rețetă (ca materie primă)",
   "miscari_stoc.produs_id": "mișcări de stoc",
