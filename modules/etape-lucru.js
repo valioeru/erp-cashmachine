@@ -1,0 +1,284 @@
+"use strict";
+// Producție → Etape: monitorul cu touch din hală (lib/etape-lucru.js).
+//
+// Calculatorul din hală stă logat pe contul producției (productie1).
+// Lucrătorii n-au cont: pe etapă își ating numele (din Producție → Resurse),
+// preiau, iar la sfârșit închid etapa cu cantitățile. Paginile de aici au
+// butoane mari, de atins cu degetul, și se reîmprospătează singure.
+const db = require("../lib/db");
+const { esc, layout, subnavProductie } = require("../lib/render");
+const { send, redirect } = require("../lib/router");
+const EL = require("../lib/etape-lucru");
+
+const nr = (v) => Number(v) || 0;
+const CALE = "/productie/etape";
+const ZILE_FINALIZATE = 3;
+
+const zileInUrma = (n) => new Date(Date.now() - n * 86400000).toLocaleString("sv-SE", { timeZone: "Europe/Bucharest" }).replace("T", " ").slice(0, 19);
+const dataScurta = (d) => { const s = String(d || ""); return /^\d{4}-\d{2}-\d{2}/.test(s) ? `${s.slice(8, 10)}.${s.slice(5, 7)}` : ""; };
+
+function capComanda(cp) {
+  const client = cp.client || cp.client_text || "";
+  return `<h3><a href="/productie/${cp.id}" style="text-decoration:none">${esc(cp.numar || "#" + cp.id)}</a> · ${esc(cp.tip_produs || "")}</h3>
+    <p style="margin:0 0 10px;color:var(--text-muted);font-size:14px">${client ? esc(client) + " · " : ""}${esc(String(cp.cantitate || ""))} ${esc(cp.um || "")}${
+      dataScurta(cp.data_livrare) ? ` · livrare ${dataScurta(cp.data_livrare)}` : ""
+    } · trimisă în producție ${EL.ora(cp.trimisa_productie_la)}</p>`;
+}
+
+// Etichetele cutiilor: tipărire dintr-o atingere, și întoarcere la retipărit.
+async function blocEtichete(s, poate) {
+  const cp = s.cp;
+  const loturi = await EL.loturiEtichete(cp.id);
+  const tiparite = loturi.reduce((t, l) => t + nr(l.tiparite), 0);
+  const cutii = s.cutii;
+  const formCutii = poate
+    ? `<form method="post" action="${CALE}/${cp.id}/cutii" class="et-rand" data-et-cutii>
+         <label class="et-camp">Câte cutii au rezultat<input name="cutii" inputmode="numeric" autocomplete="off" value="${cutii === null ? "" : cutii}" style="width:160px"></label>
+         <div class="et-camp"><button class="btn secondary et-mare" type="submit">${cutii === null ? "Salvează" : "Schimbă"}</button></div>
+       </form>`
+    : "";
+  let tipar = "";
+  if (cutii === null || cutii === 0) {
+    tipar = '<p class="mic">Scrie câte cutii au rezultat, ca să iasă câte o etichetă pentru fiecare.</p>';
+  } else if (!loturi.length) {
+    tipar = `<a class="btn et-mare" data-et-tipar="nou" href="/productie/etichete/noua?productie=${cp.id}&amp;cate=${cutii}">Tipărește etichetele pentru cele ${cutii} cutii</a>
+      <p class="mic" style="margin-top:6px">Se deschide eticheta comenzii, completată din comandă, cu ${cutii} bucăți: verifici și apeși „Tipărește”.</p>`;
+  } else if (loturi.length === 1) {
+    const l = loturi[0];
+    tipar =
+      tiparite < cutii && poate
+        ? `<form method="post" action="/productie/etichete/${l.id}/tipareste" data-et-tipar="rest">
+             <input type="hidden" name="fel" value="suplimentar"><input type="hidden" name="cate" value="${cutii - tiparite}">
+             <button class="btn et-mare" type="submit">Tipărește ${cutii - tiparite} ${cutii - tiparite === 1 ? "etichetă" : "etichete"} (cutiile ${tiparite + 1}–${cutii})</button>
+           </form>
+           <p class="mic" style="margin-top:6px">Lotul ${esc(l.lot)}: ${tiparite} din ${cutii} etichete sunt deja tipărite.</p>`
+        : `<p style="margin:0 0 8px"><span class="badge verde">etichete tipărite</span> Lotul ${esc(l.lot)}: ${tiparite} etichete pentru ${cutii} cutii.</p>`;
+    tipar += `<p style="margin:10px 0 0"><a class="btn secondary et-mare" data-et-retipar href="/productie/etichete/${l.id}">Retipărește etichete (din nou sau suplimentar)</a></p>`;
+  } else {
+    tipar = `<p style="margin:0 0 8px">Comanda are ${loturi.length} loturi de etichete; alege-l pe cel de tipărit:</p>
+      ${loturi.map((l) => `<p style="margin:0 0 8px"><a class="btn secondary et-mare" data-et-retipar href="/productie/etichete/${l.id}">Lot ${esc(l.lot)} · ${esc(l.produs || "")} · ${nr(l.tiparite)} tipărite</a></p>`).join("")}`;
+  }
+  return `<div class="et-card" id="etichete" data-et-etichete>
+    <h3>Etichetele cutiilor</h3>
+    ${formCutii}
+    ${tipar}
+  </div>`;
+}
+
+function register(router) {
+  // ---- Monitorul: toate comenzile trimise în producție -----------------------------
+  router.get(CALE, async (ctx) => {
+    const toate = String((ctx.query || {}).toate || "") === "1";
+    const comenzi = await db
+      .prepare(
+        `SELECT cp.*, p.nume AS client FROM comenzi_productie cp LEFT JOIN parteneri p ON p.id = cp.partener_id
+          WHERE cp.trimisa_productie_la IS NOT NULL AND cp.status <> 'anulata'
+            AND (cp.finalizata_etape_la IS NULL OR cp.finalizata_etape_la >= ?)
+          ORDER BY (cp.finalizata_etape_la IS NOT NULL), COALESCE(NULLIF(cp.data_livrare, ''), '9999'), cp.trimisa_productie_la
+          LIMIT 80`
+      )
+      .all(zileInUrma(toate ? 60 : ZILE_FINALIZATE));
+    const carduri = [];
+    let inLucru = 0, asteapta = 0, gata = 0;
+    for (const cp of comenzi) {
+      const s = await EL.citeste(cp);
+      if (s.toateGata) gata++;
+      else if (s.etape.some((e) => e.stare === "in_lucru")) inLucru++;
+      else asteapta++;
+      carduri.push(`<div class="et-card" id="c${cp.id}" data-et-comanda="${cp.id}">
+        ${capComanda(cp)}
+        ${EL.banda(s, (e) => `${CALE}/${cp.id}/${e.pas_nr}`)}
+        ${
+          s.toateGata
+            ? `<p style="margin:10px 0 0"><span class="badge verde">comanda finalizată ${EL.ora(s.finalizata_la)}</span>
+                 <a class="btn secondary" style="margin-left:8px" href="${CALE}/${cp.id}/${s.ultima}#etichete">Etichetele cutiilor</a></p>`
+            : ""
+        }
+      </div>`);
+    }
+    const body = `
+      ${subnavProductie(CALE, ctx.user)}
+      ${EL.STIL}
+      <p style="margin:0 0 8px;color:var(--text-muted);max-width:900px">
+        Comenzile trimise în producție, cu etapele lor. Atinge o etapă ca s-o preiei sau s-o închizi.
+        <strong>${inLucru}</strong> în lucru · <strong>${asteapta}</strong> așteaptă · <strong>${gata}</strong> finalizate ${toate ? "în ultimele 60 de zile" : `în ultimele ${ZILE_FINALIZATE} zile`}.
+        ${toate ? `<a href="${CALE}">Doar cele recente</a>` : `<a href="${CALE}?toate=1">Vezi și finalizatele mai vechi</a>`}
+      </p>
+      ${EL.LEGENDA}
+      ${carduri.length ? carduri.join("") : `<p data-et-gol>Nicio comandă nu e trimisă în producție. Se trimit din pagina comenzii de producție, cu „Trimite în producție”, după ce au fluxul, utilajele etapelor și materia primă alese.</p>`}
+      <script>
+        // Monitorul stă deschis toată ziua: se reîmprospătează singur.
+        setTimeout(function () { location.reload(); }, 60000);
+      </script>`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: "Etape de producție", active: "/productie", body }));
+  });
+
+  // ---- O etapă a unei comenzi ---------------------------------------------------
+  router.get(`${CALE}/:cp/:pas`, async (ctx) => {
+    const cpRand = await db
+      .prepare("SELECT cp.*, p.nume AS client FROM comenzi_productie cp LEFT JOIN parteneri p ON p.id = cp.partener_id WHERE cp.id = ?")
+      .get(parseInt(ctx.params.cp, 10) || 0);
+    const s = cpRand ? await EL.citeste(cpRand) : null;
+    const e = s && s.etape.find((x) => x.pas_nr === (parseInt(ctx.params.pas, 10) || 0));
+    if (!e || !s.trimisa) return redirect(ctx.res, CALE);
+    const cp = s.cp;
+    const poate = EL.POATE(ctx.user);
+    const q = ctx.query || {};
+    const um = esc(cp.um || "");
+    const aici = `${CALE}/${cp.id}/${e.pas_nr}`;
+    let actiune = "";
+    if (e.stare === "neajunsa") {
+      const inainte = s.etape.filter((x) => x.pas_nr < e.pas_nr && !x.gata).map((x) => `${x.pas_nr}. ${x.operatie}`);
+      actiune = `<p style="font-size:17px">Încă nu s-a ajuns la etapa asta. Întâi se finalizează: <strong>${esc(inainte.join(", "))}</strong>.</p>`;
+    } else if (e.poatePrelua) {
+      const oameni = await db.prepare("SELECT id, nume, functie FROM resurse WHERE activ = 1 ORDER BY nume").all().catch(() => []);
+      const ultima = e.ture[e.ture.length - 1];
+      actiune = `${
+        e.stare === "partiala"
+          ? `<p style="font-size:17px;margin:0 0 6px"><span class="badge galben">închisă parțial</span> ${esc(EL.MOTIVE[ultima.motiv_partial] || "")}${ultima.materie_lipsa ? ": " + esc(ultima.materie_lipsa) : ""}. Făcut până acum: <strong>${EL.cant(e.rezultat)} ${um}</strong>. O preia cine continuă.</p>`
+          : ""
+      }${
+        !poate
+          ? '<p class="mic">Etapele se preiau de pe contul producției.</p>'
+          : oameni.length
+            ? `<form method="post" action="${aici}/preia" data-et-preia>
+                 <p style="font-size:17px;font-weight:600;margin:0">Cine lucrează la etapa asta? Atinge-ți numele (pot fi mai mulți):</p>
+                 <div class="et-nume">${oameni.map((o) => `<label><input type="checkbox" name="operator" value="${o.id}"><span>${esc(o.nume)}</span></label>`).join("")}</div>
+                 <button class="btn et-mare" type="submit">Preiau etapa</button>
+               </form>
+               ${
+                 e.optionala && !e.ture.length
+                   ? `<form method="post" action="${aici}/sare" style="margin-top:14px" data-et-sare><button class="btn secondary et-mare" type="submit">Etapa nu se face la comanda asta — sari peste ea</button></form>`
+                   : ""
+               }`
+            : `<p>Nu e niciun lucrător în listă. Numele se scriu în <a href="/productie/resurse">Producție → Resurse</a>.</p>`
+      }`;
+    } else if (e.stare === "in_lucru") {
+      const materii = await require("../lib/furnizor-comanda").materiileComenzii(cp).catch(() => []);
+      const eUltima = e.pas_nr === s.ultima;
+      actiune = `<p style="font-size:17px;margin:0 0 10px"><span class="badge galben">în lucru</span> <strong>${esc(e.deschisa.operatori || "")}</strong>, preluată ${EL.ora(e.deschisa.preluat_la)}${
+        e.rezultat ? ` · făcut în turele dinainte: ${EL.cant(e.rezultat)} ${um}` : ""
+      }</p>
+      ${
+        poate
+          ? `<form method="post" action="${aici}/inchide" data-et-inchide>
+          <p style="font-weight:600;margin:0">Cum a mers?</p>
+          <div class="et-alege">
+            <label><input type="radio" name="fel" value="normal" checked><span>Normal, fără evenimente</span></label>
+            <label><input type="radio" name="fel" value="evenimente"><span>Cu evenimente (deșeu etc.)</span></label>
+          </div>
+          <div class="et-rand" data-grup="fel" data-val="normal">
+            <label class="et-camp">Cantitatea făcută${um ? " (" + um + ")" : ""}<input name="cantitate" inputmode="decimal" autocomplete="off" style="width:200px"></label>
+          </div>
+          <div data-grup="fel" data-val="evenimente" hidden>
+            <div class="et-rand">
+              <label class="et-camp">Cantitate intrată<input name="cantitate_intrata" inputmode="decimal" autocomplete="off" style="width:180px"></label>
+              <label class="et-camp">Produs rezultat${um ? " (" + um + ")" : ""}<input name="cantitate_rezultata" inputmode="decimal" autocomplete="off" style="width:180px"></label>
+              <label class="et-camp">Deșeu rezultat<input name="cantitate_deseu" inputmode="decimal" autocomplete="off" style="width:180px"></label>
+            </div>
+            <label class="et-camp" style="max-width:640px">De ce a rezultat deșeul<textarea name="motiv_deseu" rows="2" maxlength="500"></textarea></label>
+          </div>
+          ${eUltima ? `<div class="et-rand"><label class="et-camp">Câte cutii au rezultat (pentru etichete)<input name="cutii" inputmode="numeric" autocomplete="off" style="width:200px"></label></div>` : ""}
+          <p style="font-weight:600;margin:6px 0 0">Cum închizi?</p>
+          <div class="et-alege">
+            <label><input type="radio" name="inchidere" value="totala" checked><span>Etapa e gata</span></label>
+            <label><input type="radio" name="inchidere" value="partiala"><span>Închid parțial, mai e de lucru</span></label>
+          </div>
+          <div data-grup="inchidere" data-val="partiala" hidden>
+            <p style="font-weight:600;margin:0">De ce se oprește?</p>
+            <div class="et-alege">
+              <label><input type="radio" name="motiv_partial" value="schimb_tura"><span>Schimb de tură</span></label>
+              <label><input type="radio" name="motiv_partial" value="lipsa_materie"><span>Lipsă materie primă</span></label>
+            </div>
+            <div data-grup="motiv_partial" data-val="lipsa_materie" hidden>
+              <p style="font-weight:600;margin:0">Ce materie lipsește?</p>
+              <div class="et-alege">${materii.map((m) => `<label><input type="radio" name="materie_lipsa" value="${esc(m.cheie)}"><span>${esc(m.nume)}</span></label>`).join("")}</div>
+              <label class="et-camp" style="max-width:520px">${materii.length ? "Alta decât cele de mai sus" : "Materia care lipsește"}<input name="materie_lipsa_text" maxlength="200" autocomplete="off"></label>
+            </div>
+          </div>
+          <label class="et-camp" style="max-width:640px">Observații (dacă e ceva de spus)<input name="observatii" maxlength="500" autocomplete="off"></label>
+          <button class="btn et-mare" type="submit">Închide etapa</button>
+        </form>
+        <script>
+          (function () {
+            var f = document.querySelector("[data-et-inchide]");
+            if (!f) return;
+            function potriveste() {
+              f.querySelectorAll("[data-grup]").forEach(function (d) {
+                var ales = f.querySelector('input[name="' + d.dataset.grup + '"]:checked:not(:disabled)');
+                var parinteAscuns = d.parentElement.closest("[hidden]");
+                d.hidden = !(ales && ales.value === d.dataset.val) || Boolean(parinteAscuns);
+              });
+              f.querySelectorAll("input, textarea, select").forEach(function (i) { i.disabled = Boolean(i.closest("[hidden]")); });
+            }
+            f.addEventListener("change", function () { potriveste(); potriveste(); });
+            potriveste();
+          })();
+        </script>`
+          : ""
+      }`;
+    } else if (e.stare === "finalizata") {
+      actiune = `<p style="font-size:17px"><span class="badge verde">finalizată</span> ${EL.ora(e.inchis_la)} · făcut <strong>${EL.cant(e.rezultat)} ${um}</strong>${e.deseu ? ` · deșeu ${EL.cant(e.deseu)}` : ""}</p>`;
+    } else if (e.stare === "sarita") {
+      actiune = '<p style="font-size:17px"><span class="badge gri">sărită</span> Etapa nu se face la comanda asta.</p>';
+    }
+    const etichete = e.pas_nr === s.ultima && e.ture.some((t) => t.inchis_la && t.fel !== "sarita") ? await blocEtichete(s, poate) : "";
+    const body = `
+      ${subnavProductie(CALE, ctx.user)}
+      ${EL.STIL}
+      <div class="toolbar"><a class="btn secondary et-mare" href="${CALE}#c${cp.id}">← Toate comenzile</a></div>
+      ${q.eroare ? `<p class="badge rosu" data-et-eroare style="display:inline-block;white-space:normal;line-height:1.5;font-size:16px;margin:0 0 8px">${esc(String(q.eroare))}</p>` : ""}
+      ${q.ok ? `<div class="flash" role="status">${esc(String(q.ok))}</div>` : ""}
+      <div class="et-card">${capComanda(cp)}${EL.banda(s, (x) => `${CALE}/${cp.id}/${x.pas_nr}`)}</div>
+      <div class="et-card" data-et-etapa="${e.pas_nr}" data-et-stare="${e.stare}">
+        <h3>Etapa ${e.pas_nr}: ${esc(e.operatie)}${e.utilaj ? ` · ${esc(e.utilaj)}` : ""}</h3>
+        ${e.conditie ? `<p class="mic">${esc(e.conditie)}</p>` : ""}
+        ${actiune}
+      </div>
+      ${etichete}
+      ${e.ture.length ? `<div class="et-card"><h3>Cine a lucrat la etapa asta</h3>${EL.istoric([e])}</div>` : ""}`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: `Etapa ${e.pas_nr} · ${cp.numar || "#" + cp.id}`, active: "/productie", body }));
+  });
+
+  const inapoiLa = (ctx, r, okText, peMonitor) => {
+    const cp = parseInt(ctx.params.cp, 10) || 0, pas = parseInt(ctx.params.pas, 10) || 0;
+    if (r.lipsa) return redirect(ctx.res, CALE);
+    if (!r.ok) return redirect(ctx.res, `${CALE}/${cp}/${pas}?eroare=${encodeURIComponent(r.eroare)}`);
+    if (peMonitor) return redirect(ctx.res, `${CALE}#c${cp}`);
+    redirect(ctx.res, `${CALE}/${cp}/${pas}?ok=${encodeURIComponent(okText)}`);
+  };
+  router.post(`${CALE}/:cp/:pas/preia`, async (ctx) => {
+    const r = await EL.preia(ctx.params.cp, ctx.params.pas, (ctx.body || {}).operator, ctx.user);
+    inapoiLa(ctx, r, "Etapa e preluată. Când termini, o închizi de aici.");
+  });
+  router.post(`${CALE}/:cp/:pas/sare`, async (ctx) => {
+    const r = await EL.sare(ctx.params.cp, ctx.params.pas, ctx.user);
+    inapoiLa(ctx, r, "", true);
+  });
+  router.post(`${CALE}/:cp/:pas/inchide`, async (ctx) => {
+    const r = await EL.inchide(ctx.params.cp, ctx.params.pas, ctx.body || {}, ctx.user);
+    // Ultima etapă, închisă: rămâne pe pagină, la etichete. Altfel, înapoi la monitor.
+    if (r.ok && r.ultima) {
+      const cp = parseInt(ctx.params.cp, 10) || 0, pas = parseInt(ctx.params.pas, 10) || 0;
+      return redirect(ctx.res, `${CALE}/${cp}/${pas}?ok=${encodeURIComponent(r.gataComanda ? "Comanda e finalizată. Tipărește etichetele cutiilor." : "Etapa e închisă.")}#etichete`);
+    }
+    inapoiLa(ctx, r, "", true);
+  });
+  router.post(`${CALE}/:cp/cutii`, async (ctx) => {
+    const cp = parseInt(ctx.params.cp, 10) || 0;
+    const s = await EL.citeste(cp);
+    if (!s || s.ultima === null) return redirect(ctx.res, CALE);
+    const r = await EL.seteazaCutii(cp, (ctx.body || {}).cutii, ctx.user);
+    redirect(ctx.res, `${CALE}/${cp}/${s.ultima}?${r.ok ? "ok=" + encodeURIComponent("Numărul de cutii e salvat.") : "eroare=" + encodeURIComponent(r.eroare)}#etichete`);
+  });
+
+  // ---- Butonul de pe comanda de producție ---------------------------------------
+  router.post("/productie/:id/trimite-in-productie", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const r = await EL.trimite(id, ctx.user);
+    if (r.lipsa) return redirect(ctx.res, "/productie");
+    redirect(ctx.res, `/productie/${id}?${r.ok ? "ok_etape=" + encodeURIComponent(r.era ? "Comanda era deja trimisă în producție." : "Comanda e trimisă în producție: apare pe monitorul din hală.") : "eroare_etape=" + encodeURIComponent(r.eroare)}#etape`);
+  });
+}
+
+module.exports = { register };

@@ -2211,6 +2211,8 @@ function register(router) {
 
       ${blocFlux}
 
+      ${await require("../lib/etape-lucru").blocComanda(c, { poateScrie: FE.POATE(ctx.user), eroare: ctx.query.eroare_etape, mesaj: ctx.query.ok_etape })}
+
       <h2 style="margin-bottom:4px">Pe ce se lucrează</h2>
       <div class="toolbar" style="margin-top:0">${
         stareFlux.flux
