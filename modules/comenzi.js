@@ -1407,7 +1407,7 @@ const STARE_CERERE = {
 async function livrareLaPartener(partenerId) {
   if (!(partenerId > 0)) return null;
   const p = await db
-    .prepare("SELECT id, nume, adresa, localitate, judet, adresa_livrare, persoana_contact, telefon, email FROM parteneri WHERE id = ?")
+    .prepare("SELECT id, nume, adresa, localitate, judet, adresa_livrare, livrare_contact, livrare_telefon, persoana_contact, telefon, email FROM parteneri WHERE id = ?")
     .get(partenerId);
   if (!p) return null;
   const contacte = await db
@@ -1421,13 +1421,14 @@ async function livrareLaPartener(partenerId) {
 // Bifa „ține minte adresa asta la client" din „Livrare la": adresa scrisă pe
 // comandă intră printre adresele de livrare ale clientului, dacă nu e deja.
 // O greșeală aici nu oprește comanda.
-async function tineMinteAdresa(corp, partenerId, adresa, userId) {
+async function tineMinteAdresa(corp, partenerId, adresa, userId, om) {
   if (String((corp && corp.livrare_tine_minte) || "") !== "1" || !(partenerId > 0) || !String(adresa || "").trim()) return;
   try {
     const o = await livrareLaPartener(partenerId);
     await require("../lib/adrese-livrare").adauga({
       partenerId,
-      corp: { adresa },
+      // Adresa ținută minte își ia și omul de la livrare scris pe comandă.
+      corp: { adresa, contact: om && om.contact, telefon: om && om.telefon },
       existente: o ? o.adrese.map((a) => a.text) : [],
       userId,
     });
@@ -1982,7 +1983,7 @@ function register(router) {
     await db
       .prepare("UPDATE comenzi SET livrare_adresa = ?, livrare_contact = ?, livrare_telefon = ?, livrare_email = ? WHERE id = ?")
       .run(livrareLa.valori.livrare_adresa || null, livrareLa.valori.livrare_contact || null, livrareLa.valori.livrare_telefon || null, livrareLa.valori.livrare_email || null, comandaId);
-    await tineMinteAdresa(ctx.body, idClient, livrareLa.valori.livrare_adresa, ctx.user && ctx.user.id);
+    await tineMinteAdresa(ctx.body, idClient, livrareLa.valori.livrare_adresa, ctx.user && ctx.user.id, { contact: livrareLa.valori.livrare_contact, telefon: livrareLa.valori.livrare_telefon });
 
     const insertLinie = db.prepare(
       `INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar, um, furnizor_id, furnizor_text, furnizor_sursa)
@@ -3089,7 +3090,7 @@ function register(router) {
     await db
       .prepare("UPDATE comenzi SET livrare_adresa = ?, livrare_contact = ?, livrare_telefon = ?, livrare_email = ? WHERE id = ?")
       .run(dupa.livrare_adresa || null, dupa.livrare_contact || null, dupa.livrare_telefon || null, dupa.livrare_email || null, comanda.id);
-    await tineMinteAdresa(b, Number(idClient), dupa.livrare_adresa, ctx.user && ctx.user.id);
+    await tineMinteAdresa(b, Number(idClient), dupa.livrare_adresa, ctx.user && ctx.user.id, { contact: dupa.livrare_contact, telefon: dupa.livrare_telefon });
     // Bifa de unitate protejată se poate schimba cât comanda se mai poate modifica.
     if ((Number(comanda.upa) === 1 ? 1 : 0) !== valori.upa) {
       await db.prepare("UPDATE comenzi SET upa = ? WHERE id = ?").run(valori.upa, comanda.id);

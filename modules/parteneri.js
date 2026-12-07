@@ -410,6 +410,11 @@ function register(router) {
       // 27.11.2026): bifa spune „aceeași cu adresa de mai sus", deci întâi
       // se vede toată adresa, apoi bifa.
       { name: "adresa_livrare", label: "Adresa de livrare", html: (v) => AL.campFormular(v) },
+      // Omul care primește marfa la adresa de livrare (Vali, 07.12.2026: „la
+      // adresa de livrare pe partener să ai și persoană de contact pentru
+      // livrare"). Comanda nouă îl preia odată cu adresa.
+      { name: "livrare_contact", label: "Persoană de contact la livrare", ajutor: "Cine primește marfa la adresa de livrare. Gol = persoana de contact a firmei." },
+      { name: "livrare_telefon", label: "Telefon la livrare", ajutor: "Telefonul persoanei care primește marfa." },
       // Termenul de plată (Vali, 17.11.2026) — vezi lib/termen-plata.js.
       {
         name: "termen_plata_zile",
@@ -434,6 +439,10 @@ function register(router) {
         return esc(livrare.eroare);
       }
       valori.adresa_livrare = livrare.valoare;
+      const omLivrare = ADRL.contactDinFormular({ contact: valori.livrare_contact, telefon: valori.livrare_telefon });
+      if (!omLivrare.ok) return esc(omLivrare.eroare);
+      valori.livrare_contact = omLivrare.contact || null;
+      valori.livrare_telefon = omLivrare.telefon || null;
       if (!t.ok) return esc(t.eroare);
       // Partenerul NOU se scrie întreg (Vali, 18.11.2026): nume, CUI, localitate,
       // adresă, telefon, email, persoană de contact și termen de plată. Cei
@@ -580,6 +589,12 @@ function register(router) {
     });
     redirect(ctx.res, `/parteneri/${id}?${r.ok ? "adresa_livrare=adaugata" : "adresa_livrare_eroare=" + encodeURIComponent(r.eroare)}#adrese-livrare`);
   });
+  // Persoana de contact pentru livrare, pe o adresă deja trecută.
+  router.post("/parteneri/:id/adrese-livrare/:adresa/contact", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10);
+    const r = await ADRL.puneContact({ partenerId: id, id: parseInt(ctx.params.adresa, 10) || 0, corp: ctx.body });
+    redirect(ctx.res, `/parteneri/${id}?${r.ok ? "adresa_livrare=contact" : "adresa_livrare_eroare=" + encodeURIComponent(r.eroare)}#adrese-livrare`);
+  });
   router.post("/parteneri/:id/adrese-livrare/:adresa/scoate", async (ctx) => {
     const id = parseInt(ctx.params.id, 10);
     await ADRL.scoate({ partenerId: id, id: parseInt(ctx.params.adresa, 10) || 0 });
@@ -696,7 +711,9 @@ function register(router) {
       ? `<div class="alert error" style="margin:6px 0">${esc(ctx.query.adresa_livrare_eroare)}</div>`
       : ctx.query.adresa_livrare === "adaugata"
         ? '<div class="alert success" style="margin:6px 0">Adresa de livrare e adăugată. O poți alege la comandă.</div>'
-        : ctx.query.adresa_livrare === "scoasa"
+        : ctx.query.adresa_livrare === "contact"
+          ? '<div class="alert success" style="margin:6px 0">Persoana de contact pentru livrare e scrisă. Comanda nouă o preia odată cu adresa.</div>'
+          : ctx.query.adresa_livrare === "scoasa"
           ? '<div class="alert success" style="margin:6px 0">Adresa de livrare e scoasă. Comenzile deja plasate rămân cu adresa lor.</div>'
           : "";
     const blocAdreseLivrare = `
@@ -706,11 +723,16 @@ function register(router) {
           <table class="tabel-mic" style="width:100%;border-collapse:collapse">
             <tr><td style="padding:3px 8px 3px 0;white-space:nowrap;color:var(--text-muted)">${AL.eIdentica(partener) ? "adresa firmei (și de livrare)" : "adresa de livrare"}</td>
                 <td style="padding:3px 8px">${esc(AL.efectiva(partener, require("../lib/livrare-la").adresaFirmei(partener))) || '<span style="color:var(--text-muted)">nescrisă</span>'}</td>
+                <td style="padding:3px 8px" data-contact-livrare-fisa>${esc(ADRL.contactAfisat({ contact: partener.livrare_contact, telefon: partener.livrare_telefon })) || '<span style="color:var(--text-muted)">fără persoană de contact</span>'}</td>
                 <td style="padding:3px 0;text-align:right"><a href="/parteneri/${partener.id}/editare">schimbă</a></td></tr>
             ${alteAdrese
               .map(
                 (a) => `<tr data-adresa-livrare-rand="${a.id}"><td style="padding:3px 8px 3px 0;white-space:nowrap;color:var(--text-muted)">${esc(ADRL.numeAfisat(a))}</td>
                 <td style="padding:3px 8px">${esc(a.adresa)}</td>
+                <td style="padding:3px 8px"><form method="post" action="/parteneri/${partener.id}/adrese-livrare/${a.id}/contact" data-contact-livrare="${a.id}" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:0">
+                  <input type="text" name="contact" value="${esc(a.contact || "")}" maxlength="${ADRL.MAX_CONTACT}" placeholder="persoană de contact" aria-label="persoană de contact la livrare" style="width:150px">
+                  <input type="text" name="telefon" value="${esc(a.telefon || "")}" maxlength="${ADRL.MAX_TELEFON}" placeholder="telefon" aria-label="telefonul persoanei de contact" style="width:110px">
+                  <button type="submit" class="btn secondary small">Salvează</button></form></td>
                 <td style="padding:3px 0;text-align:right"><form method="post" action="/parteneri/${partener.id}/adrese-livrare/${a.id}/scoate" style="display:inline" onsubmit="return confirm('Scoți adresa asta de livrare? Comenzile deja plasate rămân cu adresa lor.')"><button type="submit" class="btn secondary small">Scoate</button></form></td></tr>`
               )
               .join("")}
@@ -718,9 +740,11 @@ function register(router) {
           <form method="post" action="/parteneri/${partener.id}/adrese-livrare" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:6px">
             <label style="font-weight:400">Nume scurt<br><input type="text" name="denumire" maxlength="${ADRL.MAX_DENUMIRE}" placeholder="ex. Depozit Cluj" style="width:170px"></label>
             <label style="font-weight:400;flex:1;min-width:240px">Adresa<br><input type="text" name="adresa" maxlength="${ADRL.MAX_ADRESA}" required placeholder="strada, numărul, localitatea, județul" style="width:100%"></label>
+            <label style="font-weight:400">Persoană de contact<br><input type="text" name="contact" maxlength="${ADRL.MAX_CONTACT}" placeholder="cine primește marfa" style="width:170px"></label>
+            <label style="font-weight:400">Telefon<br><input type="text" name="telefon" maxlength="${ADRL.MAX_TELEFON}" placeholder="07…" style="width:120px"></label>
             <button type="submit" class="btn secondary small">+ Adaugă adresă de livrare</button>
           </form>
-          <div style="color:var(--text-muted);font-size:12px;margin-top:4px">La comandă nouă alegi din lista asta adresa la care pleacă marfa.</div>
+          <div style="color:var(--text-muted);font-size:12px;margin-top:4px">La comandă nouă alegi din lista asta adresa la care pleacă marfa; persoana de contact și telefonul ei vin odată cu adresa.</div>
         </div>`;
 
     const body = `
