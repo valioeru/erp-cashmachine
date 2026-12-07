@@ -62,6 +62,7 @@ async function blocEtichete(s, poate) {
     <h3>Etichetele cutiilor</h3>
     ${formCutii}
     ${tipar}
+    <p style="margin:14px 0 0"><a class="btn secondary et-mare" data-et-spre-depozit href="${CALE}/${cp.id}/depozit">Scoate spre depozit: scanează cutiile</a></p>
   </div>`;
 }
 
@@ -91,7 +92,8 @@ function register(router) {
         ${
           s.toateGata
             ? `<p style="margin:10px 0 0"><span class="badge verde">comanda finalizată ${EL.ora(s.finalizata_la)}</span>
-                 <a class="btn secondary" style="margin-left:8px" href="${CALE}/${cp.id}/${s.ultima}#etichete">Etichetele cutiilor</a></p>`
+                 <a class="btn secondary" style="margin-left:8px" href="${CALE}/${cp.id}/${s.ultima}#etichete">Etichetele cutiilor</a>
+                 <a class="btn secondary" style="margin-left:8px" href="${CALE}/${cp.id}/depozit">Scoate spre depozit</a></p>`
             : ""
         }
       </div>`);
@@ -111,6 +113,78 @@ function register(router) {
         setTimeout(function () { location.reload(); }, 60000);
       </script>`;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Etape de producție", active: "/productie", body }));
+  });
+
+  // ---- Scoaterea spre depozit: cutiile se scanează etichetă cu etichetă ----------
+  // Înaintea paginii etapei: „/productie/etape/:cp/depozit" ar fi luat drept etapă.
+  router.get(`${CALE}/:cp/depozit`, async (ctx) => {
+    const cp = await db
+      .prepare("SELECT cp.*, p.nume AS client FROM comenzi_productie cp LEFT JOIN parteneri p ON p.id = cp.partener_id WHERE cp.id = ?")
+      .get(parseInt(ctx.params.cp, 10) || 0);
+    if (!cp || !cp.trimisa_productie_la) return redirect(ctx.res, CALE);
+    const q = ctx.query || {};
+    const d = await EL.liniiDepozit(cp);
+    const deTrimis = d.linii.reduce((s, l) => s + l.deTrimis, 0);
+    const trimise = d.linii.reduce((s, l) => s + l.trimise, 0);
+    const aici = `${CALE}/${cp.id}/depozit`;
+    const netrimise = d.scanari.filter((x) => !x.receptie_id).slice(-8).reverse();
+    const body = `
+      ${subnavProductie(CALE, ctx.user)}
+      ${EL.STIL}
+      <div class="toolbar"><a class="btn secondary et-mare" href="${CALE}#c${cp.id}">← Toate comenzile</a></div>
+      ${q.eroare ? `<p class="badge rosu" data-et-eroare style="display:inline-block;white-space:normal;line-height:1.5;font-size:18px;margin:0 0 8px">${esc(String(q.eroare))}</p>` : ""}
+      ${q.ok ? `<div class="flash" role="status">${esc(String(q.ok))}</div>` : ""}
+      <div class="et-card" data-et-depozit="${cp.id}">
+        ${capComanda(cp)}
+        <h3>Scoate spre depozit</h3>
+        <p style="margin:0 0 10px;color:var(--text-muted);max-width:820px">Scanează eticheta fiecărei cutii pe care o scoți: o scanare = o cutie.
+          Etichetele unui lot au același cod, deci aceeași cutie scanată de două ori se numără de două ori — dacă s-a întâmplat, „Șterge ultima scanare”.</p>
+        <form method="post" action="${aici}/scaneaza" class="et-rand" data-et-scaneaza>
+          <label class="et-camp">Scanează eticheta cutiei<input name="cod" autofocus autocomplete="off" style="width:340px"></label>
+          <div class="et-camp"><button class="btn secondary et-mare" type="submit">Adaugă</button></div>
+        </form>
+        <p style="font-size:44px;font-weight:800;margin:6px 0" data-et-numar="${deTrimis}">${deTrimis} <span style="font-size:20px;font-weight:600">${deTrimis === 1 ? "cutie scanată" : "cutii scanate"}, de trimis</span></p>
+        <p style="margin:0 0 10px;color:var(--text-muted)">${trimise ? `Plecate deja în depozit: <strong>${trimise}</strong> cutii. ` : ""}${
+          cp.cutii_rezultate ? `Au rezultat ${nr(cp.cutii_rezultate)} cutii în total.` : ""
+        }</p>
+        ${
+          netrimise.length
+            ? `<p class="mic" style="margin:0 0 10px">Ultimele scanări: ${netrimise.map((x) => `${esc(x.cod)} ${EL.ora(x.scanat_la).slice(6)}`).join(" · ")}</p>
+               <form method="post" action="${aici}/sterge" style="margin:0 0 14px"><button class="btn secondary" type="submit" data-et-sterge>Șterge ultima scanare</button></form>`
+            : ""
+        }
+        ${
+          deTrimis
+            ? `<form method="post" action="${aici}/trimite" data-et-trimite>
+                 <div class="et-rand">${d.linii
+                   .filter((l) => l.deTrimis)
+                   .map(
+                     (l) => `<label class="et-camp">${l.deTrimis} ${l.deTrimis === 1 ? "cutie" : "cutii"}${d.linii.length > 1 ? " · " + esc(l.denumire) : ""}: câte ${esc(l.um || "bucăți")} într-o cutie
+                       <input name="pe_cutie_${esc(l.cheie)}" inputmode="decimal" autocomplete="off" value="${l.peCutie === null ? "" : String(l.peCutie).replace(".", ",")}" style="width:200px"></label>`
+                   )
+                   .join("")}</div>
+                 <button class="btn et-mare" type="submit">Trimite în depozit cele ${deTrimis} ${deTrimis === 1 ? "cutie" : "cutii"}</button>
+                 <p class="mic" style="margin-top:6px">Se deschide o recepție din producție, pe care depozitul o preia la „De alocat pe raft”. Comanda rămâne în producție până e pusă pe „Finalizată”.</p>
+               </form>`
+            : ""
+        }
+        ${d.linii.every((l) => !l.coduri.length) ? '<p class="badge galben" style="white-space:normal">Comanda n-are produs din nomenclator și nici etichete tipărite, deci nu e niciun cod de scanat. Tipărește întâi etichetele cutiilor.</p>' : ""}
+      </div>`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: `Spre depozit · ${cp.numar || "#" + cp.id}`, active: "/productie", body }));
+  });
+  const laDepozit = (ctx, r, okText) => {
+    const cp = parseInt(ctx.params.cp, 10) || 0;
+    if (r.lipsa) return redirect(ctx.res, CALE);
+    redirect(ctx.res, `${CALE}/${cp}/depozit${r.ok ? (okText ? "?ok=" + encodeURIComponent(okText) : "") : "?eroare=" + encodeURIComponent(r.eroare)}`);
+  };
+  router.post(`${CALE}/:cp/depozit/scaneaza`, async (ctx) => laDepozit(ctx, await EL.scaneaza(ctx.params.cp, (ctx.body || {}).cod, ctx.user)));
+  router.post(`${CALE}/:cp/depozit/sterge`, async (ctx) => {
+    if (!EL.POATE(ctx.user) && !(ctx.user && ctx.user.rol === "depozit")) return redirect(ctx.res, CALE);
+    laDepozit(ctx, await EL.stergeUltimaScanare(ctx.params.cp), "Ultima scanare e ștearsă.");
+  });
+  router.post(`${CALE}/:cp/depozit/trimite`, async (ctx) => {
+    const r = await EL.trimiteScanate(ctx.params.cp, ctx.body || {}, ctx.user);
+    laDepozit(ctx, r, r.mesaj);
   });
 
   // ---- O etapă a unei comenzi ---------------------------------------------------
