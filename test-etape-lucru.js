@@ -109,6 +109,9 @@ function curata() {
   q(`DELETE FROM etichete_tiparite WHERE lot_id IN (SELECT id FROM etichete_loturi WHERE comanda_productie_id = ${CP})`);
   q(`DELETE FROM etichete_loturi WHERE comanda_productie_id = ${CP}`);
   q(`DELETE FROM productie_etape_lucru WHERE comanda_productie_id = ${CP}`);
+  q(`DELETE FROM productie_cutii_scanate WHERE comanda_productie_id = ${CP}`);
+  q(`DELETE FROM receptii_linii WHERE receptie_id IN (SELECT id FROM receptii WHERE comanda_productie_id = ${CP})`);
+  q(`DELETE FROM receptii WHERE comanda_productie_id = ${CP}`);
   q(`DELETE FROM comenzi_productie_pasi WHERE comanda_productie_id = ${CP}`);
   q(`DELETE FROM comenzi_productie_materii WHERE comanda_productie_id = ${CP}`);
   q(`DELETE FROM comenzi_productie_linii WHERE comanda_id = ${CP}`);
@@ -238,6 +241,32 @@ const eOra = (t) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(t || "")
   bine("monitorul arată comanda finalizată, toată verde, cu legătura la etichete", r.corp.includes(`data-et-comanda="${CP}"`) && r.corp.includes("comanda finalizată") && r.corp.includes(`/productie/etape/${CP}/3#etichete`), "");
   r = await cer("get", `/productie/${CP}`, P1);
   bine("pagina comenzii arată istoricul: cine, când a preluat, când a închis", r.corp.includes("data-et-istoric") && r.corp.includes("toate etapele finalizate") && r.corp.includes("Eltest Maria") && r.corp.includes("ruptură de folie la pornire"), "");
+
+  console.log("── Spre depozit, cutie cu cutie ─────────────────────────────");
+  r = await cer("get", `/productie/etape/${CP}/3`, P1);
+  bine("de la etichete se ajunge la „Scoate spre depozit”", r.corp.includes(`href="/productie/etape/${CP}/depozit"`), "");
+  r = await cer("get", `/productie/etape/${CP}/depozit`, P1);
+  bine("pagina de scanare: câmpul de scanat, zero cutii, fără buton de trimis", r.cod === 200 && r.corp.includes("data-et-scaneaza") && r.corp.includes('data-et-numar="0"') && !r.corp.includes("data-et-trimite"), r.cod);
+  r = await cer("post", `/productie/etape/${CP}/depozit/scaneaza`, P1, { body: { cod: "ALT-COD-123" } });
+  bine("un cod care nu e pe etichetele comenzii e refuzat", /eroare=/.test(unde(r)) && q(`SELECT id FROM productie_cutii_scanate WHERE comanda_productie_id = ${CP}`).length === 0, unde(r));
+  await cer("post", `/productie/etape/${CP}/depozit/scaneaza`, P1, { body: { cod: "elt-pf" } });
+  await cer("post", `/productie/etape/${CP}/depozit/scaneaza`, P1, { body: { cod: "ELT-LOT-1" } });
+  r = await cer("post", `/productie/etape/${CP}/depozit/scaneaza`, P1, { body: { cod: "ELT-PF\r" } });
+  const sc = () => q(`SELECT * FROM productie_cutii_scanate WHERE comanda_productie_id = ${CP} ORDER BY id`);
+  bine("codul produsului și codul lotului numără câte o cutie, cu ora scanării", sc().length === 3 && sc().every((x) => eOra(x.scanat_la) && !x.receptie_id) && !/eroare=/.test(unde(r)), JSON.stringify(sc().map((x) => x.cod)));
+  r = await cer("post", `/productie/etape/${CP}/depozit/sterge`, P1);
+  bine("„Șterge ultima scanare” scoate una", sc().length === 2, unde(r));
+  r = await cer("get", `/productie/etape/${CP}/depozit`, P1);
+  bine("pagina arată 2 cutii de trimis și cere câte bucăți sunt într-o cutie", r.corp.includes('data-et-numar="2"') && r.corp.includes("data-et-trimite") && r.corp.includes('name="pe_cutie_0"'), "");
+  r = await cer("post", `/productie/etape/${CP}/depozit/trimite`, P1, { body: {} });
+  bine("fără „câte într-o cutie” nu pleacă", /eroare=/.test(unde(r)) && sc().every((x) => !x.receptie_id), unde(r));
+  r = await cer("post", `/productie/etape/${CP}/depozit/trimite`, P1, { body: { pe_cutie_0: "80" } });
+  const rec = q(`SELECT r.id, r.sursa, r.partiala, l.cantitate_asteptata AS cantitate, l.lot FROM receptii r JOIN receptii_linii l ON l.receptie_id = r.id WHERE r.comanda_productie_id = ${CP}`);
+  bine("cele 2 cutii pleacă pe o recepție din producție, cu 2 × 80 = 160; scanările rămân legate de ea", /ok=/.test(unde(r)) && rec.length === 1 && rec[0].sursa === "productie" && Number(rec[0].cantitate) === 160 && sc().every((x) => Number(x.receptie_id) === Number(rec[0].id) && eOra(x.trimis_la)), unde(r) + " " + JSON.stringify(rec));
+  r = await cer("get", `/productie/etape/${CP}/depozit`, P1);
+  bine("după trimitere: zero de trimis, 2 plecate deja", r.corp.includes('data-et-numar="0"') && r.corp.includes("Plecate deja în depozit: <strong>2</strong>"), "");
+  r = await cer("post", `/productie/etape/${CP}/depozit/scaneaza`, AGENT, { body: { cod: "ELT-PF" } });
+  bine("un agent nu scanează cutii", /eroare=/.test(unde(r)) && sc().length === 2, unde(r));
 
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nToate verificările au trecut.");
