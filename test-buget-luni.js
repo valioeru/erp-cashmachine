@@ -158,6 +158,13 @@ const bal = (et, de, pana, randuri) => exec(`INSERT INTO balante_snapshot (etich
   r = await cer("/buget/:an/luni", { params: { an: String(AN) }, query: { luna: "5" } });
   bine("o lună fără balanță spune că realizatul e necunoscut", r.corp.includes("n-are balanță încărcată") && r.corp.includes('data-sugestii="plan"'), r.cod);
 
+  // Rândul „Pe categorie" din pagina categoriei (v___<luna>) trebuie să se salveze:
+  // până pe 08.12.2026 nu se salva deloc.
+  r = await cer("/buget/:an/categorie/:id", { metoda: "post", params: { an: String(AN), id: String(id.Dobanzi) }, body: { v___7: "1.234,56", v___8: "" } });
+  egal("cifra scrisă pe categorie, pe o lună, se salvează (și golul o șterge)", q(`SELECT luna, cont, suma FROM buget_valori WHERE an = ${AN} AND categorie_id = ${id.Dobanzi} AND luna IN (7, 8) ORDER BY luna`).map((x) => [Number(x.luna), x.cont, Number(x.suma)]), [[7, null, 1234.56]]);
+  exec(`UPDATE buget_valori SET suma = 1000 WHERE an = ${AN} AND categorie_id = ${id.Dobanzi} AND luna = 7`);
+  exec(`INSERT INTO buget_valori (an, luna, categorie_id, cont, suma) VALUES (${AN}, 8, ${id.Dobanzi}, NULL, 1000)`);
+
   console.log("── Ipoteze și cash flow ─────────────────────────────────────");
   r = await cer("/buget/:an/ipoteze", { metoda: "post", params: { an: String(AN) }, body: { inapoi: "cashflow", termen_clienti: "1", termen_furnizori: "2", numerar_initial: "10.000".replace(".", ""), rata_credite: "2000", rata_leasing: "500", investitii_3: "7000" } });
   bine("ipotezele se salvează și întorc la cash flow", /\/cashflow\?salvat=1$/.test(String(r.antet && r.antet.Location)), JSON.stringify(r.antet));
