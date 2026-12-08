@@ -1039,7 +1039,10 @@ function register(router) {
       const cont = bucati.join("_");
       if (!luna || luna < 1 || luna > 12) continue;
       const brut = String(b[cheie] == null ? "" : b[cheie]).trim();
-      const contReal = cont === "" ? null : cont;
+      // Rândul „Pe categorie" vine din formular ca „v___<luna>", deci contul
+      // iese „_". Până pe 08.12.2026 era luat drept un cont care nu există și
+      // cifra scrisă acolo nu se salva deloc.
+      const contReal = cont === "" || cont === "_" ? null : cont;
       if (contReal !== null && !cat.conturi.includes(contReal)) continue;
       // Gol înseamnă „n-am scris nimic aici", nu zero: rândul dispare, iar
       // nivelul de deasupra redevine cel care contează.

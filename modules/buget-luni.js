@@ -14,7 +14,7 @@ const cel = (v) => (v === null || v === undefined ? gol : money(v));
 const STIL = `<style>
   .bl { border-collapse:collapse; width:100%; font-size:13px; }
   .bl th, .bl td { padding:6px 10px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; }
-  .bl th:first-child, .bl td:first-child { text-align:left; white-space:normal; min-width:230px; position:sticky; left:0; background:var(--bg-card,#fff); }
+  .bl thead tr:first-child th:first-child, .bl td:first-child { text-align:left; white-space:normal; min-width:230px; position:sticky; left:0; background:var(--bg-card,#fff); }
   .bl thead th { font-size:12px; color:var(--text-muted); border-bottom:2px solid var(--border); }
   .bl tr.tot td { font-weight:700; background:var(--bg-subtle,#f6f7f9); }
   .bl tr.rez td { font-weight:700; background:#fff7db; }
