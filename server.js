@@ -62,6 +62,7 @@ require("./modules/depozit-livrari").register(router);
 require("./modules/clienti-cheie").register(router);
 require("./modules/buget").register(router);
 require("./modules/buget-luni").register(router);
+require("./modules/achizitii-admin").register(router);
 require("./modules/balanta").register(router);
 require("./modules/cashflow").register(router);
 require("./modules/costuri").register(router);
