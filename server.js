@@ -82,6 +82,8 @@ require("./modules/program").register(router);
 require("./modules/retete").register(router);
 require("./modules/productie").register(router);
 require("./modules/banca").register(router);
+// Organigrama inaintea angajatilor: "/angajati/:id" ar inghiti "/angajati/organigrama".
+require("./modules/organigrama").register(router);
 require("./modules/angajati").register(router);
 require("./modules/salarii").register(router);
 // Receptia marfii se inregistreaza INAINTEA depozitului: „/depozit/receptie/noua"
