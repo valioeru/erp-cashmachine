@@ -751,6 +751,35 @@ function register(router) {
       .all(agentId);
     const evolutieOrd = evolutie.slice().reverse();
     const maxEvo = Math.max(1, ...evolutieOrd.map((e) => Number(e.incasat)));
+    // Tot pe 12 luni, sub încasări (Vali, 08.12.2026): cât a facturat și câți
+    // clienți activi (facturați în luna aceea) a avut, lună cu lună.
+    const facturat12 = (
+      await db
+        .prepare(
+          `SELECT SUBSTR(f.data_emiterii,1,7) AS luna,
+                  COALESCE(SUM(l.total * al.procent / 100.0),0) AS facturat,
+                  COUNT(DISTINCT f.partener_id) AS clienti
+           FROM (SELECT * FROM facturi WHERE activ = 1) f
+           JOIN ${SUB_TOTAL} l ON l.factura_id = f.id
+           JOIN ${ALOC_FACTURA} al ON al.factura_id = f.id
+           WHERE f.directie='vanzare' AND f.status NOT IN ('anulata','necunoscut') AND f.intercompany = 0 AND al.utilizator_id = ?
+           GROUP BY SUBSTR(f.data_emiterii,1,7) ORDER BY luna DESC LIMIT 12`
+        )
+        .all(agentId)
+        .catch((e) => { console.error("[birou] facturat pe 12 luni:", e.message); return []; })
+    ).reverse();
+    const miniGrafic = (randuri, camp, text, cuNumar) => {
+      const maxim = Math.max(1, ...randuri.map((e) => Number(e[camp])));
+      return randuri
+        .map(
+          (e) => `<div class="mini-bar" title="${esc(e.luna)}: ${esc(text(e[camp]))}">
+            ${cuNumar ? `<div style="font-size:11px;opacity:.9;margin-bottom:2px">${Number(e[camp])}</div>` : ""}
+            <div class="mini-fill" style="height:${Math.max(4, (Number(e[camp]) / maxim) * (cuNumar ? 78 : 100))}%"></div>
+            <div class="mini-eticheta">${esc(String(e.luna).slice(5))}</div>
+          </div>`
+        )
+        .join("");
+    };
     const liniiEchipa = incasariPerioada.map((r) => ({
       ...r,
       incasat: Number(r.incasat),
@@ -956,6 +985,10 @@ function register(router) {
                   : '<span style="color:rgba(255,255,255,.75);font-size:12px">încă fără încasări înregistrate</span>'
               }
             </div>
+            <div class="label" style="margin-top:14px" data-grafic-facturat>Facturat de mine (cu TVA, ca încasările), ultimele 12 luni</div>
+            <div class="mini-chart">${facturat12.length ? miniGrafic(facturat12, "facturat", (v) => money(v), false) : '<span style="color:rgba(255,255,255,.75);font-size:12px">încă fără facturi</span>'}</div>
+            <div class="label" style="margin-top:14px" data-grafic-clienti>Clienți activi (facturați în lună), ultimele 12 luni</div>
+            <div class="mini-chart">${facturat12.length ? miniGrafic(facturat12, "clienti", (v) => `${Number(v)} clienți`, true) : '<span style="color:rgba(255,255,255,.75);font-size:12px">încă fără facturi</span>'}</div>
           </div>
         </div>
         ${
@@ -1354,12 +1387,12 @@ function register(router) {
       ${selectorAgent}
       ${widgetComision}
       ${blocSold}
+      ${await require("./clienti-cheie").blocAgent(agent.id, agent.nume).catch((e) => { console.error("[birou] raportul pe luni:", e.message); return ""; })}
       ${blocContact}
-      ${blocSug}
       ${blocCost}
       ${blocMarja}
       ${blocClienti}
-      ${await require("./clienti-cheie").blocAgent(agent.id, agent.nume).catch((e) => { console.error("[birou] raportul pe luni:", e.message); return ""; })}
+      ${blocSug}
       <div class="cards">
         <div class="card"><div class="label">Clienți în portofoliu</div><div class="value">${clienti.length}</div></div>
         <div class="card"><div class="label">Vânzări portofoliu (12 luni)</div><div class="value">${money(vanzari12Total)}</div></div>

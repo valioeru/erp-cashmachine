@@ -200,7 +200,7 @@ async function culege({ deLa, panaLa, prag, separat }) {
   // aceleași excluderi ca mai sus — suma agenților dă exact totalul paginii.
   const agenti = new Map();
   const numeClienti = new Map(); // id partener → nume, pentru listele din biroul agentului
-  const agentGol = (nume) => Object.assign(lunaGoala(), { nume, luni: new Map() });
+  const agentGol = (nume) => Object.assign(lunaGoala(), { nume, luni: new Map(), peClient: new Map() });
 
   for (const r of randuri) {
     const luna = String(r.luna || "").slice(0, 7);
@@ -257,6 +257,9 @@ async function culege({ deLa, panaLa, prag, separat }) {
     AL.total += net;
     AL.nr++;
     AL.clienti.add(r.partener_id);
+    // Rulajul fiecărui client al agentului, pe luni (matricea din biroul lui).
+    if (!A.peClient.has(r.partener_id)) A.peClient.set(r.partener_id, new Map());
+    A.peClient.get(r.partener_id).set(luna, (A.peClient.get(r.partener_id).get(luna) || 0) + net);
     if (grup) {
       L[grup.cheie] += net;
       if (!numeGasite.has(grup.cheie)) numeGasite.set(grup.cheie, new Set());
@@ -358,10 +361,114 @@ async function blocAgent(agentId, numeAgent) {
       <strong>Recurenți</strong> = clienți facturați și în luna dinainte. <strong>Noi</strong> = facturați luna asta, dar nu și luna dinainte. <strong>Pierduți</strong> = facturați luna dinainte, dar nu și luna asta — de sunat.
       La luna în curs, „pierduți” înseamnă doar „încă nefacturați”.
     </p>
-    <div class="tabel-scroll" data-birou-luni="${Number(agentId)}">${table(["Luna", "Facturat fără TVA", "Facturi", "Clienți activi", "Recurenți", "Noi", "Pierduți"], randuri)}</div>`;
+    <div class="tabel-scroll" data-birou-luni="${Number(agentId)}">${table(["Luna", "Facturat fără TVA", "Facturi", "Clienți activi", "Recurenți", "Noi", "Pierduți"], randuri)}</div>
+    ${await matriceClienti(agentId, a, d)}`;
+}
+
+// Toți clienții agentului, pe linii, cu rulajul fiecărei luni pe coloane (Vali,
+// 08.12.2026: „să poată vedea ce client a comandat și ce nu, iar la clic pe
+// client să vadă ultimele 10 comenzi"). Intră și clienții alocați lui care n-au
+// nicio factură anul ăsta: sunt exact cei care n-au comandat.
+async function matriceClienti(agentId, a, d) {
+  const luni = d.luni.map(([l]) => l).sort(); // de la ianuarie spre azi
+  const { ALOC } = require("./alocari");
+  const alocati = await db
+    .prepare(`SELECT p.id, p.nume FROM parteneri p WHERE p.tip IN ('client','ambele') AND EXISTS (SELECT 1 FROM ${ALOC} al WHERE al.partener_id = p.id AND al.utilizator_id = ? AND al.procent > 0) ORDER BY p.nume`)
+    .all(Number(agentId))
+    .catch(() => []);
+  const randuri = new Map();
+  for (const [pid, pe] of a.peClient) randuri.set(String(pid), { id: pid, nume: d.numeClienti.get(pid) || "#" + pid, pe, total: [...pe.values()].reduce((x, y) => x + y, 0) });
+  const fara = alocati.filter((p) => !randuri.has(String(p.id)));
+  const ordonate = [...randuri.values()].sort((x, y) => y.total - x.total);
+  const ultima = luni[luni.length - 1], penultima = luni[luni.length - 2];
+  const tot = luni.map((l) => ordonate.reduce((s2, r) => s2 + (r.pe.get(l) || 0), 0));
+  const fmt = (v) => Number(v).toLocaleString("ro-RO", { maximumFractionDigits: 0 });
+  const linie = (r) => {
+    // Roșu: a cumpărat luna dinainte și luna asta nu (sau invers pe penultima) — de sunat.
+    const tace = penultima && (r.pe.get(penultima) || 0) > 0 && !((r.pe.get(ultima) || 0) > 0);
+    return `<tr data-client="${Number(r.id)}"><td style="position:sticky;left:0;background:var(--bg-card,#fff);white-space:normal;min-width:220px"><a href="#" data-comenzi-client="${Number(r.id)}" style="font-weight:600;text-decoration:none">${esc(r.nume)}</a>${tace ? ' <span class="badge rosu" title="A cumpărat luna dinainte, luna asta încă nu">n-a comandat luna asta</span>' : ""}</td>
+      ${luni.map((l) => { const v = r.pe.get(l) || 0; return `<td style="text-align:right;${v > 0 ? "" : "color:var(--text-muted);background:#fbf3f3"}">${v > 0 ? fmt(v) : "—"}</td>`; }).join("")}
+      <td style="text-align:right"><strong>${fmt(r.total)}</strong></td></tr>`;
+  };
+  return `<h2 id="clienti-luni" style="margin-top:22px">Ce a cumpărat fiecare client, pe luni</h2>
+    <p style="margin:0 0 8px;color:var(--text-muted);font-size:13px;max-width:900px">Rulaj facturat fără TVA, în lei, de la 1 ianuarie. O căsuță goală = luna aceea n-a cumpărat nimic. Clic pe client: ultimele lui 10 comenzi.</p>
+    <div class="tabel-scroll" data-birou-matrice="${ordonate.length}"><table style="border-collapse:collapse;font-size:13px;width:100%">
+      <thead><tr style="color:var(--text-muted);font-size:12px"><th style="text-align:left;position:sticky;left:0;background:var(--bg-card,#fff)">Client</th>${luni.map((l) => `<th style="text-align:right;padding:4px 8px">${esc(numeLuna(l))}</th>`).join("")}<th style="text-align:right">Total</th></tr></thead>
+      <tbody>${ordonate.map(linie).join("").replace(/<td style="/g, '<td style="padding:5px 8px;border-bottom:1px solid var(--border);')}
+        <tr style="font-weight:700;background:var(--bg-subtle,#f6f7f9)"><td style="padding:5px 8px;position:sticky;left:0;background:var(--bg-subtle,#f6f7f9)">TOTAL</td>${tot.map((v) => `<td style="padding:5px 8px;text-align:right">${fmt(v)}</td>`).join("")}<td style="padding:5px 8px;text-align:right">${fmt(a.total)}</td></tr>
+      </tbody></table></div>
+    ${
+      fara.length
+        ? `<details style="margin-top:10px" data-birou-fara="${fara.length}"><summary style="cursor:pointer;font-weight:600">${fara.length} ${fara.length === 1 ? "client alocat" : "clienți alocați"} fără nicio factură anul ăsta</summary>
+            <div style="columns:3 240px;font-size:13px;line-height:1.7;margin-top:6px">${fara.map((p) => `<div><a href="#" data-comenzi-client="${Number(p.id)}" style="text-decoration:none">${esc(p.nume)}</a></div>`).join("")}</div></details>`
+        : ""
+    }
+    <div id="comenzi-client" data-comenzi-loc style="margin-top:12px"></div>
+    <script>
+      (function () {
+        var loc = document.getElementById("comenzi-client");
+        document.addEventListener("click", function (e) {
+          var a = e.target.closest ? e.target.closest("[data-comenzi-client]") : null;
+          if (!a) return;
+          e.preventDefault();
+          loc.innerHTML = '<p style="color:var(--text-muted)">Se încarcă…</p>';
+          fetch("/crm/birou/client/" + a.getAttribute("data-comenzi-client") + "/comenzi", { credentials: "same-origin" })
+            .then(function (r) { return r.text(); })
+            .then(function (h) { loc.innerHTML = h; loc.scrollIntoView({ behavior: "smooth", block: "nearest" }); })
+            .catch(function () { loc.innerHTML = '<p style="color:var(--danger)">Nu s-au putut încărca comenzile.</p>'; });
+        });
+      })();
+    </script>`;
+}
+
+// Ultimele 10 comenzi ale unui client, ca bucată de pagină (o cere biroul la clic).
+// O vede administratorul, agentul căruia îi e alocat clientul și agentul care i-a facturat.
+async function ultimeleComenzi(partenerId, user) {
+  const id = Number(partenerId) || 0;
+  const p = id ? await db.prepare("SELECT id, nume FROM parteneri WHERE id = ?").get(id).catch(() => null) : null;
+  if (!p || !user) return null;
+  if (user.rol !== "admin") {
+    const { ALOC } = require("./alocari");
+    const alLui = await db
+      .prepare(`SELECT 1 AS da WHERE EXISTS (SELECT 1 FROM ${ALOC} al WHERE al.partener_id = ? AND al.utilizator_id = ?) OR EXISTS (SELECT 1 FROM facturi f WHERE f.partener_id = ? AND f.agent_id = ?) OR EXISTS (SELECT 1 FROM comenzi c WHERE c.partener_id = ? AND c.agent_id = ?)`)
+      .get(id, user.id, id, user.id, id, user.id)
+      .catch(() => null);
+    if (!alLui) return null;
+  }
+  const comenzi = await db
+    .prepare(
+      `SELECT c.id, c.numar, c.data, c.status, c.moneda,
+              (SELECT COALESCE(SUM(l.cantitate * l.pret_unitar), 0) FROM comenzi_linii l WHERE l.comanda_id = c.id) AS valoare,
+              (SELECT COUNT(*) FROM comenzi_linii l WHERE l.comanda_id = c.id) AS linii
+         FROM comenzi c WHERE c.partener_id = ? ORDER BY c.data DESC, c.id DESC LIMIT 10`
+    )
+    .all(id)
+    .catch(() => []);
+  const STARI = require("../lib/comenzi-stari");
+  const zi = (t) => { const m = String(t || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}.${m[2]}.${m[1]}` : ""; };
+  return `<div class="detail-box" data-comenzile-clientului="${id}">
+    <h3 style="margin:0 0 6px">${esc(p.nume)} — ultimele ${comenzi.length === 10 ? "10 comenzi" : comenzi.length === 1 ? "comandă" : comenzi.length + " comenzi"}</h3>
+    ${
+      comenzi.length
+        ? table(["Comanda", "Data", "Stare", "Produse", "Valoare fără TVA"], comenzi.map((c) => [
+            `<a href="/comenzi/${c.id}"><strong>${esc(c.numar || "#" + c.id)}</strong></a>`,
+            zi(c.data),
+            typeof STARI.eticheta === "function" ? STARI.eticheta(c.status) : esc(c.status || ""),
+            String(c.linii),
+            `${Number(c.valoare).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${esc(c.moneda || "lei")}`,
+          ]))
+        : '<p style="color:var(--text-muted);margin:0">Clientul n-are nicio comandă în ERP.</p>'
+    }
+    <p style="margin:8px 0 0;font-size:13px"><a href="/parteneri/${id}">Fișa clientului →</a></p>
+  </div>`;
 }
 
 function register(router) {
+  router.get("/crm/birou/client/:id/comenzi", async (ctx) => {
+    if (!ctx.user) return send(ctx.res, 401, "");
+    const h = await ultimeleComenzi(ctx.params.id, ctx.user);
+    send(ctx.res, h ? 200 : 403, h || '<p style="color:var(--text-muted)">Clientul nu e în portofoliul tău.</p>');
+  });
   router.get("/rapoarte/clienti-cheie", async (ctx) => {
     const { deLa, panaLa } = interval(ctx.query);
     const prag = Math.max(0, Number(String((ctx.query && ctx.query.prag) || "").replace(/[^\d]/g, "")) || PRAG_IMPLICIT);
@@ -528,4 +635,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, culege, blocAgent, strans, potrivit, grupuri, GRUPURI_BAZA, EXCLUSE, PRAG_IMPLICIT, interval };
+module.exports = { register, culege, blocAgent, ultimeleComenzi, strans, potrivit, grupuri, GRUPURI_BAZA, EXCLUSE, PRAG_IMPLICIT, interval };
