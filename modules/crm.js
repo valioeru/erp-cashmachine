@@ -1359,6 +1359,7 @@ function register(router) {
       ${blocCost}
       ${blocMarja}
       ${blocClienti}
+      ${await require("./clienti-cheie").blocAgent(agent.id, agent.nume).catch((e) => { console.error("[birou] raportul pe luni:", e.message); return ""; })}
       <div class="cards">
         <div class="card"><div class="label">Clienți în portofoliu</div><div class="value">${clienti.length}</div></div>
         <div class="card"><div class="label">Vânzări portofoliu (12 luni)</div><div class="value">${money(vanzari12Total)}</div></div>
