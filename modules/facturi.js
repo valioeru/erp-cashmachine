@@ -1041,7 +1041,15 @@ function register(router) {
              ${factura.trimisa_client_la ? `<p data-trimisa-clientului style="font-size:13px;color:var(--text-muted);margin:-4px 0 10px">Trimisă clientului pe ${esc(String(factura.trimisa_client_la).slice(0, 16))}${factura.trimisa_client_de ? " de " + esc(factura.trimisa_client_de) : ""}, la ${esc(factura.trimisa_client_catre || "")}.</p>` : ""}`
           : ""
       }
-      ${ctx.query.mesaj ? `<p style="color:var(--text-muted)">${esc(ctx.query.mesaj)}</p>` : ""}
+      ${ctx.query.mesaj ? `<div class="flash" role="status" data-mesaj-factura style="font-size:15px;line-height:1.5">${esc(ctx.query.mesaj)}</div>` : ""}
+      ${
+        factura.status === "ciorna" && factura.comanda_id && !String(factura.smartbill_numar || "").trim() && !factura.smartbill_sync_la
+          ? `<form method="post" action="/facturi/${factura.id}/reface" class="inline-form" style="margin:0 0 10px" data-reface-ciorna
+                   onsubmit="return confirm('Refac ciorna? Factura asta dispare, comanda redevine facturabilă și alegi din nou cantitățile: total sau parțial.')">
+               <button class="btn secondary" type="submit">Refă ciorna (schimbă cantitățile: total sau parțial)</button>
+             </form>`
+          : ""
+      }
       ${blocFirma}
       ${
         factura.status === "ciorna"
@@ -1449,6 +1457,9 @@ function register(router) {
   router.post("/facturi/:id/anuleaza", async (ctx) => {
     const deAnulat = await db.prepare("SELECT f.id, f.serie, f.numar, f.status, f.agent_id, f.creata_de, f.smartbill_serie, f.smartbill_numar, p.nume AS client FROM facturi f LEFT JOIN parteneri p ON p.id = f.partener_id WHERE f.id = ?").get(ctx.params.id).catch(() => null);
     await db.prepare("UPDATE facturi SET status = 'anulata' WHERE id = ?").run(ctx.params.id);
+    // Factura anulată nu mai ține comanda „facturată": comanda ei redevine
+    // facturabilă, cu cantitățile întoarse (lib/facturare-comenzi.js, desfa).
+    if (deAnulat && deAnulat.status !== "anulata") await require("../lib/facturare-comenzi").desfa(ctx.params.id, { pastreazaLegatura: true }).catch((e) => console.error("[facturi] desfacerea la anulare:", e.message));
     // Comanda ei nu mai e „facturată" dacă nu i-a rămas altă factură validată
     // (lib/comenzi-stari.js, etichetaComenzii).
     await db.prepare(
@@ -1465,7 +1476,35 @@ function register(router) {
     redirect(ctx.res, `/facturi/${ctx.params.id}`);
   });
 
+  // „Refă ciorna": factura ciornă făcută dintr-o comandă se desface (comanda
+  // redevine facturabilă) și se ajunge iar la întrebarea „total sau parțial".
+  // Doar cât e ciornă și n-a plecat în SmartBill. O poate apăsa cine a făcut-o,
+  // agentul ei, cine are drepturi de facturare sau administratorul.
+  router.post("/facturi/:id/reface", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const f = await db.prepare("SELECT * FROM facturi WHERE id = ?").get(ctx.params.id);
+    if (!f) return redirect(ctx.res, "/facturi");
+    const inapoi = (m) => redirect(ctx.res, `/facturi/${f.id}?mesaj=${encodeURIComponent(m)}`);
+    const alLui = Number(f.creata_de) === Number(ctx.user.id) || Number(f.agent_id) === Number(ctx.user.id);
+    if (!(alLui || areFacturare(ctx.user) || ctx.user.rol === "admin")) return inapoi("Ciorna o reface cine a făcut-o sau cineva de la facturare.");
+    if (f.status !== "ciorna" || String(f.smartbill_numar || "").trim() || f.smartbill_sync_la) return inapoi("Factura nu mai e ciornă (sau a plecat deja în SmartBill), deci nu se mai poate reface de aici. Se anulează sau se stornează.");
+    const FCm = require("../lib/facturare-comenzi");
+    const comenzi = await FCm.comenzileFacturii(f);
+    if (!comenzi.length) return inapoi("Factura nu vine dintr-o comandă, deci n-are ce reface. Se poate șterge și scrie din nou.");
+    const tinta = Number(f.comanda_id) > 0 ? Number(f.comanda_id) : comenzi[0];
+    await FCm.desfa(f.id);
+    await db.prepare("DELETE FROM facturi_linii WHERE factura_id = ?").run(f.id);
+    await db.prepare("DELETE FROM anunturi_utilizator WHERE cheie LIKE ?").run(`factura-de-validat-${f.id}%`).catch(() => {});
+    await db.prepare("DELETE FROM facturi WHERE id = ?").run(f.id);
+    console.log(`[facturi] ${ctx.user.nume || "?"} a refăcut ciorna #${f.id} (comenzile ${comenzi.join(", ")})`);
+    redirect(ctx.res, `/comenzi/${tinta}/facturare`);
+  });
+
   router.post("/facturi/:id/sterge", async (ctx) => {
+    // Factura făcută dintr-o comandă își redeschide comanda înainte să dispară.
+    // Cea anulată a făcut-o deja la anulare: a doua oară ar scădea cantitățile de două ori.
+    const deSters = await db.prepare("SELECT status FROM facturi WHERE id = ?").get(ctx.params.id).catch(() => null);
+    if (deSters && deSters.status !== "anulata") await require("../lib/facturare-comenzi").desfa(ctx.params.id).catch((e) => console.error("[facturi] desfacerea la ștergere:", e.message));
     try {
       await db.prepare("DELETE FROM plati WHERE factura_id = ?").run(ctx.params.id);
       await db.prepare("DELETE FROM facturi_linii WHERE factura_id = ?").run(ctx.params.id);

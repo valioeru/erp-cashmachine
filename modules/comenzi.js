@@ -3326,6 +3326,23 @@ function register(router) {
     const alte = stareP.cevaFacturabil ? await FCm.alteComenzi(comanda) : [];
     return [{ comanda, stare: stareP, principala: true }, ...alte.map((a) => ({ comanda: a.comanda, stare: a.stare, principala: false }))];
   };
+  // Comanda are deja factură. Găsit pe 08.12.2026: o ciornă făcută pe toată
+  // cantitatea, apoi „Înapoi" în browser, cantitatea schimbată la parțial și
+  // formularul trimis iar — ERP-ul ducea în tăcere la factura veche, întreagă,
+  // care a fost validată și a plecat așa în SmartBill. Acum o spune.
+  const dejaFacturata = async (ctx, comanda, aScrisCantitati) => {
+    const f = await db.prepare("SELECT id, serie, numar, status, smartbill_serie, smartbill_numar FROM facturi WHERE id = ?").get(comanda.factura_id).catch(() => null);
+    if (!f) {
+      // Factura a fost ștearsă și comanda a rămas legată de ea: se dezleagă și se ia de la capăt.
+      await db.prepare("UPDATE comenzi SET factura_id = NULL WHERE id = ?").run(comanda.id);
+      return redirect(ctx.res, `/comenzi/${comanda.id}/facturare`);
+    }
+    const nume = f.smartbill_numar ? [f.smartbill_serie, f.smartbill_numar].filter(Boolean).join(" ") : [f.serie || "FCT", f.numar].filter(Boolean).join(" ");
+    const m = f.status === "ciorna"
+      ? `Comanda are deja factura ciornă ${nume}.${aScrisCantitati ? " CANTITĂȚILE SCRISE ACUM NU AU FOST APLICATE: factura de mai jos e cea făcută prima dată." : ""} Ca să schimbi cantitățile (total sau parțial), apasă „Refă ciorna”.`
+      : `Comanda e deja facturată cu ${nume}.${aScrisCantitati ? " Cantitățile scrise acum nu au fost aplicate." : ""}`;
+    return redirect(ctx.res, `/facturi/${f.id}?mesaj=${encodeURIComponent(m)}`);
+  };
   const refuzFacturare = (ctx, comanda, stareP) => {
     const IC = require("../lib/iesit-comanda");
     return send(ctx.res, 200, layout({
@@ -3339,10 +3356,13 @@ function register(router) {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
     if (!comanda) return redirect(ctx.res, "/comenzi");
-    if (comanda.factura_id) return redirect(ctx.res, `/facturi/${comanda.factura_id}`);
+    if (comanda.factura_id) return dejaFacturata(ctx, comanda, false);
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
     const grupuri = await grupuriFacturare(comanda);
     if (!grupuri || !grupuri[0].stare.cevaFacturabil) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
+    // Pagina nu se ține minte în browser: la „Înapoi" după ce factura s-a făcut,
+    // formularul vechi nu mai apare ca și cum s-ar mai putea schimba ceva.
+    ctx.res.setHeader("Cache-Control", "no-store");
     return send(ctx.res, 200, layout({
       user: ctx.user, title: "Facturează comanda", active: "/comenzi",
       body: (ctx.query.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : "") +
@@ -3353,7 +3373,7 @@ function register(router) {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
     if (!comanda) return redirect(ctx.res, "/comenzi");
-    if (comanda.factura_id) return redirect(ctx.res, `/facturi/${comanda.factura_id}`);
+    if (comanda.factura_id) return dejaFacturata(ctx, comanda, true);
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
     const FCm = require("../lib/facturare-comenzi");
     const grupuri = await grupuriFacturare(comanda);
@@ -3365,7 +3385,7 @@ function register(router) {
     const r = await FCm.emite({ principala: comanda, alese, user: ctx.user, inLei: facturaInLei, scadenta: TP.scadenta(azi, termen) || null });
     if (!r.ok) return paginaFaraCurs(ctx, r.faraCurs, r.moneda);
     await require("../lib/anunturi").facturaDeValidat({ facturaId: r.facturaId, user: ctx.user });
-    redirect(ctx.res, `/facturi/${r.facturaId}`);
+    redirect(ctx.res, `/facturi/${r.facturaId}?mesaj=${encodeURIComponent("Factură ciornă făcută — " + r.rezumat + ". Verifică înainte de validare cantitățile de mai jos; dacă nu sunt cele dorite, apasă „Refă ciorna”.")}`);
   });
 
   // „Facturează” — agentul poate apăsa DOAR după ce marfa e în stoc la
