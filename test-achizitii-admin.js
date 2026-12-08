@@ -108,6 +108,7 @@ let cat, cat2, pastrati = [];
 function curata() {
   q(`DELETE FROM anunturi_utilizator WHERE utilizator_id IN (99611, 99612, 99613, 99614)`);
   q(`DELETE FROM achizitii_admin_cereri WHERE an IN (${AN}, ${AN + 1})`);
+  q(`DELETE FROM balante_snapshot WHERE eticheta LIKE 'AATEST %'`);
   q(`DELETE FROM buget_valori WHERE an IN (${AN}, ${AN + 1})`);
   q(`DELETE FROM buget_conturi WHERE categorie_id IN (SELECT id FROM buget_categorii WHERE an IN (${AN}, ${AN + 1}))`);
   q(`DELETE FROM buget_categorii WHERE an IN (${AN}, ${AN + 1})`);
@@ -144,23 +145,23 @@ const anunt = (uid, cheie) => q(`SELECT id FROM anunturi_utilizator WHERE utiliz
   r = await cer("post", `${C}/${c1}/aproba`, GABI);
   bine("cine nu e aprobator nu aprobă", /eroare=/.test(unde(r)) && cerere(c1).stare === "ceruta", unde(r));
   r = await cer("get", `${C}/${c1}`, MIRELA);
-  bine("aprobatorul vede cererea față de buget: încape, rămân 2.000", r.cod === 200 && r.corp.includes('data-aa-buget="incape"') && r.corp.includes("2.000,00 lei") && r.corp.includes("data-aa-aproba") && r.corp.includes("data-aa-respinge"), r.cod);
+  bine("aprobatorul vede cum stă categoria: buget ian–mar 15.000, nimic realizat, după cerere rămân 12.000", r.cod === 200 && r.corp.includes('data-aa-buget="incape"') && r.corp.includes("15.000,00 lei") && r.corp.includes("12.000,00 lei") && r.corp.includes("data-aa-aproba") && r.corp.includes("data-aa-respinge"), r.cod);
   r = await cer("get", `${C}/${c1}`, ALTUL);
   bine("altcineva, care nici n-a cerut-o, nici n-o aprobă, nu o vede", r.cod !== 200 && unde(r) === C, r.cod);
   r = await cer("post", `${C}/${c1}/aproba`, MIRELA);
   bine("Mirela o aprobă: încape în buget, deci e aprobată direct; Gabi e anunțată", cerere(c1).stare === "aprobata" && cerere(c1).aprobat1_de === "Aatest Mirela" && !cerere(c1).aprobat2_la && anunt(GABI.id, `achizitie-admin-${c1}-aprobata`) === 1, JSON.stringify(cerere(c1)));
 
   console.log("── Peste buget ──────────────────────────────────────────────");
-  x = await noua(GABI, { ce: "Dulap arhivă", suma: "2500", luna: `${AN}-03`, categorie_id: String(cat) });
+  x = await noua(GABI, { ce: "Dulap arhivă", suma: "16000", luna: `${AN}-03`, categorie_id: String(cat) });
   const c2 = x.id;
   let f = await A.fataDeBuget(cerere(c2));
-  egal("în martie au mai rămas 2.000: cererea de 2.500 trece cu 500", [f.luni[0].buget, f.luni[0].aprobat, f.luni[0].disponibil, f.peste], [5000, 3000, 2000, 500]);
+  egal("bugetul până în martie e 15.000 și cererea aprobată înainte NU se scade: 16.000 trece cu 1.000", [f.s.buget, f.s.realizat, f.s.disponibil, f.peste], [15000, 0, 15000, 1000]);
   r = await cer("post", `${C}/${c2}/aproba`, MIRELA);
-  bine("aprobată de Mirela, dar rămâne „peste buget”, cu suma depășită, și pleacă la treapta a doua", cerere(c2).stare === "peste_buget" && Number(cerere(c2).peste_buget_cu) === 500 && cerere(c2).aprobat1_de === "Aatest Mirela" && anunt(VALI.id, `achizitie-admin-${c2}-peste`) === 1 && /a%20doua%20aprobare/.test(unde(r)), JSON.stringify(cerere(c2)) + unde(r));
+  bine("aprobată de Mirela, dar rămâne „peste buget”, cu suma depășită, și pleacă la treapta a doua", cerere(c2).stare === "peste_buget" && Number(cerere(c2).peste_buget_cu) === 1000 && cerere(c2).aprobat1_de === "Aatest Mirela" && anunt(VALI.id, `achizitie-admin-${c2}-peste`) === 1 && /a%20doua%20aprobare/.test(unde(r)), JSON.stringify(cerere(c2)) + unde(r));
   r = await cer("post", `${C}/${c2}/aproba`, MIRELA);
   bine("Mirela n-o poate trece singură mai departe", /eroare=/.test(unde(r)) && cerere(c2).stare === "peste_buget", unde(r));
   r = await cer("get", `${C}/${c2}`, VALI);
-  bine("Vali vede depășirea și butonul „Aprob, deși e peste buget”", r.corp.includes('data-aa-buget="peste"') && r.corp.includes("peste cu 500,00 lei") && r.corp.includes("Aprob, deși e peste buget"), "");
+  bine("Vali vede depășirea și butonul „Aprob, deși e peste buget”", r.corp.includes('data-aa-buget="peste"') && r.corp.includes("Peste buget cu") && r.corp.includes("1.000,00 lei") && r.corp.includes("Aprob, deși e peste buget"), "");
   r = await cer("post", `${C}/${c2}/aproba`, VALI);
   bine("Vali o aprobă: aprobată, cu a doua semnătură", cerere(c2).stare === "aprobata" && cerere(c2).aprobat2_de === "Aatest Vali" && cerere(c2).aprobat1_de === "Aatest Mirela", JSON.stringify(cerere(c2)));
 
@@ -173,14 +174,14 @@ const anunt = (uid, cheie) => q(`SELECT id FROM anunturi_utilizator WHERE utiliz
   x = await noua(MIRELA, { ce: "Curățenie", fel: "serviciu", suma: "4000", periodicitate: "lunara", luna: `${AN}-11`, luni: "2", categorie_id: String(cat) });
   const c4 = x.id;
   f = await A.fataDeBuget(cerere(c4));
-  egal("4.000 pe lună în noiembrie și decembrie, peste cei 2.000 deja aprobați: 1.000 peste în fiecare lună", [f.luni.map((l) => l.peste), f.peste], [[1000, 1000], 2000]);
+  egal("4.000 pe lună în noiembrie și decembrie = 8.000, față de bugetul până în decembrie (60.000): încape", [f.valoare, f.s.buget, f.peste], [8000, 60000, 0]);
   r = await cer("post", `${C}/${c4}/aproba`, MIRELA);
   bine("Mirela nu-și aprobă propria cerere", /eroare=/.test(unde(r)) && cerere(c4).stare === "ceruta", unde(r));
   r = await cer("post", `${C}/${c4}/respinge`, VALI, { body: { motiv: "" } });
   bine("respingerea cere un motiv", /eroare=/.test(unde(r)) && cerere(c4).stare === "ceruta", unde(r));
   r = await cer("post", `${C}/${c4}/respinge`, VALI, { body: { motiv: "Prea scump, cere altă ofertă" } });
   bine("respinsă cu motiv; cel care a cerut-o e anunțat", cerere(c4).stare === "respinsa" && cerere(c4).motiv_respingere === "Prea scump, cere altă ofertă" && anunt(MIRELA.id, `achizitie-admin-${c4}-respinsa`) === 1, JSON.stringify(cerere(c4)));
-  x = await noua(VALI, { ce: "Laptop", suma: "9000", luna: `${AN}-06`, categorie_id: String(cat) });
+  x = await noua(VALI, { ce: "Laptop", suma: "34000", luna: `${AN}-06`, categorie_id: String(cat) });
   await cer("post", `${C}/${x.id}/aproba`, VALI);
   bine("treapta a doua își poate aproba și propria cerere, chiar peste buget; se ține minte depășirea", cerere(x.id).stare === "aprobata" && Number(cerere(x.id).peste_buget_cu) === 4000 && cerere(x.id).aprobat2_de === "Aatest Vali", JSON.stringify(cerere(x.id)));
 
@@ -193,8 +194,21 @@ const anunt = (uid, cheie) => q(`SELECT id FROM anunturi_utilizator WHERE utiliz
   r = await cer("post", `${C}/${c1}/anuleaza`, MIRELA);
   bine("o cerere aprobată n-o anulează treapta 1", /eroare=/.test(unde(r)) && cerere(c1).stare === "aprobata", unde(r));
   await cer("post", `${C}/${c1}/anuleaza`, VALI);
-  f = await A.situatiaBuget(AN, cat, 0);
-  bine("anulată de treapta 2: suma se întoarce în bugetul lunii", cerere(c1).stare === "anulata" && f.aprobat[2] === 2500, JSON.stringify(f.aprobat));
+  egal("anulată de treapta 2", cerere(c1).stare, "anulata");
+
+  console.log("── Realizatul din contabilitate și anul fără buget ──────────");
+  // Balanța ianuarie–februarie: pe contul categoriei s-au cheltuit 9.000.
+  q(`INSERT INTO balante_snapshot (eticheta, data_de_la, data_pana, cont, denumire, r_d, r_c) VALUES ` + [["6028", 9000], ["607", 1000], ["641", 1000], ["666", 1000], ["6123", 1000], ["707", 20000], ["704", 100]].map(([c, v]) => `('AATEST ${AN}', '${AN}-01-01', '${AN}-02-28', '${c}', 'x', ${v}, ${v})`).join(","));
+  x = await noua(GABI, { ce: "Mobilier", suma: "7000", luna: `${AN}-03`, categorie_id: String(cat) });
+  f = await A.fataDeBuget(cerere(x.id));
+  egal("cu 9.000 realizați în contabilitate, din cei 15.000 până în martie rămân 6.000: cererea de 7.000 trece cu 1.000", [f.s.buget, f.s.realizat, f.s.disponibil, f.peste], [15000, 9000, 6000, 1000]);
+  r = await cer("get", `${C}/${x.id}`, MIRELA);
+  bine("pagina arată realizatul din contabilitate și până la ce lună sunt balanțe", r.corp.includes("9.000,00 lei") && r.corp.includes("balanțe până în februarie") && r.corp.includes('data-aa-buget="peste"'), "");
+  await cer("post", `${C}/${x.id}/anuleaza`, GABI);
+  x = await noua(GABI, { ce: "Apă", suma: "500", luna: `${AN + 1}-02`, categorie_id: String(cat2) });
+  r = await cer("get", `${C}/${x.id}`, MIRELA);
+  await cer("post", `${C}/${x.id}/aproba`, MIRELA);
+  bine("categorie fără buget pe anul cererii: nu e cu ce compara, se aprobă pe treapta 1", r.corp.includes('data-aa-buget="fara"') && cerere(x.id).stare === "aprobata" && Number(cerere(x.id).peste_buget_cu) === 0, JSON.stringify(cerere(x.id)));
   r = await cer("get", C, GABI);
   bine("Gabi își vede doar cererile ei, fără „De aprobat” și fără setarea aprobatorilor", r.cod === 200 && r.corp.includes("Cererile mele") && r.corp.includes("Scaune birou") && !r.corp.includes("Curățenie") && !r.corp.includes("data-aa-de-aprobat") && !r.corp.includes("data-aa-aprobatori") && r.corp.includes("data-aa-noua"), r.cod);
   x = await noua(GABI, { ce: "Rafturi", suma: "100", luna: `${AN}-05`, categorie_id: String(cat) });
