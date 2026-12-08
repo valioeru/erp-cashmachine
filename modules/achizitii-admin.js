@@ -45,8 +45,9 @@ function register(router) {
     const body = `
       ${subnavProcurement(CALE, ctx.user)}
       <p style="margin:0 0 10px;color:var(--text-muted);max-width:920px">
-        Orice achiziție administrativă se cere aici înainte să fie făcută. ${esc(ap[1].map((x) => x.nume).join(", ") || "Treapta întâi")} aprobă ce încape în bugetul categoriei;
-        ce trece peste buget are nevoie și de aprobarea ${esc(ap[2].map((x) => x.nume).join(" sau ") || "administratorului")}.
+        Achizițiile administrative mărunte se cer aici înainte să fie făcute. ${esc(ap[1].map((x) => x.nume).join(", ") || "Treapta întâi")} aprobă ce încape în ce a rămas din bugetul categoriei
+        (bugetul minus realizatul din contabilitate); ce trece peste are nevoie și de aprobarea ${esc(ap[2].map((x) => x.nume).join(" sau ") || "administratorului")}.
+        Cererile nu se scad din buget și nu blochează nicio achiziție.
       </p>
       ${q.eroare ? `<p class="badge rosu" data-aa-eroare style="display:inline-block;white-space:normal;line-height:1.5;margin:0 0 8px">${esc(String(q.eroare))}</p>` : ""}
       ${q.ok ? `<div class="flash" role="status">${esc(String(q.ok))}</div>` : ""}
@@ -119,25 +120,27 @@ function register(router) {
     const q = ctx.query || {};
     const deschisa = c.stare === "ceruta" || c.stare === "peste_buget";
     const poateAproba = deschisa && (nivel === 2 || (nivel === 1 && c.stare === "ceruta" && !alLui));
-    const totalAprobatAn = f.s ? f.s.aprobat.reduce((a, b) => a + b, 0) : 0;
-    const realizatAn = f.s ? f.s.realizat.reduce((a, b) => a + nr(b), 0) : 0;
-    const areRealizat = f.s ? f.s.realizat.some((x) => x !== null) : false;
+    const LUNG = ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie"];
     const bugetHtml = f.lipsa
       ? '<p class="badge rosu" style="white-space:normal">Categoria de buget a cererii nu mai există.</p>'
-      : `<div class="tabel-scroll" data-aa-buget="${f.peste > 0.005 ? "peste" : "incape"}">${table(
-          ["Luna", `Bugetul categoriei`, "Aprobat deja prin cereri", "Cererea asta", "Rămâne după ea"],
-          f.luni.map((l) => [
-            `${LUNI[l.luna - 1]} ${c.an}`, money(l.buget), money(l.aprobat), money(c.suma),
-            l.peste > 0.005 ? `<strong style="color:var(--danger)">peste cu ${money(l.peste)}</strong>` : `<span style="color:var(--success)">${money(l.disponibil - nr(c.suma))}</span>`,
-          ])
-        )}</div>
-        <p style="margin:6px 0 0;font-size:13px">${
-          f.peste > 0.005
-            ? `<strong style="color:var(--danger)">Peste bugetul categoriei cu ${money(f.peste)}</strong> în total. E nevoie de aprobarea ${esc(ap[2].map((x) => x.nume).join(" sau "))}.`
-            : `<strong style="color:var(--success)">Încape în bugetul categoriei</strong> în toate lunile ei.`
-        }</p>
-        <p class="mic" style="color:var(--text-muted);max-width:900px">„${esc(f.s.nume)}” pe ${c.an}: buget anual ${money(f.s.anual)}, aprobat prin cereri ${money(totalAprobatAn)}${areRealizat ? `, realizat în balanță până acum ${money(realizatAn)}` : ", fără realizat în balanță încă"}.
-          Se scad doar cererile aprobate aici; cheltuielile categoriei care nu trec prin cereri (contracte vechi, facturi venite direct) nu sunt scăzute.</p>`;
+      : f.s.faraBuget
+        ? `<p data-aa-buget="fara" style="max-width:900px"><span class="badge galben">fără buget</span> Categoria „${esc(f.s.nume)}” nu are buget pe ${c.an}, deci nu e cu ce compara. Cererea se aprobă pe treapta 1.</p>`
+        : `<div class="tabel-scroll" data-aa-buget="${f.peste > 0.005 ? "peste" : "incape"}">${table(
+            [`„${esc(f.s.nume)}”, ianuarie–${LUNG[f.s.panaLa - 1]} ${c.an}`, "Lei"],
+            [
+              ["Bugetul categoriei până în luna cererii", money(f.s.buget)],
+              [`Realizat din contabilitate${f.s.luniCuBalanta ? ` (balanțe până în ${LUNG[f.s.ultimaLuna - 1]})` : " — încă nicio balanță pe anul ăsta"}`, money(f.s.realizat)],
+              ["<strong>Rămâne din buget</strong>", `<strong>${money(f.s.disponibil)}</strong>`],
+              ["Cererea asta", money(f.valoare)],
+              [f.peste > 0.005 ? "<strong>Peste buget cu</strong>" : "<strong>Rămâne după ea</strong>", f.peste > 0.005 ? `<strong style="color:var(--danger)">${money(f.peste)}</strong>` : `<strong style="color:var(--success)">${money(f.s.disponibil - f.valoare)}</strong>`],
+            ]
+          )}</div>
+          <p style="margin:6px 0 0;font-size:13px">${
+            f.peste > 0.005
+              ? `<strong style="color:var(--danger)">Peste ce a rămas din bugetul categoriei cu ${money(f.peste)}.</strong> E nevoie de aprobarea ${esc(ap[2].map((x) => x.nume).join(" sau "))}.`
+              : `<strong style="color:var(--success)">Încape în ce a rămas din bugetul categoriei.</strong>`
+          }</p>
+          <p class="mic" style="color:var(--text-muted);max-width:900px">Realizatul vine din balanțele din Conta, deci arată cheltuiala până la ultima lună cu balanță. Cererile aprobate nu se scad din buget și nu blochează nicio achiziție: aprobarea ține cont doar de cum stă categoria față de buget.</p>`;
     const rand = (et, v) => `<tr><td style="padding:5px 14px 5px 0;color:var(--text-muted);white-space:nowrap;vertical-align:top">${et}</td><td style="padding:5px 0">${v}</td></tr>`;
     const body = `
       ${subnavProcurement(CALE, ctx.user)}
@@ -175,7 +178,7 @@ function register(router) {
              ${nivel ? `<form method="post" action="${CALE}/${c.id}/respinge" class="inline-form" style="gap:8px;flex-wrap:wrap;margin:0 0 10px" data-aa-respinge><input name="motiv" required maxlength="500" placeholder="De ce o respingi" style="min-width:320px"><button class="btn secondary" type="submit">Resping</button></form>` : ""}
              ${alLui || nivel ? `<form method="post" action="${CALE}/${c.id}/anuleaza" data-aa-anuleaza><button class="btn secondary small" type="submit">Retrage cererea</button></form>` : ""}`
           : c.stare === "aprobata" && nivel === 2
-            ? `<form method="post" action="${CALE}/${c.id}/anuleaza" style="margin-top:14px" onsubmit="return confirm('Anulez aprobarea? Suma se întoarce în bugetul disponibil.')"><button class="btn secondary small" type="submit">Anulează cererea aprobată</button></form>`
+            ? `<form method="post" action="${CALE}/${c.id}/anuleaza" style="margin-top:14px" onsubmit="return confirm('Anulez aprobarea?')"><button class="btn secondary small" type="submit">Anulează cererea aprobată</button></form>`
             : ""
       }`;
     send(ctx.res, 200, layout({ user: ctx.user, title: `Cerere · ${c.ce}`, active: "/procurement", body }));
