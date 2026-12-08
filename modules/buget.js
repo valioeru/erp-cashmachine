@@ -694,6 +694,7 @@ function register(router) {
           .join("")}
         <a href="/rapoarte/balanta/istoric" class="subnav-link">Balanțele din Conta</a>
       </div>
+      ${require("../lib/buget-luni").subnav(an, `/buget/${an}`)}
       <h1 style="margin:6px 0 2px">Buget ${an} — venituri și cheltuieli</h1>
       <p style="margin:0 0 14px;color:var(--text-muted);font-size:13px;max-width:960px">
         Cifrele realizate vin din balanțele încărcate din SmartBill Conta — nu sunt estimate.
