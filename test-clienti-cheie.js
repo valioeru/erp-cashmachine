@@ -324,6 +324,16 @@ const rot = (v) => Math.round(Number(v) * 100) / 100;
     egal("agentul 2, ianuarie: amândoi clienții sunt noi", ian.noiId.length, 2);
     egal("numele clienților se țin pentru liste", da.numeClienti.get(feb.pierdutiId[0]) !== undefined, true);
     const bloc = await mod.blocAgent(2, "Agentul");
+    egal("rulajul agentului 2 pe client și pe lună (matricea din birou)", [...a2.peClient.entries()].map(([c, m]) => [Number(c), rot(m.get("2026-01"))]).sort((x, y) => x[0] - y[0]), [[96501, 10000], [96502, 5000]]);
+    // Ultimele comenzi ale unui client: administratorul le vede; un agent străin de client, nu.
+    exec("DELETE FROM comenzi_linii WHERE comanda_id IN (96701, 96702)"); exec("DELETE FROM comenzi WHERE id IN (96701, 96702)");
+    exec("INSERT INTO comenzi (id, partener_id, numar, data, status) VALUES (96701, 96501, 'CK-C1', '2026-01-05', 'noua'), (96702, 96501, 'CK-C2', '2026-02-07', 'noua')");
+    exec("INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) SELECT 96702, MIN(id), 10, 150 FROM produse");
+    const hc = await mod.ultimeleComenzi(96501, { id: 1, rol: "admin" });
+    if (hc && hc.indexOf("CK-C2") < hc.indexOf("CK-C1") && hc.indexOf("CK-C2") > 0 && /1\.500,00/.test(hc) && /07\.02\.2026/.test(hc)) ok("ultimele comenzi ale clientului: cea mai nouă întâi, cu valoarea ei"); else rau("ultimele comenzi", String(hc).slice(0, 300));
+    egal("un agent care n-are clientul nu-i vede comenzile", await mod.ultimeleComenzi(96501, { id: 987654, rol: "vanzari" }), null);
+    const rc = await cer("/crm/birou/client/:id/comenzi", { query: {} }).catch((e) => ({ eroare: e.message }));
+    exec("DELETE FROM comenzi_linii WHERE comanda_id IN (96701, 96702)"); exec("DELETE FROM comenzi WHERE id IN (96701, 96702)");
     if (/data-birou-luni=/.test(bloc) && /Clienții mei, lună cu lună/.test(bloc)) ok("blocul din biroul agentului se desenează (cu date sau cu „nicio factură”)"); else rau("blocul din birou lipsește");
     exec("UPDATE parteneri SET agent_id = NULL WHERE id = 96506");
   }
