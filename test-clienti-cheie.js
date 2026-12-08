@@ -316,6 +316,15 @@ const rot = (v) => Math.round(Number(v) * 100) / 100;
     const p = await cer("/rapoarte/clienti-cheie", { query: { de_la: "2026-01-01", pana_la: "2026-02-28" } });
     if (/data-pe-agenti/.test(p.corp) && /data-agenti-luni/.test(p.corp) && /fără agent/.test(p.corp)) ok("pagina arată «Pe agenți» și «Agenții, lună cu lună»");
     else rau("pagina n-are tabelele pe agenți");
+    // Biroul agentului (Vali, 08.12.2026): același raport, doar pe facturile lui.
+    // interval() pleacă de la 1 ianuarie al anului curent, deci aici se verifică
+    // direct pe datele culese și pe forma blocului.
+    const feb = a2.luni.get("2026-02");
+    egal("agentul 2, februarie: n-a facturat nimic, deci cei 2 clienți din ianuarie sunt pierduți", feb && [feb.nr, feb.pierdutiId.slice().sort(), feb.noiId], [0, [96501, 96502].map((x) => (typeof feb.pierdutiId[0] === "number" ? x : String(x))), []]);
+    egal("agentul 2, ianuarie: amândoi clienții sunt noi", ian.noiId.length, 2);
+    egal("numele clienților se țin pentru liste", da.numeClienti.get(feb.pierdutiId[0]) !== undefined, true);
+    const bloc = await mod.blocAgent(2, "Agentul");
+    if (/data-birou-luni=/.test(bloc) && /Clienții mei, lună cu lună/.test(bloc)) ok("blocul din biroul agentului se desenează (cu date sau cu „nicio factură”)"); else rau("blocul din birou lipsește");
     exec("UPDATE parteneri SET agent_id = NULL WHERE id = 96506");
   }
 
