@@ -1999,6 +1999,15 @@ function register(router) {
     // contabilitate. La comenzile în lei nu se scrie nimic.
     const cursAzi = moneda === "RON" ? null : await require("./curs").laZiua(moneda, new Date().toISOString().slice(0, 10));
     const cursComanda = CC.laPlasare({ moneda, scris: cursCitit.valoare, bnr: cursAzi });
+    // Datele complete ale clientului (Vali, 09.12.2026; lib/comanda-date-client.js):
+    // fără adresă de livrare, persoană de contact, telefon, CUI și J comanda nu se salvează.
+    {
+      const CDC = require("../lib/comanda-date-client");
+      const fisa = await db.prepare("SELECT id, nume, cui, reg_com, tara FROM parteneri WHERE id = ?").get(idClient);
+      const deStoc = String(ctx.body.pentru_stoc || "") === "1" || (await CST.eClientulPropriu(idClient));
+      const lipsa = CDC.lipsuri({ partener: fisa, livrare: livrareLa.valori, deStoc, livrareMod: valori.livrare_mod });
+      if (lipsa.length) return await formularComandaNoua(ctx, { eroare: CDC.mesaj(lipsa, fisa), valori });
+    }
     const info = await db
       .prepare(
         `INSERT INTO comenzi (partener_id, numar, observatii, agent_id, data_livrare_ceruta, livrare_partiala, branding, moneda, curs_bnr, curs_bnr_data, termen_plata_zile, curs_manual)
