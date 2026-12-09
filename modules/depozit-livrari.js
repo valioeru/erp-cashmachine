@@ -43,7 +43,7 @@ function register(router) {
               </div>
               ${c.livrare_adresa ? `<div style="font-size:13px;color:var(--text-muted);margin-top:2px">${esc(c.livrare_adresa)}${c.livrare_contact ? " · " + esc(c.livrare_contact) : ""}${c.livrare_telefon ? " · " + esc(c.livrare_telefon) : ""}</div>` : ""}
               <div style="overflow-x:auto;margin-top:8px">${table(["Produs", "De livrat", "Pe stoc acum"], linii.map((l) => [esc(l.denumire), `<b>${IN.cant(l.deScos)}</b> ${esc(l.um)}`, l.peStoc > 0.0001 ? `${IN.cant(l.peStoc)} ${esc(l.um)}` : '<span style="color:var(--text-muted)">—</span>']))}</div>
-              <div class="form-actions" style="margin-top:8px"><a class="btn secondary small" href="/comenzi/${c.id}">Comanda</a></div>
+              <div class="form-actions" style="margin-top:8px"><a class="btn secondary small" data-ambalare href="/depozit/ambalare/comanda/${c.id}">Ambalare și etichete paleți</a> <a class="btn secondary small" href="/comenzi/${c.id}">Comanda</a></div>
             </div>`;
           }
           return `<div class="detail-box" data-comanda-de-livrat="${c.id}" style="margin-bottom:14px">
@@ -55,6 +55,7 @@ function register(router) {
             ${c.livrare_adresa ? `<div style="font-size:13px;color:var(--text-muted);margin-top:2px">${esc(c.livrare_adresa)}${c.livrare_contact ? " · " + esc(c.livrare_contact) : ""}${c.livrare_telefon ? " · " + esc(c.livrare_telefon) : ""}</div>` : ""}
             <div style="overflow-x:auto;margin-top:8px">${table(["Produs", "De scos", "De pe paleții (cei mai vechi întâi)"], randuri)}</div>
             ${poateDepozit(ctx.user) ? `<div class="form-actions" style="margin-top:8px"><a class="btn" data-scoate-marfa href="/stocuri/ct-park/iesire?destinatie=comanda&comanda_id=${c.id}">Scoate marfa și fă avizul</a>
+              <a class="btn secondary small" data-ambalare href="/depozit/ambalare/comanda/${c.id}">Ambalare și etichete paleți</a>
               <a class="btn secondary small" href="/comenzi/${c.id}">Comanda</a></div>` : ""}
           </div>`;
         }).join("")
