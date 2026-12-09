@@ -148,7 +148,9 @@ const json = async (partener, user) => { const r = await cer("/comenzi/livrare-l
   for (const s of [
     "INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (98311,'Vali Test','v.ll@test.ro','x','y','admin')",
     "INSERT INTO parteneri (id, nume, cui, tip, adresa, localitate, judet, adresa_livrare, persoana_contact, telefon, email, termen_plata_zile) VALUES (98301, 'LL-TEST Client SRL', 'RO98301', 'client', 'Str. Lungă 5', 'Craiova', 'Dolj', 'Depozit Nord, Hala 3, Pitești', 'Ion Popescu', '0722 111 222', 'ion@lltest.ro', 30)",
-    "INSERT INTO parteneri (id, nume, cui, tip, adresa, telefon) VALUES (98302, 'LL-TEST Fara SRL', 'RO98302', 'client', 'Bd. Mare 1, Arad', '0257')",
+    "INSERT INTO parteneri (id, nume, cui, tip, adresa, telefon) VALUES (98302, 'LL-TEST Fara SRL', 'RO98302', 'client', 'Bd. Mare 1, Arad', '0257 123 456')",
+    // J-ul, fără de care comanda nu se salvează (lib/comanda-date-client.js, 09.12.2026).
+    "UPDATE parteneri SET reg_com = 'J16/9/2020' WHERE id IN (98301, 98302)",
     "INSERT INTO mk_contacte (partener_id, nume, functie, telefon, email) VALUES (98301, 'Ana Marin', 'Achiziții', '0733 000 111', 'ana@lltest.ro')",
     "INSERT INTO mk_contacte (partener_id, nume, functie, telefon, email, activ) VALUES (98301, 'Plecat Demult', 'Fost', '0700', 'p@lltest.ro', 0)",
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, cota_tva) VALUES (98321,'LL-1','Produs LL','buc',10,21)",
@@ -181,15 +183,18 @@ const json = async (partener, user) => { const r = await cer("/comenzi/livrare-l
   r = await cer("/comenzi", { metoda: "post", body: corp(98301, { livrare_adresa: "Str. Lungă 5, Craiova, Jud. Dolj", livrare_contact: "Ana Marin", livrare_telefon: "0733 000 111", livrare_email: "" }) });
   const c2 = idDinLocatie(r);
   egal("aleasă cealaltă adresă și altă persoană, emailul șters: se scrie exact asta", livrare(c2), ["Str. Lungă 5, Craiova, Jud. Dolj", "Ana Marin", "0733 000 111", null]);
-  r = await cer("/comenzi", { metoda: "post", body: corp(98301, { livrare_adresa: "Șantier Calea Severinului 40", livrare_contact: "Maistrul Gigi", livrare_telefon: "0799", livrare_email: "gigi@santier.ro" }) });
+  r = await cer("/comenzi", { metoda: "post", body: corp(98301, { livrare_adresa: "Șantier Calea Severinului 40", livrare_contact: "Maistrul Gigi", livrare_telefon: "0799 123 456", livrare_email: "gigi@santier.ro" }) });
   const c3 = idDinLocatie(r);
-  egal("scrisă de mână, pentru o livrare în alt loc: se păstrează", livrare(c3), ["Șantier Calea Severinului 40", "Maistrul Gigi", "0799", "gigi@santier.ro"]);
+  egal("scrisă de mână, pentru o livrare în alt loc: se păstrează", livrare(c3), ["Șantier Calea Severinului 40", "Maistrul Gigi", "0799 123 456", "gigi@santier.ro"]);
   r = await cer("/comenzi", { metoda: "post", body: corp(98301) });
   const c4 = idDinLocatie(r);
   egal("formular care nu trimite câmpurile (pagină veche, încă deschisă): comanda ia ce are clientul", livrare(c4), ["Depozit Nord, Hala 3, Pitești", "Ion Popescu", "0722 111 222", "ion@lltest.ro"]);
   r = await cer("/comenzi", { metoda: "post", body: corp(98302) });
+  // Din 09.12.2026 comanda nu se salvează fără persoană de contact (lib/comanda-date-client.js).
+  egal("client fără persoană de contact: comanda nu se salvează, iar formularul spune ce lipsește", [idDinLocatie(r), /persoana de contact/.test(r.corp || "")], [0, true]);
+  r = await cer("/comenzi", { metoda: "post", body: corp(98302, { livrare_contact: "Paznicul" }) });
   const c5 = idDinLocatie(r);
-  egal("client fără adresă de livrare și fără persoană: adresa firmei și telefonul ei", livrare(c5), ["Bd. Mare 1, Arad", null, "0257", null]);
+  egal("…cu persoana scrisă pe comandă: adresa firmei și telefonul ei", livrare(c5), ["Bd. Mare 1, Arad", "Paznicul", "0257 123 456", null]);
   const inainte = Number(q("SELECT COUNT(*) AS n, 1 AS x FROM comenzi WHERE partener_id = 98301")[0].n);
   r = await cer("/comenzi", { metoda: "post", body: corp(98301, { livrare_adresa: "X", livrare_contact: "Y", livrare_telefon: "1", livrare_email: "nu-e-email" }) });
   bine("email stricat: comanda nu se scrie, mesajul o spune, iar ce a scris omul rămâne în formular", r.cod === 200 && r.corp.includes("nu arată a adresă de email") && Number(q("SELECT COUNT(*) AS n, 1 AS x FROM comenzi WHERE partener_id = 98301")[0].n) === inainte && r.corp.includes('name="livrare_email" value="nu-e-email"') && r.corp.includes('name="livrare_adresa" value="X"'), r.cod);
@@ -212,7 +217,7 @@ const json = async (partener, user) => { const r = await cer("/comenzi/livrare-l
   egal("adresa schimbată și emailul șters la modificare: se scriu", livrare(c1), ["Punct de lucru Bragadiru", "Ion Popescu", "0722 111 222", null]);
   egal("… și intră în istoricul comenzii, pe nume", q("SELECT ce, vechi, nou FROM comenzi_istoric WHERE comanda_id = ? AND ce LIKE 'Livrare:%' ORDER BY ce", [c1]).map((y) => [y.ce, y.vechi, y.nou]), [["Livrare: adresa de livrare", "Depozit Nord, Hala 3, Pitești", "Punct de lucru Bragadiru"], ["Livrare: email", "ion@lltest.ro", null]]);
   r = await cer("/comenzi/:id/editare", { metoda: "post", params: { id: String(c3) }, body: mod(98301, { "cantitate[]": ["3"] }) });
-  egal("o modificare care nu trimite câmpurile de livrare le lasă cum erau (nu le ia din fișă)", [livrare(c3), q("SELECT COUNT(*) AS n, 1 AS x FROM comenzi_istoric WHERE comanda_id = ? AND ce LIKE 'Livrare:%'", [c3])[0].n], [["Șantier Calea Severinului 40", "Maistrul Gigi", "0799", "gigi@santier.ro"], "0"]);
+  egal("o modificare care nu trimite câmpurile de livrare le lasă cum erau (nu le ia din fișă)", [livrare(c3), q("SELECT COUNT(*) AS n, 1 AS x FROM comenzi_istoric WHERE comanda_id = ? AND ce LIKE 'Livrare:%'", [c3])[0].n], [["Șantier Calea Severinului 40", "Maistrul Gigi", "0799 123 456", "gigi@santier.ro"], "0"]);
   r = await cer("/comenzi/:id/editare", { metoda: "post", params: { id: String(c2) }, body: mod(98301, { livrare_adresa: "A", livrare_contact: "B", livrare_telefon: "C", livrare_email: "stricat" }) });
   bine("email stricat la modificare: nu se salvează nimic", r.cod === 200 && r.corp.includes("nu arată a adresă de email") && livrare(c2)[0] === "Str. Lungă 5, Craiova, Jud. Dolj");
 

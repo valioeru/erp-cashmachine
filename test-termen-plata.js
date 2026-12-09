@@ -170,6 +170,8 @@ const idDinLocatie = (r) => Number((String(locatie(r)).match(/\/(\d+)(\?|$)/) ||
        (97402,'TP CLIENT FARA SRL','RO-TP-2','client',NULL),
        (97403,'TP FURNIZOR 60 SRL','RO-TP-3','furnizor',60),
        (97404,'TP FURNIZOR FARA SRL','RO-TP-4','furnizor',NULL)`,
+    // Datele fără de care comanda nu se salvează (lib/comanda-date-client.js, 09.12.2026).
+    `UPDATE parteneri SET reg_com = 'J40/6/2020', adresa = 'Str. Test 6, București', persoana_contact = 'Om Test', telefon = '0722 000 666' WHERE id IN (97401, 97402)`,
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, cota_tva) VALUES (97421,'TP-1','Folie stretch termen de plată','buc',10,21)",
   ]) exec(s);
 

@@ -141,8 +141,8 @@ const mesaj = (r) => decodeURIComponent((String(locatie(r)).match(/adresa_livrar
   curata();
   for (const s of [
     "INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (98411,'Vali Test','v.adl@test.ro','x','y','admin')",
-    `INSERT INTO parteneri (id, nume, cui, tip, adresa, localitate, judet, adresa_livrare, telefon) VALUES (${P1}, 'ADL-TEST Client SRL', 'RO98401', 'client', 'Str. Lungă 5', 'Craiova', 'Dolj', 'Depozit Nord, Pitești', '0722')`,
-    `INSERT INTO parteneri (id, nume, cui, tip, adresa) VALUES (${P2}, 'ADL-TEST Altul SRL', 'RO98402', 'client', 'Bd. Mare 1, Arad')`,
+    `INSERT INTO parteneri (id, nume, cui, reg_com, persoana_contact, tip, adresa, localitate, judet, adresa_livrare, telefon) VALUES (${P1}, 'ADL-TEST Client SRL', 'RO98401', 'J16/1/2020', 'Om Test', 'client', 'Str. Lungă 5', 'Craiova', 'Dolj', 'Depozit Nord, Pitești', '0722 555 000')`,
+    `INSERT INTO parteneri (id, nume, cui, reg_com, persoana_contact, telefon, tip, adresa) VALUES (${P2}, 'ADL-TEST Altul SRL', 'RO98402', 'J02/1/2020', 'Om Test', '0257 555 000', 'client', 'Bd. Mare 1, Arad')`,
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, cota_tva) VALUES (98421,'ADL-1','Produs ADL','buc',10,21)",
   ]) exec(s);
 
@@ -171,21 +171,21 @@ const mesaj = (r) => decodeURIComponent((String(locatie(r)).match(/adresa_livrar
   let j = await json(P1);
   egal("lista de la comandă: toate cele patru adrese ale clientului; cea de pe fișă e cea completată singură", [j.adrese.map((a) => [a.fel, a.text]), j.implicit.livrare_adresa], [[["adresa de livrare", "Depozit Nord, Pitești"], ["adresa firmei", "Str. Lungă 5, Craiova, Jud. Dolj"], ["Magazin Unirii", "Bd. Unirii 10, București"], ["adresă de livrare", "Hala 2, Brașov"]], "Depozit Nord, Pitești"]);
   egal("adresele unui client nu apar la altul", (await json(P2)).adrese.map((a) => a.text), ["Bd. Mare 1, Arad"]);
-  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Bd. Unirii 10, București", livrare_contact: "", livrare_telefon: "0722", livrare_email: "" }) });
+  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Bd. Unirii 10, București", livrare_contact: "Om Test", livrare_telefon: "0722 555 000", livrare_email: "" }) });
   const c1 = idDinLocatie(r);
   egal("comandă cu a treia adresă aleasă: pe comandă rămâne ea", [c1 > 0, (q("SELECT livrare_adresa FROM comenzi WHERE id = ?", [c1])[0] || {}).livrare_adresa], [true, "Bd. Unirii 10, București"]);
 
   console.log("\n── „Ține minte adresa asta la client” ───────────────────────");
-  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Șantier Calea Severinului 40", livrare_contact: "", livrare_telefon: "", livrare_email: "" }) });
+  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Șantier Calea Severinului 40", livrare_contact: "Om Test", livrare_telefon: "0722 555 000", livrare_email: "" }) });
   egal("adresă scrisă de mână, fără bifă: rămâne doar pe comandă", [idDinLocatie(r) > 0, adrese(P1).length], [true, 2]);
-  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Șantier Calea Severinului 40", livrare_contact: "", livrare_telefon: "", livrare_email: "", livrare_tine_minte: "1" }) });
+  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Șantier Calea Severinului 40", livrare_contact: "Om Test", livrare_telefon: "0722 555 000", livrare_email: "", livrare_tine_minte: "1" }) });
   const c3 = idDinLocatie(r);
   egal("cu bifa: adresa intră printre ale clientului și apare la următoarea comandă", [c3 > 0, adrese(P1).slice(2), (await json(P1)).adrese.map((a) => a.text).includes("Șantier Calea Severinului 40")], [true, [[null, "Șantier Calea Severinului 40", 1]], true]);
-  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "santier calea severinului 40", livrare_contact: "", livrare_telefon: "", livrare_email: "", livrare_tine_minte: "1" }) });
-  const r3 = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Depozit Nord, Pitești", livrare_contact: "", livrare_telefon: "", livrare_email: "", livrare_tine_minte: "1" }) });
+  r = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "santier calea severinului 40", livrare_contact: "Om Test", livrare_telefon: "0722 555 000", livrare_email: "", livrare_tine_minte: "1" }) });
+  const r3 = await cer("/comenzi", { metoda: "post", body: corp(P1, { livrare_adresa: "Depozit Nord, Pitești", livrare_contact: "Om Test", livrare_telefon: "0722 555 000", livrare_email: "", livrare_tine_minte: "1" }) });
   egal("bifa pe o adresă pe care clientul o are deja: comanda se face, adresa nu se dublează", [idDinLocatie(r) > 0, idDinLocatie(r3) > 0, adrese(P1).length], [true, true, 3]);
   const mod = (partener, extra) => Object.assign(corp(partener, extra), { "pret_exact[]": ["10"], motiv: "test" });
-  r = await cer("/comenzi/:id/editare", { metoda: "post", params: { id: String(c1) }, body: mod(P1, { livrare_adresa: "Punct de lucru Bragadiru", livrare_contact: "", livrare_telefon: "0722", livrare_email: "", livrare_tine_minte: "1" }) });
+  r = await cer("/comenzi/:id/editare", { metoda: "post", params: { id: String(c1) }, body: mod(P1, { livrare_adresa: "Punct de lucru Bragadiru", livrare_contact: "Om Test", livrare_telefon: "0722 555 000", livrare_email: "", livrare_tine_minte: "1" }) });
   egal("la modificarea comenzii, cu bifa: adresa nouă se scrie pe comandă și se ține minte la client", [(q("SELECT livrare_adresa FROM comenzi WHERE id = ?", [c1])[0] || {}).livrare_adresa, adrese(P1).map((a) => a[1]).includes("Punct de lucru Bragadiru")], ["Punct de lucru Bragadiru", true]);
 
   console.log("\n── Scoasă de pe fișă ────────────────────────────────────────");
@@ -203,7 +203,7 @@ const mesaj = (r) => decodeURIComponent((String(locatie(r)).match(/adresa_livrar
     const { chromium } = require("playwright");
     const br = await chromium.launch();
     const pg = await br.newPage();
-    const date = { adrese: [{ text: "Depozit Nord, Pitești", fel: "adresa de livrare" }, { text: "Str. Lungă 5, Craiova", fel: "adresa firmei" }, { text: "Bd. Unirii 10, București", fel: "Magazin Unirii" }], contacte: [], implicit: { livrare_adresa: "Depozit Nord, Pitești", livrare_contact: "", livrare_telefon: "0722", livrare_email: "" } };
+    const date = { adrese: [{ text: "Depozit Nord, Pitești", fel: "adresa de livrare" }, { text: "Str. Lungă 5, Craiova", fel: "adresa firmei" }, { text: "Bd. Unirii 10, București", fel: "Magazin Unirii" }], contacte: [], implicit: { livrare_adresa: "Depozit Nord, Pitești", livrare_contact: "Om Test", livrare_telefon: "0722 555 000", livrare_email: "" } };
     await pg.route("**/comenzi/livrare-la.json*", (ruta) => ruta.fulfill({ contentType: "application/json", body: JSON.stringify(date) }));
     await pg.route("**/pagina", (ruta) => ruta.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta charset="utf-8"><form><input name="partener_id" value="">${LL.bloc({}, { completeaza: true })}</form>` }));
     await pg.goto("http://adl.test/pagina");

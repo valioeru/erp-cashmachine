@@ -156,6 +156,8 @@ function fixture() {
        (${ROSU},'ROSU INTARZIAT SRL','RO-INT-1','client'),
        (${VERDE},'VERDE LA ZI SRL','RO-INT-2','client'),
        (${GALBEN},'GALBEN PUTIN SRL','RO-INT-3','client')`,
+    // Datele fără de care comanda nu se salvează (lib/comanda-date-client.js, 09.12.2026).
+    `UPDATE parteneri SET reg_com = 'J40/8/2020', adresa = 'Str. Test 8, București', persoana_contact = 'Om Test', telefon = '0722 000 888' WHERE id IN (${ROSU}, ${VERDE}, ${GALBEN})`,
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare) VALUES (97401,'INT-1','Produs de test întârzieri','buc',10)",
   ];
   // id, partener, emitere, scadență, total fără TVA (cota 0)

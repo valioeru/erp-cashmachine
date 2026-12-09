@@ -148,7 +148,7 @@ const idDinLocatie = (r) => Number((String(locatie(r)).match(/\/(\d+)(\?|$)/) ||
   curata();
   for (const s of [
     "INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (97511,'Vali Test','v.upa@test.ro','x','y','admin')",
-    "INSERT INTO parteneri (id, nume, cui, tip) VALUES (97501, 'UPA-TEST Client SRL', 'RO97501', 'client')",
+    "INSERT INTO parteneri (id, nume, cui, tip, reg_com, adresa, persoana_contact, telefon) VALUES (97501, 'UPA-TEST Client SRL', 'RO97501', 'client', 'J40/4/2020', 'Str. Test 4, București', 'Om Test', '0722 000 444')",
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, cota_tva) VALUES (97521,'UPA-1','Folie stretch pentru UPA','buc',10,21)",
   ]) exec(s);
 

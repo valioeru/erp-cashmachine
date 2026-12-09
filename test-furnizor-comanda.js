@@ -154,6 +154,8 @@ function fixturi() {
        (${S1}, 'furnizor', 'TFC Furnizor Unu SRL'), (${S2}, 'furnizor', 'TFC Furnizor Doi SRL'),
        (${CLIENT}, 'client', 'TFC Client SRL'), (${AMBELE}, 'ambele', 'TFC Ambele SRL'),
        (${DUBLU1}, 'furnizor', 'TFC Dublu SRL'), (${DUBLU2}, 'furnizor', 'TFC DUBLU S.R.L.')`);
+  // Datele fără de care comanda nu se salvează (lib/comanda-date-client.js, 09.12.2026).
+  q(`UPDATE parteneri SET cui = 'RO' || id, reg_com = 'J40/5/2020', adresa = 'Str. Test 5, București', persoana_contact = 'Om Test', telefon = '0722 000 555' WHERE id IN (${CLIENT}, ${AMBELE})`);
   // [palet, produs, furnizor_id, furnizor_text, cantitate pe linie, ieșit?]
   const P = [
     [98851, P_M, S1, null, 10, false],

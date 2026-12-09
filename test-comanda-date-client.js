@@ -1,0 +1,20 @@
+"use strict";
+// Datele complete ale clientului la comanda nouă (Vali, 09.12.2026; lib/comanda-date-client.js). Fără bază.
+const CDC = require("./lib/comanda-date-client.js");
+let esecuri = 0;
+const egal = (d, a, b) => { const ok = JSON.stringify(a) === JSON.stringify(b); console.log((ok ? "  ok     " : "  ESEC   ") + d + (ok ? "" : "  -> " + JSON.stringify(a))); if (!ok) esecuri++; };
+const P = { nume: "Client SRL", cui: "RO123456", reg_com: "J40/1/2020", tara: "România" };
+const L = { livrare_adresa: "Str. A 1, Cluj", livrare_contact: "Ion", livrare_telefon: "0722 111 222" };
+const ce = (x) => CDC.lipsuri(x).map((y) => y.ce);
+egal("tot completat: nu lipsește nimic", ce({ partener: P, livrare: L }), []);
+egal("fără CUI și fără J: lipsesc de pe fișa clientului", ce({ partener: { nume: "X", cui: "", reg_com: " " }, livrare: L }), ["CUI-ul", "nr. de ordine în registrul comerțului (J)"]);
+egal("fără adresă, persoană și telefon: lipsesc de pe comandă", ce({ partener: P, livrare: {} }), ["adresa de livrare", "persoana de contact", "numărul de telefon"]);
+egal("telefon prea scurt nu e telefon", ce({ partener: P, livrare: { ...L, livrare_telefon: "0722" } }), ["numărul de telefon"]);
+egal("ridică clientul: adresa de livrare nu se cere", ce({ partener: P, livrare: { ...L, livrare_adresa: "" }, livrareMod: "client" }), []);
+egal("firmă din afara României: J-ul nu se cere", ce({ partener: { ...P, reg_com: "", tara: "Germania" }, livrare: L }), []);
+egal("comanda pentru stoc e scutită", ce({ partener: {}, livrare: {}, deStoc: true }), []);
+const m = CDC.mesaj(CDC.lipsuri({ partener: { nume: "Client SRL", cui: "" }, livrare: { livrare_adresa: "x" } }), { nume: "Client SRL" });
+egal("mesajul spune ce lipsește și unde se completează", [/Livrare la/.test(m), /persoana de contact, numărul de telefon/.test(m), /pe fișa clientului Client SRL lipsește: CUI-ul, nr. de ordine/.test(m)], [true, true, true]);
+egal("nimic lipsă: mesaj gol", CDC.mesaj([]), "");
+console.log(esecuri ? `\n${esecuri} ESECURI` : "\nTot bine.");
+process.exit(esecuri ? 1 : 0);

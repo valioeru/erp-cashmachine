@@ -109,6 +109,8 @@ const cateComenzi = () => Number(q("SELECT COUNT(*) AS n FROM comenzi WHERE part
     `INSERT INTO parteneri (id, nume, cui, tip) VALUES
        (96301,'AAA PRIMUL DIN ALFABET SRL','RO-CN-1','client'),
        (96302,'ZZZ CLIENTUL ADEVARAT SRL','RO-CN-2','client')`,
+    // Datele fără de care comanda nu se salvează (lib/comanda-date-client.js, 09.12.2026).
+    "UPDATE parteneri SET reg_com = 'J40/7/2020', adresa = 'Str. Test 7, București', persoana_contact = 'Om Test', telefon = '0722 000 777' WHERE id IN (96301, 96302)",
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare) VALUES (96401,'CN-1','Folie stretch de test','buc',10)",
   ]) exec(s);
 

@@ -172,7 +172,7 @@ const statusul = (id) => (q("SELECT status FROM comenzi WHERE id = ?", [id])[0] 
   for (const s of [
     "INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (96701,'Gabriela','gabi.lp@test.ro','x','y','vanzari') ON CONFLICT (id) DO NOTHING",
     "INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (96702,'Marius','marius.lp@test.ro','x','y','depozit') ON CONFLICT (id) DO NOTHING",
-    `INSERT INTO parteneri (id, nume, cui, tip) VALUES (${CLIENT}, 'LP CLIENT DE TEST SRL', 'RO96501', 'client')`,
+    `INSERT INTO parteneri (id, nume, cui, tip, reg_com, adresa, persoana_contact, telefon) VALUES (${CLIENT}, 'LP CLIENT DE TEST SRL', 'RO96501', 'client', 'J40/1/2020', 'Str. Test 1, București', 'Om Test', '0722 000 111')`,
     `INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare) VALUES (${PROD_A},'LP-A','Produs pe stoc','buc',10)`,
     `INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare) VALUES (${PROD_B},'LP-B','Produs lipsă','buc',10)`,
     "INSERT INTO depozite (id, denumire, locatie) VALUES (96801, 'Depozit de test LP', 'test')",

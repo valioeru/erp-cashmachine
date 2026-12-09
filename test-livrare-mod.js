@@ -127,7 +127,7 @@ const curat = (h) => String(h).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").tri
   curata();
   for (const s of [
     "INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (98111,'Vali Test','v.lm@test.ro','x','y','admin')",
-    "INSERT INTO parteneri (id, nume, cui, tip) VALUES (98101, 'LM-TEST Client SRL', 'RO98101', 'client')",
+    "INSERT INTO parteneri (id, nume, cui, tip, reg_com, adresa, persoana_contact, telefon) VALUES (98101, 'LM-TEST Client SRL', 'RO98101', 'client', 'J40/3/2020', 'Str. Test 3, București', 'Om Test', '0722 000 333')",
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, cota_tva) VALUES (98121,'LM-1','Folie pentru livrare','buc',10,21)",
   ]) exec(s);
 

@@ -148,7 +148,7 @@ const idDinLocatie = (r) => Number((String(locatie(r)).match(/\/(\d+)(\?|$)/) ||
   curata();
   for (const s of [
     `INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (97511,'Vali Curs','v.cc@test.ro','x','y','admin')`,
-    `INSERT INTO parteneri (id, nume, cui, tip) VALUES (97501,'CC CLIENT EURO SRL','RO-CC-1','client')`,
+    `INSERT INTO parteneri (id, nume, cui, tip, reg_com, adresa, persoana_contact, telefon) VALUES (97501,'CC CLIENT EURO SRL','RO-CC-1','client','J40/2/2020','Str. Test 2, București','Om Test','0722 000 222')`,
     "INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, cota_tva) VALUES (97521,'CC-1','Folie stretch curs','buc',10,21)",
     // BNR-ul de azi, dacă baza de test nu-l are deja.
     `INSERT INTO cursuri_bnr (data, moneda, valoare, luat_la) VALUES ('${azi}','EUR',5.0912,'test-curs-comanda') ON CONFLICT (data, moneda) DO NOTHING`,
