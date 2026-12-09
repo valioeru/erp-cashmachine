@@ -114,8 +114,8 @@ async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, crea
          )
          INSERT INTO avize (serie, numar, data, partener_id, comanda_id, comanda_numar, client_nume, client_cui, client_regcom, client_adresa,
                             furnizor, firma, sursa, delegat, mijloc_transport, observatii, creat_de, creat_de_id,
-                            livrare_adresa, livrare_contact, livrare_telefon)
-         SELECT ?, nr.numar, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM nr
+                            livrare_adresa, livrare_contact, livrare_telefon, livrare_pusa_la)
+         SELECT ?, nr.numar, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM nr
          RETURNING id, serie, numar`
       )
       .get(
@@ -140,7 +140,8 @@ async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, crea
         nr(creatDeId),
         liv.adresa || null,
         liv.contact || null,
-        liv.telefon || null
+        liv.telefon || null,
+        azi
       );
   } catch (e) {
     if (/ux_avize_serie_numar|duplicate key/i.test(String(e.message))) {
@@ -565,6 +566,14 @@ function register(router) {
         layout({ user: ctx.user, title: "Avizul altui client", active: "/avize", body: `${subnav(ctx.user, "/avize")}<h1>Avizul nu e al unui client de-al tău</h1><p>Poți deschide avizele făcute de tine și pe cele ale clienților tăi.</p><a class="btn secondary" href="/avize">Înapoi la avize</a>` })
       );
     }
+    // Avizele de dinainte de 09.12.2026 n-au livrarea scrisă pe ele: foaia o
+    // arată pe a comenzii (sau pe cea obișnuită a clientului), fără să scrie
+    // nimic. Odată aleasă din „Livrare la", rămâne cea aleasă — și goală, dacă
+    // omul a golit-o (semnul e livrare_pusa_la).
+    if (!aviz.livrare_pusa_la) {
+      const liv = await LP.pentruAviz({ partenerId: aviz.partener_id, comandaId: aviz.comanda_id }).catch(() => null);
+      if (liv) Object.assign(aviz, { livrare_adresa: liv.adresa, livrare_contact: liv.contact, livrare_telefon: liv.telefon });
+    }
     const q = ctx.query || {};
     const paleti = String(q.paleti || "").replace(/[^0-9,]/g, "");
     const bara = [
@@ -644,8 +653,8 @@ function register(router) {
     const unRand = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
     if (Number(aviz.anulat) !== 1) {
       await db
-        .prepare("UPDATE avize SET livrare_adresa = ?, livrare_contact = ?, livrare_telefon = ? WHERE id = ?")
-        .run(unRand(b.livrare_adresa, 400) || null, unRand(b.livrare_contact, 120) || null, unRand(b.livrare_telefon, 60) || null, aviz.id);
+        .prepare("UPDATE avize SET livrare_adresa = ?, livrare_contact = ?, livrare_telefon = ?, livrare_pusa_la = ? WHERE id = ?")
+        .run(unRand(b.livrare_adresa, 400) || null, unRand(b.livrare_contact, 120) || null, unRand(b.livrare_telefon, 60) || null, aziRo(), aviz.id);
       console.log(`[avize] livrarea de pe ${aviz.serie} ${aviz.numar} schimbată de ${(ctx.user && ctx.user.nume) || "?"}`);
     }
     const coada = ["palet", "paleti"].map((k) => (b[k] ? `&${k}=${encodeURIComponent(String(b[k]).replace(/[^0-9,]/g, ""))}` : "")).join("");
