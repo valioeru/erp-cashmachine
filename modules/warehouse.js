@@ -96,11 +96,11 @@ async function stocPeProduse() {
       `SELECT produs_id, SUM(cantitate) AS stoc FROM (
          SELECT pl.produs_id, pl.cantitate
            FROM ct_palet_linii pl JOIN ct_paleti p ON p.id = pl.palet_id
-          WHERE p.data_iesire IS NULL AND pl.cantitate > 0
+          WHERE p.data_iesire IS NULL AND COALESCE(p.neconform, 0) = 0 AND pl.cantitate > 0
          UNION ALL
          SELECT p.produs_id, p.cantitate
            FROM ct_paleti p
-          WHERE p.data_iesire IS NULL AND p.cantitate > 0
+          WHERE p.data_iesire IS NULL AND COALESCE(p.neconform, 0) = 0 AND p.cantitate > 0
             AND NOT EXISTS (SELECT 1 FROM ct_palet_linii x WHERE x.palet_id = p.id)
          UNION ALL
          SELECT rl.produs_id,

@@ -1777,6 +1777,9 @@ async function iesireIntreaga(user, b) {
   const inapoi = (mesaj) => ({ eroare: mesaj });
 
   if (!ids.length) return inapoi("N-ai bifat niciun palet.");
+  // Marfa neconformă nu iese pe comandă, în producție, în fulfillment sau pe consum (lib/neconform.js).
+  const neconformi = await db.prepare(`SELECT cod FROM ct_paleti WHERE neconform = 1 AND id IN (${ids.map(() => "?").join(",")})`).all(...ids).catch(() => []);
+  if (neconformi.length) return inapoi(`Paletul ${neconformi.map((x) => x.cod).join(", ")} ${require("../lib/neconform").REFUZ_IESIRE}`);
   if (!eDestinatie(destinatie)) return inapoi(ALEGE_DESTINATIA);
   const consum = consumIntern(b, destinatie);
   if (consum.eroare) return inapoi(consum.eroare);
@@ -1831,7 +1834,7 @@ async function iesireIntreaga(user, b) {
     const maiVechi = await db
       .prepare(
         `SELECT COUNT(*) AS n FROM ct_paleti x LEFT JOIN produse xr ON xr.id = x.produs_id
-          WHERE x.data_iesire IS NULL AND x.id <> ?
+          WHERE x.data_iesire IS NULL AND COALESCE(x.neconform, 0) = 0 AND x.id <> ?
             AND LOWER(COALESCE(xr.denumire, x.produs_text, '')) = LOWER(COALESCE(?, ''))
             AND (x.data_intrare < ? OR (x.data_intrare = ? AND x.id < ?))
             AND x.id NOT IN (${ids.map(() => "?").join(",")})`
@@ -1917,6 +1920,7 @@ async function iesirePartiala(user, id, b) {
   const p = await db.prepare("SELECT * FROM ct_paleti WHERE id = ?").get(id);
   if (!p) return { lipsa: true, eroare: "Paletul nu există." };
   if (p.data_iesire) return inapoi("eroare", "Paletul a ieșit deja din depozit.");
+  if (Number(p.neconform) === 1) return inapoi("eroare", `Paletul ${p.cod} ${require("../lib/neconform").REFUZ_IESIRE}`);
   b = b || {};
   const destinatie = String(b.destinatie || "");
   if (!eDestinatie(destinatie)) return inapoi("eroare", ALEGE_DESTINATIA);
@@ -1947,7 +1951,7 @@ async function iesirePartiala(user, id, b) {
   const maiVechi = await db
     .prepare(
       `SELECT COUNT(*) AS n FROM ct_paleti x LEFT JOIN produse xr ON xr.id = x.produs_id
-        WHERE x.data_iesire IS NULL AND x.id <> ?
+        WHERE x.data_iesire IS NULL AND COALESCE(x.neconform, 0) = 0 AND x.id <> ?
           AND LOWER(COALESCE(xr.denumire, x.produs_text, '')) = LOWER(COALESCE(?, ''))
           AND (x.data_intrare < ? OR (x.data_intrare = ? AND x.id < ?))`
     )
@@ -4088,6 +4092,21 @@ function register(router) {
               .ct-pa-latime select { width:auto; }
             </style>`
           : ""
+      }
+      ${
+        // Marfa neconformă (lib/neconform.js): banda roșie, ori formularul de marcat.
+        Number(p.neconform) === 1
+          ? `<div class="flash" data-palet-neconform style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger);margin:10px 0"><strong>MARFĂ NECONFORMĂ.</strong> ${esc(p.neconform_motiv || "")}${p.neconform_poza ? ` · <a href="${esc(p.neconform_poza)}" target="_blank" rel="noopener">poza</a>` : ""}
+               <div style="font-size:13px;margin-top:4px">Marcat de ${esc(p.neconform_de || "?")} pe ${esc(String(p.neconform_la || "").slice(0, 16))}. Nu poate ieși pe comandă sau în producție; se scoate ca retur din <a href="/depozit/neconforma">Depozit → Marfă neconformă</a>.</div></div>`
+          : p.data_iesire
+            ? ""
+            : `<details class="ct-pa-card" data-palet-marcheaza-neconform style="margin:10px 0"><summary style="cursor:pointer">Marfa e neconformă?</summary>
+                 <form method="post" action="/depozit/neconforma/marcheaza" enctype="multipart/form-data" style="display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-top:8px">
+                   <input type="hidden" name="palet_id" value="${p.id}"><input type="hidden" name="inapoi" value="palet">
+                   <label class="field" style="flex:1;min-width:240px;margin:0">Ce are marfa (obligatoriu)<input name="motiv" type="text" required minlength="3" maxlength="400" autocomplete="off"></label>
+                   <label class="field" style="margin:0">Poză (opțional)<input type="file" name="poza" accept="image/*" capture="environment"></label>
+                   <button class="btn" type="submit" onclick="return confirm('Marchezi tot paletul ca neconform? Nu va mai putea ieși pe comandă sau în producție.')">Marchează neconform</button>
+                 </form></details>`
       }
       ${formulare}
       ${formularPret}
