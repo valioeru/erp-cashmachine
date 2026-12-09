@@ -22,6 +22,8 @@
 // se emite altul.
 const db = require("../lib/db");
 const AV = require("../lib/aviz");
+const LL = require("../lib/livrare-la");
+const LP = require("../lib/livrare-partener");
 const { esc, layout, table, cautaClient, cautaClientScript, randuriClienti, subnavFinanciar, subnavDepozit, subnavComenzi } = require("../lib/render");
 const { send, redirect } = require("../lib/router");
 const { poateAccesa, areAvize } = require("../lib/auth");
@@ -77,7 +79,10 @@ async function contor(firma) {
 // Emiterea unui aviz. `linii` = [{ produs_id, denumire, cod, um, cantitate, palet }].
 // Întoarce { id, serie, numar }. Aruncă o eroare cu mesaj de om dacă nu se poate.
 // `firma` = 'cm' (Cash Machine, și când lipsește) sau 'wa' (Warehouse All).
-async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, creatDeId, sursa, delegat, transport, observatii, firma }) {
+// `livrare` = { adresa, contact, telefon }, aleasă în formular. Fără ea
+// (avizul scos din depozit) se ia livrarea comenzii, iar dacă nu e, cea
+// obișnuită a clientului — și se poate schimba de pe foaia avizului.
+async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, creatDeId, sursa, delegat, transport, observatii, firma, livrare }) {
   const { f: FE, cSerie, cUrmator } = cheiContor(firma);
   const curate = AV.agrega(linii);
   if (!curate.length) throw new Error("Avizul n-are nicio linie cu produs și cantitate.");
@@ -85,6 +90,11 @@ async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, crea
     ? await db.prepare("SELECT id, nume, cui, reg_com, adresa, judet, localitate, tara FROM parteneri WHERE id = ?").get(nr(partenerId))
     : null;
   if (!p) throw new Error("Clientul avizului nu există în ERP.");
+
+  const unRand = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
+  const liv = livrare
+    ? { adresa: unRand(livrare.adresa, 400), contact: unRand(livrare.contact, 120), telefon: unRand(livrare.telefon, 60) }
+    : await LP.pentruAviz({ partenerId: p.id, comandaId }).catch(() => ({ adresa: "", contact: "", telefon: "" }));
 
   const azi = aziRo();
   // Rândurile contorului le pune migrarea; aici e doar plasa, ca o bază fără
@@ -103,8 +113,9 @@ async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, crea
             RETURNING CAST(valoare AS INTEGER) - 1 AS numar
          )
          INSERT INTO avize (serie, numar, data, partener_id, comanda_id, comanda_numar, client_nume, client_cui, client_regcom, client_adresa,
-                            furnizor, firma, sursa, delegat, mijloc_transport, observatii, creat_de, creat_de_id)
-         SELECT ?, nr.numar, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM nr
+                            furnizor, firma, sursa, delegat, mijloc_transport, observatii, creat_de, creat_de_id,
+                            livrare_adresa, livrare_contact, livrare_telefon)
+         SELECT ?, nr.numar, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM nr
          RETURNING id, serie, numar`
       )
       .get(
@@ -126,7 +137,10 @@ async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, crea
         String(transport || "").trim() || null,
         String(observatii || "").trim() || null,
         creatDe || null,
-        nr(creatDeId)
+        nr(creatDeId),
+        liv.adresa || null,
+        liv.contact || null,
+        liv.telefon || null
       );
   } catch (e) {
     if (/ux_avize_serie_numar|duplicate key/i.test(String(e.message))) {
@@ -371,6 +385,11 @@ function register(router) {
           <label class="field"><span>Numele delegatului (opțional)</span><input name="delegat" value="${esc(v.delegat || "")}"></label>
           <label class="field"><span>Mijloc de transport (opțional)</span><input name="transport" value="${esc(v.transport || "")}" placeholder="de ex. B 123 ABC"></label>
         </div>
+        <style>
+          .aviz-livrare [name="livrare_email"] { display: none; }
+          .aviz-livrare label:has([name="livrare_email"]), .aviz-livrare [data-livrare-la-tine] { display: none !important; }
+        </style>
+        <div class="aviz-livrare" data-aviz-livrare>${LL.bloc(v, { completeaza: true })}</div>
         <h2>Produse</h2>
         <table class="table" style="max-width:980px">
           <thead><tr><th>Produs</th><th>U.M.</th><th>Cantitate</th><th></th></tr></thead>
@@ -419,7 +438,7 @@ function register(router) {
   async function valoriDinComanda(ctx) {
     const id = nr(ctx.query && ctx.query.comanda);
     if (!id) return null;
-    const c = await db.prepare("SELECT id, numar, partener_id, status FROM comenzi WHERE id = ?").get(id).catch(() => null);
+    const c = await db.prepare("SELECT id, numar, partener_id, status, livrare_adresa, livrare_contact, livrare_telefon FROM comenzi WHERE id = ?").get(id).catch(() => null);
     if (!c) return null;
     if (!areAvize(ctx.user) && !(await eClientulLui(ctx.user, c.partener_id))) return { eroare: "Comanda nu e a unui client de-al tău: poți face avize doar pentru clienții tăi." };
     const linii = await db
@@ -432,6 +451,9 @@ function register(router) {
       valori: {
         partener_id: c.partener_id,
         comanda_numar: String(c.numar || "").trim(),
+        livrare_adresa: c.livrare_adresa || "",
+        livrare_contact: c.livrare_contact || "",
+        livrare_telefon: c.livrare_telefon || "",
         linii: linii.map((l) => ({ produs: (l.cod ? l.cod + " — " : "") + l.denumire, um: String(l.um || l.unitate_masura || ""), cantitate: String(Number(l.cantitate)).replace(".", ",") })),
       },
     };
@@ -471,6 +493,9 @@ function register(router) {
       delegat: b.delegat,
       transport: b.transport,
       observatii: b.observatii,
+      livrare_adresa: b.livrare_adresa,
+      livrare_contact: b.livrare_contact,
+      livrare_telefon: b.livrare_telefon,
       linii: produseScrise.map((p, i) => ({ produs: p, um: umuri[i], cantitate: cantitati[i] })),
     };
     const inapoi = (eroare) => formular(ctx, { eroare, valori });
@@ -514,6 +539,8 @@ function register(router) {
         delegat: b.delegat,
         transport: b.transport,
         observatii: b.observatii,
+        // Ce a ales omul în „Livrare la". Formular vechi, fără câmpuri: se ia a comenzii sau a clientului.
+        livrare: b.livrare_adresa !== undefined || b.livrare_contact !== undefined ? { adresa: b.livrare_adresa, contact: b.livrare_contact, telefon: b.livrare_telefon } : undefined,
       });
       redirect(ctx.res, `/avize/${a.id}`);
     } catch (e) {
@@ -557,8 +584,76 @@ function register(router) {
     ]
       .filter(Boolean)
       .join(" ");
-    send(ctx.res, 200, AV.pagina(aviz, linii, { bara, awb: await awbAviz(aviz) }));
+    send(ctx.res, 200, AV.pagina(aviz, linii, { bara: bara + (await baraLivrare(aviz, inapoi.anulare ? `/avize/${aviz.id}/livrare` : `/stocuri/ct-park/aviz/${aviz.id}/livrare`, q)), awb: await awbAviz(aviz) }));
   }
+  // Livrarea de pe aviz, aleasă înainte de tipărire (Vali, 09.12.2026: „dacă
+  // sunt mai multe se aleg la generare sau printare aviz, după caz"). Avizul
+  // scos din depozit pornește cu livrarea comenzii; aici se alege altă adresă
+  // sau altă persoană dintre ale clientului, ori se scrie una. Cutia stă în
+  // bara foii, deci nu se tipărește; e deschisă când clientul are de unde alege.
+  async function baraLivrare(aviz, actiune, q) {
+    if (Number(aviz.anulat) === 1) return "";
+    const o = (await LP.optiuni(aviz.partener_id).catch(() => null)) || { adrese: [], contacte: [] };
+    const unRand = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim();
+    const acum = { adresa: unRand(aviz.livrare_adresa), contact: unRand(aviz.livrare_contact), telefon: unRand(aviz.livrare_telefon) };
+    const multe = o.adrese.length > 1 || o.contacte.length > 1;
+    // Vali, 09.12.2026: „dacă sunt deja alocate pe comandă le iei de acolo
+    // direct și nu mai întrebi" — atunci cutia stă închisă și doar spune de
+    // unde vin; se deschide numai dacă omul vrea să le schimbe.
+    const c = nr(aviz.comanda_id) ? await db.prepare("SELECT livrare_adresa, livrare_contact FROM comenzi WHERE id = ?").get(nr(aviz.comanda_id)).catch(() => null) : null;
+    const dePeComanda = Boolean(c && (unRand(c.livrare_adresa) || unRand(c.livrare_contact)));
+    const intreaba = multe && !dePeComanda && !(q && q.livrare === "ok");
+    const pastreaza = ["palet", "paleti"].map((k) => (q && q[k] ? `<input type="hidden" name="${k}" value="${esc(String(q[k]).replace(/[^0-9,]/g, ""))}">` : "")).join("");
+    return ` <details data-aviz-livrare-alege style="display:inline-block;vertical-align:top;text-align:left"${intreaba ? " open" : ""} data-de-pe-comanda="${dePeComanda ? "1" : "0"}">
+        <summary style="cursor:pointer">${
+          intreaba
+            ? `Livrare la — clientul are ${o.adrese.length} ${o.adrese.length === 1 ? "adresă" : "adrese"} și ${o.contacte.length} ${o.contacte.length === 1 ? "persoană" : "persoane"} de contact: alege`
+            : dePeComanda
+              ? "Livrarea e cea de pe comandă — schimbă"
+              : "Livrare la — schimbă"
+        }</summary>
+        <form method="post" action="${esc(actiune)}" style="display:grid;gap:6px;min-width:340px;max-width:560px;padding:8px 0">
+          ${pastreaza}
+          ${
+            o.adrese.length
+              ? `<select data-alege-adresa onchange="var a=this.options[this.selectedIndex];if(!a.value)return;this.form.livrare_adresa.value=a.value;if(a.dataset.contact){this.form.livrare_contact.value=a.dataset.contact;this.form.livrare_telefon.value=a.dataset.telefon||'';}">
+                   <option value="">alege adresa de livrare…</option>
+                   ${o.adrese.map((a) => `<option value="${esc(a.text)}" data-contact="${esc(a.contact || "")}" data-telefon="${esc(a.telefon || "")}"${unRand(a.text) === acum.adresa ? " selected" : ""}>${esc(a.fel + ": " + a.text + (a.contact ? " — " + a.contact : ""))}</option>`).join("")}
+                 </select>`
+              : ""
+          }
+          <input name="livrare_adresa" value="${esc(acum.adresa)}" maxlength="400" placeholder="adresa de livrare">
+          ${
+            o.contacte.length
+              ? `<select data-alege-contact onchange="var a=this.options[this.selectedIndex];if(!a.value)return;this.form.livrare_contact.value=a.value;this.form.livrare_telefon.value=a.dataset.telefon||'';">
+                   <option value="">alege persoana de contact…</option>
+                   ${o.contacte.map((c) => `<option value="${esc(c.nume)}" data-telefon="${esc(c.telefon || "")}"${unRand(c.nume) === acum.contact ? " selected" : ""}>${esc([c.nume, c.telefon, c.fel].filter(Boolean).join(" · "))}</option>`).join("")}
+                 </select>`
+              : ""
+          }
+          <span style="display:flex;gap:6px"><input name="livrare_contact" value="${esc(acum.contact)}" maxlength="120" placeholder="persoana de contact" style="flex:2"><input name="livrare_telefon" value="${esc(acum.telefon)}" maxlength="60" placeholder="telefon" style="flex:1"></span>
+          <button type="submit" data-salveaza-livrarea>Pune pe aviz</button>
+        </form>
+      </details>`;
+  }
+  async function schimbaLivrarea(ctx, inapoi, verificaDreptul) {
+    const aviz = await db.prepare("SELECT * FROM avize WHERE id = ?").get(nr(ctx.params.id));
+    if (!aviz) return redirect(ctx.res, "/avize");
+    if (verificaDreptul && !(await poateVedea(ctx.user, aviz))) return redirect(ctx.res, "/avize");
+    const b = ctx.body || {};
+    const unRand = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
+    if (Number(aviz.anulat) !== 1) {
+      await db
+        .prepare("UPDATE avize SET livrare_adresa = ?, livrare_contact = ?, livrare_telefon = ? WHERE id = ?")
+        .run(unRand(b.livrare_adresa, 400) || null, unRand(b.livrare_contact, 120) || null, unRand(b.livrare_telefon, 60) || null, aviz.id);
+      console.log(`[avize] livrarea de pe ${aviz.serie} ${aviz.numar} schimbată de ${(ctx.user && ctx.user.nume) || "?"}`);
+    }
+    const coada = ["palet", "paleti"].map((k) => (b[k] ? `&${k}=${encodeURIComponent(String(b[k]).replace(/[^0-9,]/g, ""))}` : "")).join("");
+    redirect(ctx.res, `${inapoi}/${aviz.id}?livrare=ok${coada}`);
+  }
+  router.post("/avize/:id/livrare", async (ctx) => schimbaLivrarea(ctx, "/avize", true));
+  router.post("/stocuri/ct-park/aviz/:id/livrare", async (ctx) => schimbaLivrarea(ctx, "/stocuri/ct-park/aviz", false));
+
   router.get("/avize/:id", async (ctx) => {
     await foaie(ctx, { href: "/avize", text: "toate avizele", anulare: true });
   });
