@@ -181,6 +181,13 @@ const LINII = [{ produs_id: PR, denumire: "Tlv folie", cod: "TLV-1", um: "buc", 
   r = await cer("post", `/avize/${A4}/livrare`, ADMIN, { body: { livrare_adresa: "X" } });
   egal("avizul anulat nu se mai schimbă", aviz(A4)[0], "Șantier Florești");
 
+  q(`UPDATE avize SET livrare_adresa = NULL, livrare_contact = NULL, livrare_telefon = NULL, livrare_pusa_la = NULL WHERE id = ${A1}`);
+  r = await cer("get", `/avize/${A1}`, ADMIN);
+  bine("avizul vechi, fără livrare scrisă: foaia o arată pe a comenzii, fără să scrie nimic în bază", /Livrare la:<\/strong> Turda, Str. Fabricii 3/.test(r.corp) && /Dan Turda · 0744 333 333/.test(r.corp) && aviz(A1)[0] === null, JSON.stringify(aviz(A1)));
+  r = await cer("post", `/avize/${A1}/livrare`, ADMIN, { body: { livrare_adresa: "", livrare_contact: "", livrare_telefon: "" } });
+  r = await cer("get", `/avize/${A1}`, ADMIN);
+  bine("golită cu mâna rămâne goală", !r.corp.includes("data-livrare-adresa>") && !r.corp.includes("data-livrare-contact>"));
+
   console.log("\n── Avizul făcut de mână ────────────────────────────────────");
   r = await cer("get", "/avize/nou", ADMIN);
   bine("formularul are blocul „Livrare la”, care se completează la alegerea clientului", r.cod === 200 && r.corp.includes("data-aviz-livrare") && r.corp.includes('name="livrare_adresa"') && r.corp.includes('name="livrare_contact"') && r.corp.includes('name="livrare_telefon"'), r.cod);
