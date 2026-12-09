@@ -79,6 +79,7 @@ require("./modules/utilaje").register(router);
 require("./modules/etape-lucru").register(router);
 require("./modules/ambalare-paleti").register(router);
 require("./modules/schimba-cod").register(router);
+require("./modules/neconform").register(router);
 require("./modules/program").register(router);
 // Rutele rețetelor se înregistrează ÎNAINTEA producției: acolo există
 // „/productie/:id", care altfel ar înghiți „/productie/retete" ca pe un id.
