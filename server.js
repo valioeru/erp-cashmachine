@@ -78,6 +78,7 @@ require("./modules/utilaje").register(router);
 // Etapele de pe monitorul halei: tot inaintea productiei, din acelasi motiv.
 require("./modules/etape-lucru").register(router);
 require("./modules/ambalare-paleti").register(router);
+require("./modules/schimba-cod").register(router);
 require("./modules/program").register(router);
 // Rutele rețetelor se înregistrează ÎNAINTEA producției: acolo există
 // „/productie/:id", care altfel ar înghiți „/productie/retete" ca pe un id.
