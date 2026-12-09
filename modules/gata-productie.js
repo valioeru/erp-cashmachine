@@ -223,7 +223,7 @@ async function sectiune(user, query) {
             <a class="btn small secondary" href="/stocuri/ct-park/etichete?paleti=${p.id}" target="_blank">Eticheta</a>
           </div></td>
         <td><strong>${cant(p.cantitate)} ${esc(p.um || "")}</strong>${p.lot ? `<div class="mic" style="color:var(--text-muted)">lot ${esc(p.lot)}</div>` : ""}</td>
-        <td style="white-space:normal">${esc(SURSA_PALET[p.sursa] || "fără recepție")}${
+        <td style="white-space:normal">${p.intors_comanda ? `<span class="badge galben" data-intors-din-comanda>întors din comanda anulată ${esc(p.intors_comanda)}</span>${p.intors_adresa ? ` <span class="mic" style="color:var(--text-muted)">era pe ${esc(p.intors_adresa)}</span>` : ""}<br>` : ""}${esc(SURSA_PALET[p.sursa] || "fără recepție")}${
           p.receptie_id ? ` · recepția ${linkDaca(user, `/depozit/receptie/${p.receptie_id}`, p.receptie_numar || "#" + p.receptie_id)}` : p.aprovizionare_id ? ` · cererea #${Number(p.aprovizionare_id)}` : ""
         }</td>
         <td>${linkDaca(user, `/stocuri/ct-park/palet/${p.id}`, p.cod || "#" + p.id)}${
@@ -273,7 +273,7 @@ async function sectiune(user, query) {
         faraLoc.length
           ? `<h3 id="fara-loc" style="margin:16px 0 4px;font-size:15px">Paleți cu etichetă, fără loc pe raft <span class="badge galben">${faraLoc.length}</span></h3>
       <p style="margin:0 0 8px;font-size:13px;color:var(--text-muted);max-width:900px">
-        Paleții făcuți la recepție, cu eticheta lipită, care n-au încă loc. „Pune pe raft” deschide paletul cu locurile
+        Paleții făcuți la recepție, cu eticheta lipită, care n-au încă loc, și paleții întorși din comenzile anulate. „Pune pe raft” deschide paletul cu locurile
         propuse lângă același produs; alegi unul (sau scanezi eticheta locului) și apeși Efectuează.
       </p>
       <div class="tabel-scroll"><table class="table">
