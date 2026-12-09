@@ -26,6 +26,7 @@ const { esc, money, cantitate, unitate, layout, table, subnavCrm } = require("..
 const { send, redirect } = require("../lib/router");
 
 const GL = require("../lib/glume-comision");
+const CA = require("../lib/comision-ajustari");
 
 const nr = (v) => Number(v || 0);
 const ZI_DESCHIDERE = 25;
@@ -100,7 +101,8 @@ async function facturiCareAuAdusComision(agentId, luna) {
               MAX(pl.data) AS ultima_plata,
               COALESCE(SUM(pl.suma), 0) AS incasat_factura,
               COALESCE(SUM(pl.suma * al.procent / 100.0), 0) AS incasat_partea_mea,
-              COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0), 0) AS baza
+              COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0), 0) AS baza,
+              MAX(${cb.factorComision("f")}) AS factor
          FROM (SELECT * FROM plati WHERE activ = 1) pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          ${cb.joinRaport("f")}
@@ -201,9 +203,11 @@ async function facturiNeincasate(agentId) {
               al.procent,
               COALESCE(t.total, 0) AS total,
               COALESCE(n.net, 0) AS net,
-              COALESCE(pl.platit, 0) AS platit
+              COALESCE(pl.platit, 0) AS platit,
+              ${cb.factorComision("f")} AS factor
          FROM (SELECT * FROM facturi WHERE activ = 1) f
          JOIN ${ALOC_FACTURA} al ON al.factura_id = f.id
+         LEFT JOIN ${cb.SUB_AJUSTARE} ${cb.aliasAjustare("f")} ON ${cb.aliasAjustare("f")}.factura_id = f.id
          LEFT JOIN parteneri p ON p.id = f.partener_id
          LEFT JOIN ${cb.SUB_TOTAL} t ON t.factura_id = f.id
          LEFT JOIN ${cb.SUB_NET} n ON n.factura_id = f.id
@@ -500,7 +504,7 @@ function register(router) {
     const neincasate = await facturiNeincasate(agentId);
     const viitor = neincasate.map((x) => {
       const rest = nr(x.total) - nr(x.platit);
-      const restNet = rest * cb.raportNetJs(x.net, x.total, x.data_emiterii);
+      const restNet = rest * cb.raportNetJs(x.net, x.total, x.data_emiterii) * (x.factor == null ? 1 : nr(x.factor));
       return { ...x, rest, restNet, comision: (restNet * nr(x.procent) / 100) * (pct / 100) };
     });
     const viitorTotal = viitor.reduce((s, x) => s + x.comision, 0);
@@ -773,6 +777,10 @@ function register(router) {
                 `<a href="/facturi/${x.id}">${esc(x.document_extern || `${x.serie || ""}${x.numar || ""}`)}</a>${
                   nr(x.nr_plati) > 1 ? ` <span class="badge gri">${nr(x.nr_plati)} plăți</span>` : ""
                 }${
+                  !x.manual && x.factor != null && nr(x.factor) < 0.999999
+                    ? ` <span class="badge galben" data-ajustata="${nr(x.factor)}">${esc(CA.eticheta({ fel: nr(x.factor) <= 0 ? "exclusa" : "partial", factor: x.factor }))}</span>`
+                    : ""
+                }${x.manual ? "" : ` <a class="link-btn" data-ajusteaza href="/crm/comision/factura/${x.id}?agent=${agentId}" title="Scoate din calcul, pune parțial sau trece încasată cu OP">ajustează</a>`}${
                   x.manual
                     ? ` <span data-manual="${x.fel === "avans" ? "avans" : "adaugat"}" class="badge" style="background:${
                         x.fel === "avans" ? "var(--danger)" : "var(--warn,#c47f17)"
@@ -919,7 +927,11 @@ function register(router) {
       ${table(
         ["Factură", "Client", "Emisă", "Scadentă", "Total", "Încasat", "Rest", "Cota mea", "Comision"],
         viitor.slice(0, 100).map((x) => [
-          `<a href="/facturi/${x.id}">${esc(String(x.serie || "") + String(x.numar || ""))}</a>`,
+          `<a href="/facturi/${x.id}">${esc(String(x.serie || "") + String(x.numar || ""))}</a>${
+            x.factor != null && nr(x.factor) < 0.999999
+              ? ` <span class="badge galben" data-ajustata="${nr(x.factor)}">${esc(CA.eticheta({ fel: nr(x.factor) <= 0 ? "exclusa" : "partial", factor: x.factor }))}</span>`
+              : ""
+          } <a class="link-btn" data-ajusteaza href="/crm/comision/factura/${x.id}?agent=${agentId}" title="Scoate din calcul, pune parțial sau trece încasată cu OP">ajustează · încasată cu OP</a>`,
           esc(x.partener || "—"),
           esc(String(x.data_emiterii || "").slice(0, 10)),
           x.data_scadenta && String(x.data_scadenta).slice(0, 10) < aziISO
@@ -1129,7 +1141,7 @@ function register(router) {
     let scrise = 0;
     for (const x of alese) {
       const rest = nr(x.total) - nr(x.platit);
-      const restNet = rest * cb.raportNetJs(x.net, x.total, x.data_emiterii);
+      const restNet = rest * cb.raportNetJs(x.net, x.total, x.data_emiterii) * (x.factor == null ? 1 : nr(x.factor));
       const bazaBruta = Math.round(restNet * (nr(x.procent) / 100) * 100) / 100;
       if (!(bazaBruta > 0)) continue;
       const baza = Math.round(bazaBruta * (1 - RETINERE_AVANS / 100) * 100) / 100;

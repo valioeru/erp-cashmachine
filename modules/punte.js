@@ -1435,6 +1435,8 @@ const NOTA_INCASARE = "încasare SmartBill";
 // parte în locul în care apare încasarea adevărată.
 const RECONSTITUITE = ["Plată reconstituită automat din statusul din SmartBill", "Încasare adusă prin punte din SmartBill"];
 
+const OP_AGENT = "OP urcat de agent";
+
 async function ingestIncasari(randuri) {
   // ORDINEA. Când două facturi din bază poartă aceeași cheie, banii merg pe
   // prima din listă — iar fără o ordine cerută, „prima" era la voia bazei de
@@ -1484,6 +1486,12 @@ async function ingestIncasari(randuri) {
       (x) => `${x.factura_id}|${String(x.data).slice(0, 10)}|${Number(x.suma).toFixed(2)}`
     )
   );
+  // Încasările reale care au confirmat un „OP urcat de agent" (vezi mai jos):
+  // plata agentului își ține data de pe OP, deci cheia de mai sus n-o prinde;
+  // amprenta încasării reale e scrisă pe ea și o recunoaște la rulările următoare.
+  for (const x of await db.prepare("SELECT amprenta FROM plati WHERE confirmata_la IS NOT NULL AND amprenta IS NOT NULL").all()) {
+    for (const a of String(x.amprenta).split("\n")) if (a) existente.add(a);
+  }
   // Amprenta randului sursa. Cheia de mai sus nu prinde randurile care
   // listeaza mai multe facturi: suma se imparte dupa soldul ramas, iar soldul
   // se schimba dupa prima trecere, deci a doua oara aceeasi incasare se
@@ -1506,6 +1514,9 @@ async function ingestIncasari(randuri) {
   );
 
   let scrise = 0;
+  const cuOp = new Set();
+  let opConfirmate = 0;
+  let opMicsorate = 0;
   let surogateSterse = 0;
   let dubluri = 0;
   let negasite = 0;
@@ -1571,6 +1582,35 @@ async function ingestIncasari(randuri) {
         dubluri++;
         continue;
       }
+      // „OP urcat de agent" (lib/comision-ajustari.js): agentul a trecut deja
+      // factura încasată, cu dovada în Drive. Încasarea reală care sosește acum
+      // e același ban — nu se scrie a doua oară. Plata agentului rămâne, cu
+      // data de pe OP, și primește semnul „confirmată". Dacă încasarea reală e
+      // mai mare, se scrie doar diferența; dacă e mai mică, plata agentului se
+      // micșorează cu ea și încasarea reală se scrie întreagă.
+      let deScris = parte;
+      const opuri = await db
+        .prepare("SELECT id, suma, amprenta FROM (SELECT * FROM plati WHERE activ = 1) x WHERE factura_id = ? AND metoda = ? AND confirmata_la IS NULL ORDER BY id")
+        .all(tinte[i], OP_AGENT);
+      if (opuri.length) cuOp.add(tinte[i]);
+      for (const o of opuri) {
+        if (!(deScris > 0.005)) break;
+        const sumaOp = Math.round(Number(o.suma) * 100) / 100;
+        if (deScris + 0.005 >= sumaOp) {
+          await db.prepare("UPDATE plati SET confirmata_la = ?, amprenta = ? WHERE id = ?").run(zi, amprenta, o.id);
+          deScris = Math.round((deScris - sumaOp) * 100) / 100;
+          opConfirmate++;
+        } else {
+          await db.prepare("UPDATE plati SET suma = ? WHERE id = ?").run(Math.round((sumaOp - deScris) * 100) / 100, o.id);
+          opMicsorate++;
+          break;
+        }
+      }
+      if (opuri.length && !(deScris > 0.005)) {
+        existente.add(amprenta);
+        dubluri++;
+        continue;
+      }
       // Dacă pe factura asta stă deja o plată reconstituită din status, de
       // exact aceeași sumă, ea era doar un surogat pentru încasarea care
       // tocmai a sosit. O ștergem, altfel banul se numără de două ori — așa
@@ -1598,7 +1638,7 @@ async function ingestIncasari(randuri) {
         )
         .run(
           tinte[i],
-          parte,
+          deScris,
           zi,
           curat(r.metoda) || "transfer bancar",
           peInchise ? `${NOTA_INCASARE} — pe factură închisă ca istoric vechi` : NOTA_INCASARE,
@@ -1606,14 +1646,19 @@ async function ingestIncasari(randuri) {
           peInchise ? 1 : 0
         );
       existente.add(amprenta);
-      solduri.set(tinte[i], (solduri.get(tinte[i]) || 0) - parte);
+      solduri.set(tinte[i], (solduri.get(tinte[i]) || 0) - deScris);
       scrise++;
     }
   }
 
+  // Facturile trecute încasate de agent își refac statusul din plăți.
+  for (const id of cuOp) await require("../lib/comision-ajustari").statusDupaPlati(id).catch((e) => console.error("[punte] statusul după OP:", e.message));
+
   return {
     incasari_scrise: scrise,
     dubluri_sarite: dubluri,
+    op_agent_confirmate: opConfirmate,
+    op_agent_micsorate: opMicsorate,
     surogate_sterse: surogateSterse,
     facturi_negasite: negasite,
     pe_facturi_inchise: inchiseVechi,
