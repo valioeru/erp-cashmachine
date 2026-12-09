@@ -148,6 +148,12 @@ const curat = (h) => String(h).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     ["livrată și facturată", "livrată · nefacturată", "facturată · nelivrată", "facturată · nelivrată", "în livrare · facturată", "în livrare · nefacturată", "livrată parțial · nefacturată", "gata de livrare", "nouă"]);
   bine("pe pagină: finalul e o singură insignă; celelalte au a doua insignă, mică", /data-livrata-facturata>livrată și facturată</.test(CS.etichetaComenzii({ status: "livrata", facturata_la: "x" })) && /data-nefacturata[^>]*>nefacturată</.test(CS.etichetaComenzii({ status: "livrata" })) && /data-nelivrata[^>]*>nelivrată</.test(CS.etichetaComenzii({ status: "facturata" })) && /data-facturata[^>]*>facturată</.test(CS.etichetaComenzii({ status: "in_livrare", facturata_la: "x" })));
   egal("o comandă care nu e nici livrată, nici facturată arată ca până acum", CS.etichetaComenzii({ status: "gata_livrare" }), CS.eticheta("gata_livrare"));
+  // Facturată parțial (Vali, 09.12.2026).
+  const FP = { decizie_agent: "facturat_partial", facturata_la: "2026-12-09 10:00:00" };
+  egal("facturată parțial: se vede lângă orice stare; dispare când restul e facturat sau factura nu e încă validată",
+    [CS.textComenzii({ status: "livrata_partial", ...FP }), CS.textComenzii({ status: "in_stoc_depozit", ...FP }), CS.textComenzii({ status: "livrata", ...FP }), CS.textComenzii({ status: "livrata", ...FP, factura_id: 5 }), CS.textComenzii({ status: "livrata_partial", decizie_agent: "facturat_partial" })],
+    ["livrată parțial · facturată parțial", CS.TEXTE.in_stoc_depozit + " · facturată parțial", "livrată · facturată parțial", "livrată și facturată", "livrată parțial · nefacturată"]);
+  bine("insigna „facturată parțial”", /data-facturata-partial/.test(CS.etichetaComenzii({ status: "livrata_partial", ...FP })) && !/data-facturata-partial/.test(CS.etichetaComenzii({ status: "livrata", ...FP, factura_id: 5 })));
 
   console.log("\n── Validarea facturii ───────────────────────────────────────");
   curata();

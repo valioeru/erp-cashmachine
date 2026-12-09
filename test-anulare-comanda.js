@@ -181,7 +181,9 @@ function iesPartial(pal, k, pr, cat, av) {
   bine("fără motiv nu se anulează", /anulare_eroare=/.test(unde(r)) && cmd(K1).status === "gata_livrare", unde(r).slice(0, 120));
   r = await cer("post", `/comenzi/${K1}/anuleaza-cu-retur`, AGENT, { body: { motiv: "clientul a renunțat" } });
   bine("cu motiv: comanda e anulată", /anulare_ok=/.test(unde(r)) && cmd(K1).status === "anulata" && cmd(K1).anulare_motiv === "clientul a renunțat" && !cmd(K1).rest_anulat_la, unde(r).slice(0, 200));
-  egal("paletul scos întreg e iar în depozit, pe locul lui", palet(PAL1), [null, 100, [LOC1]]);
+  egal("paletul scos întreg e iar în depozit, fără loc: îl așază omul din depozit", palet(PAL1), [null, 100, []]);
+  { const fl = (await require(path.join(RAD, "lib", "ct-scaner.js")).faraLoc("toate")).find((x) => Number(x.id) === PAL1);
+    bine("apare în lista din Intrare marfă, cu comanda din care s-a întors și locul vechi", Boolean(fl) && Boolean(fl.intors_comanda) && fl.intors_adresa === "ACT-01-1-1", JSON.stringify(fl || null)); }
   egal("cele 50 scoase parțial sunt iar pe palet, iar rezumatul paletului e la zi", [linie(PAL2, PR), palet(PAL2)[1]], [300, 300]);
   egal("stocul e cel dinainte, iar pe comandă nu mai e nimic ieșit", [stoc(PR), await iesitPe(K1, PR)], [900, 0]);
   egal("ieșirile rămân scrise, cu cine și de ce le-a întors", q(`SELECT intoarsa_de, intoarsa_motiv FROM ct_iesiri WHERE comanda_id = ${K1} ORDER BY id`).map((x) => [x.intoarsa_de, x.intoarsa_motiv]), [["Act Agent", "clientul a renunțat"], ["Act Agent", "clientul a renunțat"]]);
