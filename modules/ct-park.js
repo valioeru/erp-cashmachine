@@ -1723,7 +1723,7 @@ async function comenziDeschise() {
     .prepare(
       `SELECT c.id, c.numar, c.data, c.status, p.nume AS client
          FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-        WHERE c.status NOT IN ('anulata', 'ciorna')
+        WHERE c.status NOT IN ('anulata', 'ciorna', 'pe_stoc') AND COALESCE(c.pentru_stoc, 0) = 0
           AND (c.status <> 'livrata'
                OR (c.factura_id IS NULL
                    AND EXISTS (SELECT 1 FROM comenzi_linii cl

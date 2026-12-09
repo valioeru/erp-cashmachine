@@ -2440,7 +2440,7 @@ function register(router) {
       .prepare(
         `SELECT c.id, c.numar, c.data, c.status, p.nume AS partener_nume, p.id AS partener_id
          FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-         WHERE c.status NOT IN ('livrata', 'anulata', 'finalizata')
+         WHERE c.status NOT IN ('livrata', 'anulata', 'finalizata', 'pe_stoc')
          ORDER BY c.data ASC LIMIT 50`
       )
       .all();

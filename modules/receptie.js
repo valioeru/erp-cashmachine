@@ -327,7 +327,7 @@ async function sectiuneCtPark(r, linii) {
   const comenzi = await db
     .prepare(
       `SELECT c.id, c.numar, p.nume AS client FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-        WHERE c.status NOT IN ('anulata', 'livrata') ORDER BY c.id DESC LIMIT 200`
+        WHERE c.status NOT IN ('anulata', 'livrata', 'pe_stoc') ORDER BY c.id DESC LIMIT 200`
     )
     .all()
     .catch(() => []);

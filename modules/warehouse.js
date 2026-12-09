@@ -312,7 +312,7 @@ function register(router) {
         `SELECT c.*, p.nume AS partener_nume,
                 COALESCE((SELECT SUM(cl.cantitate * cl.pret_unitar) FROM comenzi_linii cl WHERE cl.comanda_id = c.id), 0) AS total
          FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-         WHERE c.status NOT IN ('facturata', 'in_livrare', 'livrata', 'anulata')
+         WHERE c.status NOT IN ('facturata', 'in_livrare', 'livrata', 'anulata', 'pe_stoc')
          ORDER BY c.id DESC
          LIMIT 300`
       )
@@ -325,7 +325,7 @@ function register(router) {
       .prepare(
         `SELECT cl.comanda_id, cl.produs_id, cl.cantitate, cl.cantitate_livrata, c.partener_id
          FROM comenzi_linii cl JOIN comenzi c ON c.id = cl.comanda_id
-         WHERE c.status NOT IN ('facturata', 'in_livrare', 'livrata', 'anulata')`
+         WHERE c.status NOT IN ('facturata', 'in_livrare', 'livrata', 'anulata', 'pe_stoc')`
       )
       .all();
     const perComanda = new Map();
