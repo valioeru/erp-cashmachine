@@ -701,6 +701,20 @@ function register(router) {
           : ""
       }
       ${
+        retur
+          ? inchisa
+            ? `<p data-retur-destinatie-scrisa>Marfa bună a intrat în <strong>${r.destinatie_stoc === "fulfillment" ? "stocul de fulfillment" : "depozit"}</strong>.</p>`
+            : `<form method="post" action="/depozit/receptie/${r.id}/destinatie" class="detail-box" data-retur-destinatie style="max-width:820px;margin:8px 0">
+                 <strong>Unde intră marfa bună din retur</strong>
+                 <div style="display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;margin-top:6px">
+                   <label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="destinatie_stoc" value="depozit"${r.destinatie_stoc === "fulfillment" ? "" : " checked"} style="width:auto"> Depozit — se așază pe raft din Intrare marfă</label>
+                   <label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="radio" name="destinatie_stoc" value="fulfillment"${r.destinatie_stoc === "fulfillment" ? " checked" : ""} style="width:auto"> Stocul de fulfillment — intră direct, fără palet</label>
+                   <button class="btn small secondary" type="submit">Salvează</button>
+                 </div>
+               </form>`
+          : ""
+      }
+      ${
         linii.length
           ? `<p style="color:var(--text-muted)">${z.gata} din ${z.total} rânduri făcute${z.cuLipsa ? ` · <strong>${z.cuLipsa}</strong> cu lipsă` : ""}${z.stricate ? ` · <strong>${z.stricate}</strong> cu marfă stricată` : ""}</p>`
           : ""
@@ -860,6 +874,19 @@ function register(router) {
   });
 
   // ---- Finalizarea: aici se scrie stocul ---------------------------------
+  // Retur: unde intră marfa bună — depozit sau stocul de fulfillment
+  // (Vali, 09.12.2026: „Retururile pot veni la recepție marfă și să se
+  // înregistreze marfa direct în stoc fulfillment sau depozit, să se poată alege").
+  router.post("/depozit/receptie/:id/destinatie", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10) || 0;
+    if (!poate(ctx.user)) return redirect(ctx.res, `/depozit/receptie/${id}`);
+    const r = await db.prepare("SELECT id, sursa, stare FROM receptii WHERE id = ?").get(id);
+    if (r && R.esteRetur(r.sursa) && !["finalizata", "anulata"].includes(String(r.stare))) {
+      await db.prepare("UPDATE receptii SET destinatie_stoc = ? WHERE id = ?").run(String((ctx.body || {}).destinatie_stoc) === "fulfillment" ? "fulfillment" : null, id);
+    }
+    redirect(ctx.res, `/depozit/receptie/${id}`);
+  });
+
   router.post("/depozit/receptie/:id/finalizeaza", async (ctx) => {
     if (!poate(ctx.user)) return redirect(ctx.res, "/depozit/receptie");
     const id = parseInt(ctx.params.id, 10);
@@ -1157,11 +1184,21 @@ async function finalizeaza(id, user) {
     .run(user.nume, acum(), id);
 
   let scrise = 0;
+  const spreFulfillment = R.esteRetur(r.sursa) && String(r.destinatie_stoc || "") === "fulfillment";
   for (const l of v.deIntrat) {
-    if (!l.produs_id || !depozitId) continue;
+    if (!l.produs_id || (!depozitId && !spreFulfillment)) continue;
     // Marfa stricata nu intra in stocul din care se vinde. Intra pe
     // document, se vede pe receptie, dar nu se poate vinde din greseala.
     if (l.conditie && l.conditie !== "bun") continue;
+    // Returul trimis în stocul de fulfillment: intră acolo ca „retur", fără
+    // palet și fără loc pe raft (nu apare la „De alocat pe raft").
+    if (spreFulfillment) {
+      await db
+        .prepare("INSERT INTO ff_miscari (produs_id, cantitate, fel, referinta, data, creat_de, observatii) VALUES (?, ?, 'retur', ?, ?, ?, ?)")
+        .run(l.produs_id, nr(l.cantitate_primita), r.numar || "REC-" + id, azi(), (user && user.id) || null, ["retur primit la recepție", l.lot ? "lot " + l.lot : null, l.motiv].filter(Boolean).join(" · "));
+      scrise++;
+      continue;
+    }
     await db
       .prepare(
         `INSERT INTO miscari_stoc (produs_id, depozit_id, tip, cantitate, pret_unitar, document_ref, data, observatii)
