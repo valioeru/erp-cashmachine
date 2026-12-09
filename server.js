@@ -141,6 +141,7 @@ require("./modules/unificare-coduri").register(router);
 require("./modules/unificare-clienti").register(router);
 require("./modules/forecast").register(router);
 require("./modules/comision").register(router);
+require("./modules/comision-ajustari").register(router);
 require("./modules/ghid").register(router);
 require("./modules/noutati").register(router);
 require("./modules/curs").register(router);
