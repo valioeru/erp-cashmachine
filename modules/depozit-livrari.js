@@ -23,7 +23,7 @@ function register(router) {
     const LM = require("../lib/livrare-mod");
 
     const carduri = lista.length
-      ? lista.map(({ comanda: c, linii, asteaptaProductia }) => {
+      ? lista.map(({ comanda: c, linii, asteaptaProductia, inProductie }) => {
           const randuri = linii.map((l) => [
             esc(l.denumire),
             `<b>${IN.cant(l.deScos)}</b> ${esc(l.um)}${l.iesit > 0 ? `<div style="font-size:12px;color:var(--text-muted)">din ${IN.cant(l.comandat)}; ieșit ${IN.cant(l.iesit)}</div>` : ""}`,
@@ -32,6 +32,20 @@ function register(router) {
                 (l.peStoc < l.deScos - 0.0001 ? `<div style="font-size:12px;color:var(--danger)">pe stoc doar ${IN.cant(l.peStoc)}</div>` : "")
               : '<span class="badge rosu">nu e pe stoc</span>',
           ]);
+          // Comanda aflată în producție: aceeași listă, altă culoare, fără butonul de scos.
+          if (inProductie) {
+            return `<div class="detail-box" data-comanda-in-productie="${c.id}" style="margin-bottom:14px;background:#eaf1fb;border-left:5px solid #2f5d9c">
+              <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between">
+                <div><strong style="font-size:17px">${esc(c.numar || "#" + c.id)}</strong> · ${esc(c.client)}
+                  <span class="badge albastru" data-pentru-productie>PENTRU PRODUCȚIE</span>
+                  <span style="font-size:13px;color:#2f5d9c">${asteaptaProductia ? `${asteaptaProductia} ${asteaptaProductia === 1 ? "cerere" : "cereri"} în lucru la producție` : "așteaptă marfa din producție"} — nu e încă de scos</span></div>
+                <div style="font-size:13px">livrare: <b>${dataRo(c.data_livrare_promisa || c.data_livrare_ceruta)}</b> · ${esc(LM.text(c))}</div>
+              </div>
+              ${c.livrare_adresa ? `<div style="font-size:13px;color:var(--text-muted);margin-top:2px">${esc(c.livrare_adresa)}${c.livrare_contact ? " · " + esc(c.livrare_contact) : ""}${c.livrare_telefon ? " · " + esc(c.livrare_telefon) : ""}</div>` : ""}
+              <div style="overflow-x:auto;margin-top:8px">${table(["Produs", "De livrat", "Pe stoc acum"], linii.map((l) => [esc(l.denumire), `<b>${IN.cant(l.deScos)}</b> ${esc(l.um)}`, l.peStoc > 0.0001 ? `${IN.cant(l.peStoc)} ${esc(l.um)}` : '<span style="color:var(--text-muted)">—</span>']))}</div>
+              <div class="form-actions" style="margin-top:8px"><a class="btn secondary small" href="/comenzi/${c.id}">Comanda</a></div>
+            </div>`;
+          }
           return `<div class="detail-box" data-comanda-de-livrat="${c.id}" style="margin-bottom:14px">
             <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between">
               <div><strong style="font-size:17px">${esc(c.numar || "#" + c.id)}</strong> · ${esc(c.client)} ${IN.eticheta(c)}
@@ -62,10 +76,11 @@ function register(router) {
 
     const body = `
       ${subnavDepozit("/depozit/de-livrat", ctx.user)}
-      <p style="max-width:820px;color:var(--text-muted)">Comenzile trimise de administrator spre depozit. Aici doar iei marfa: scrie de pe ce palet și din ce loc, apeși „Scoate marfa”, iar ieșirea face avizul și trece comanda pe „gata de livrare”.</p>
+      <p style="max-width:820px;color:var(--text-muted)">Comenzile trimise de administrator spre depozit. Aici doar iei marfa: scrie de pe ce palet și din ce loc, apeși „Scoate marfa”, iar ieșirea face avizul și trece comanda pe „gata de livrare”. Comenzile pe albastru, marcate „pentru producție”, sunt încă în lucru la producție: apar aici ca să știi ce urmează, dar nu sunt de scos până intră marfa în depozit.</p>
       ${mesaj}${eroare}
       <div class="cards">
-        <div class="card"><div class="label">De scos din depozit</div><div class="value">${lista.length}</div><div style="font-size:12px">${lista.reduce((s, x) => s + x.linii.length, 0)} produse</div></div>
+        <div class="card"><div class="label">De scos din depozit</div><div class="value">${lista.filter((x) => !x.inProductie).length}</div><div style="font-size:12px">${lista.filter((x) => !x.inProductie).reduce((s, x) => s + x.linii.length, 0)} produse</div></div>
+        <div class="card" style="border-left:4px solid #2f5d9c"><div class="label">În producție</div><div class="value" data-cate-in-productie>${lista.filter((x) => x.inProductie).length}</div><div style="font-size:12px">urmează să intre în depozit</div></div>
         ${admin ? `<div class="card"><div class="label">De îndrumat</div><div class="value">${deIndrumat.length}</div><div style="font-size:12px"><a href="#de-indrumat">vezi mai jos</a></div></div>` : ""}
       </div>
       ${carduri}
