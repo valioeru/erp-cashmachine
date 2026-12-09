@@ -137,6 +137,7 @@ const sumaIn = (v, moneda) =>
 const BNR = require("../lib/curs-bnr");
 const LL = require("../lib/livrare-la");
 const CST = require("../lib/comanda-stoc");
+const CMO = require("../lib/comanda-mostre");
 // Cum se arată și cum se citește prețul din câmp. Povestea — câmpul care
 // primea doar 0.16005859375 și refuza 0,16 — e în lib/pret-camp.js.
 const PC = require("../lib/pret-camp");
@@ -1467,11 +1468,11 @@ async function blocAnulareCuRetur(ctx, comanda) {
 }
 
 // Comanda pentru stoc nu se facturează (lib/comanda-stoc.js).
-function refuzDeStoc(ctx, comanda) {
+function refuzDeStoc(ctx, comanda, text, titlu) {
   return send(ctx.res, 200, layout({
-    user: ctx.user, title: "Comandă pentru stoc", active: "/comenzi",
-    body: `<h1>Comanda ${esc(comanda.numar || "#" + comanda.id)} e pentru stoc</h1>
-      <p data-refuz-de-stoc style="max-width:680px">${esc(CST.REFUZ)}</p>
+    user: ctx.user, title: titlu || "Comandă pentru stoc", active: "/comenzi",
+    body: `<h1>Comanda ${esc(comanda.numar || "#" + comanda.id)} ${titlu ? "e de mostre" : "e pentru stoc"}</h1>
+      <p ${titlu ? "data-refuz-mostre" : "data-refuz-de-stoc"} style="max-width:680px">${esc(text || CST.REFUZ)}</p>
       <p><a class="btn" href="/comenzi/${comanda.id}">Înapoi la comandă</a></p>`,
   }));
 }
@@ -1718,6 +1719,7 @@ function register(router) {
       </fieldset>
       ${LL.bloc(v, { completeaza: true })}
       ${CST.bloc(v)}
+      ${CMO.bloc(v)}
       ${campBranding(v)}
 
       <label class="field"><span>Observații</span><textarea name="observatii" rows="2">${esc(v.observatii || "")}</textarea></label>
@@ -1877,6 +1879,7 @@ function register(router) {
       livrare_partiala: livrare.valid(ctx.body.livrare_partiala),
       upa: String(ctx.body.upa || "") === "1" ? 1 : 0,
       pentru_stoc: String(ctx.body.pentru_stoc || "") === "1" ? "1" : "",
+      mostre: String(ctx.body.mostre || "") === "1" ? "1" : "",
       stoc_ca: ctx.body.stoc_ca,
       livrare_mod: require("../lib/livrare-mod").valid(ctx.body.livrare_mod),
       // „Livrare la", cum a venit din formular: se întoarce cu omul la o eroare.
@@ -2030,6 +2033,7 @@ function register(router) {
     const comandaId = info.lastInsertRowid;
     // Comandă pentru stoc: bifată, sau făcută pe numele firmei noastre (lib/comanda-stoc.js).
     await CST.marcheaza(comandaId, ctx.body).catch((e) => console.error("[comenzi] pentru stoc:", e.message));
+    await CMO.marcheaza(comandaId, ctx.body).catch((e) => console.error("[comenzi] mostre:", e.message));
     // Bifa de unitate protejată: factura făcută din comandă pleacă pe seria UPA (lib/upa.js).
     if (valori.upa) await db.prepare("UPDATE comenzi SET upa = 1 WHERE id = ?").run(comandaId);
     await db.prepare("UPDATE comenzi SET livrare_mod = ? WHERE id = ?").run(valori.livrare_mod, comandaId);
@@ -2230,6 +2234,7 @@ function register(router) {
     const body = `
       ${baraStatus(comanda, { cuProductie: productie.length > 0 || aprovizionari.some((a) => a.sursa === "productie") })}
       ${CST.banner(comanda)}
+      ${CMO.banner(comanda)}
       ${ctx.query.anulare_ok ? `<div class="flash" data-anulare-ok>${esc(String(ctx.query.anulare_ok))}</div>` : ""}
       ${ctx.query.anulare_eroare ? `<div class="flash" data-anulare-eroare style="border-color:var(--danger);color:var(--danger)">${esc(String(ctx.query.anulare_eroare))}</div>` : ""}
       ${comanda.rest_anulat_la ? `<div class="flash" data-rest-anulat>Restul comenzii a fost anulat pe ${esc(String(comanda.rest_anulat_la).slice(0, 10).split("-").reverse().join("."))}${comanda.rest_anulat_de ? " de " + esc(comanda.rest_anulat_de) : ""}${comanda.anulare_motiv ? ": " + esc(comanda.anulare_motiv) : ""}. Ce s-a livrat rămâne livrat.</div>` : ""}
@@ -2622,6 +2627,7 @@ function register(router) {
       livrare_partiala: livrare.raspuns(comanda),
       upa: Number(comanda.upa) === 1 ? 1 : 0,
       pentru_stoc: Number(comanda.pentru_stoc) === 1 ? "1" : "",
+      mostre: Number(comanda.mostre) === 1 ? "1" : "",
       stoc_ca: comanda.stoc_ca,
       livrare_mod: require("../lib/livrare-mod").valid(comanda.livrare_mod),
       livrare_adresa: comanda.livrare_adresa,
@@ -2717,6 +2723,7 @@ function register(router) {
         </fieldset>
         ${LL.bloc(v, { completeaza: false })}
         ${CST.bloc(v)}
+      ${CMO.bloc(v)}
         ${campBranding(v)}
         <label class="field"><span>Observații</span><textarea name="observatii" rows="2">${esc(v.observatii || "")}</textarea></label>
 
@@ -2916,6 +2923,7 @@ function register(router) {
       livrare_partiala: livrare.valid(b.livrare_partiala),
       upa: String(b.upa || "") === "1" ? 1 : 0,
       pentru_stoc: String(b.pentru_stoc || "") === "1" ? "1" : "",
+      mostre: String(b.mostre || "") === "1" ? "1" : "",
       stoc_ca: b.stoc_ca,
       // Nealeasă la modificare (comandă de dinainte, formular vechi): rămâne ce era.
       livrare_mod: require("../lib/livrare-mod").valid(b.livrare_mod) || require("../lib/livrare-mod").valid(comanda.livrare_mod),
@@ -3160,6 +3168,7 @@ function register(router) {
       .run(dupa.livrare_adresa || null, dupa.livrare_contact || null, dupa.livrare_telefon || null, dupa.livrare_email || null, comanda.id);
     await tineMinteAdresa(b, Number(idClient), dupa.livrare_adresa, ctx.user && ctx.user.id, { contact: dupa.livrare_contact, telefon: dupa.livrare_telefon });
     await CST.marcheaza(comanda.id, b).catch((e) => console.error("[comenzi] pentru stoc:", e.message));
+    await CMO.marcheaza(comanda.id, b).catch((e) => console.error("[comenzi] mostre:", e.message));
     // Bifa de unitate protejată se poate schimba cât comanda se mai poate modifica.
     if ((Number(comanda.upa) === 1 ? 1 : 0) !== valori.upa) {
       await db.prepare("UPDATE comenzi SET upa = ? WHERE id = ?").run(valori.upa, comanda.id);
@@ -3452,6 +3461,7 @@ function register(router) {
     const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
     if (!comanda) return redirect(ctx.res, "/comenzi");
     if (CST.eDeStoc(comanda)) return refuzDeStoc(ctx, comanda);
+    if (CMO.eMostre(comanda)) return refuzDeStoc(ctx, comanda, CMO.REFUZ, "Comanda e de mostre");
     if (comanda.factura_id) return dejaFacturata(ctx, comanda, false);
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
     const grupuri = await grupuriFacturare(comanda);
@@ -3470,6 +3480,7 @@ function register(router) {
     const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
     if (!comanda) return redirect(ctx.res, "/comenzi");
     if (CST.eDeStoc(comanda)) return refuzDeStoc(ctx, comanda);
+    if (CMO.eMostre(comanda)) return refuzDeStoc(ctx, comanda, CMO.REFUZ, "Comanda e de mostre");
     if (comanda.factura_id) return dejaFacturata(ctx, comanda, true);
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
     const FCm = require("../lib/facturare-comenzi");
@@ -3494,6 +3505,7 @@ function register(router) {
     const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
     if (!comanda) return redirect(ctx.res, "/comenzi");
     if (CST.eDeStoc(comanda)) return refuzDeStoc(ctx, comanda);
+    if (CMO.eMostre(comanda)) return refuzDeStoc(ctx, comanda, CMO.REFUZ, "Comanda e de mostre");
 
     if (comanda.factura_id) return redirect(ctx.res, `/facturi/${comanda.factura_id}`);
 
@@ -3668,6 +3680,7 @@ function register(router) {
     const comanda = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
     if (!comanda) return redirect(ctx.res, "/comenzi");
     if (CST.eDeStoc(comanda)) return refuzDeStoc(ctx, comanda);
+    if (CMO.eMostre(comanda)) return refuzDeStoc(ctx, comanda, CMO.REFUZ, "Comanda e de mostre");
     if (comanda.status === "anulata") return redirect(ctx.res, `/comenzi/${comanda.id}`);
 
     // Facturabil = ce a ieșit din depozit pe comandă și nu e încă facturat

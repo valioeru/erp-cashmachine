@@ -52,7 +52,7 @@ function register(router) {
           `SELECT c.id, c.numar, c.data, c.status, c.moneda, p.nume AS client,
                   COALESCE((SELECT SUM(cl.cantitate * cl.pret_unitar) FROM comenzi_linii cl WHERE cl.comanda_id = c.id), 0) AS total
              FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-            WHERE c.status NOT IN ('anulata', 'pe_stoc') AND COALESCE(c.pentru_stoc, 0) = 0 AND c.factura_id IS NULL AND ${SQL_A_LUI("c", "p")}
+            WHERE c.status NOT IN ('anulata', 'pe_stoc') AND COALESCE(c.pentru_stoc, 0) = 0 AND COALESCE(c.mostre, 0) = 0 AND c.factura_id IS NULL AND ${SQL_A_LUI("c", "p")}
             ORDER BY c.id DESC LIMIT 300`
         )
         .all(...patru(id))

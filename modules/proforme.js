@@ -454,6 +454,11 @@ function register(router) {
     if (CST.eDeStoc(await db.prepare("SELECT pentru_stoc FROM comenzi WHERE id = ?").get(id).catch(() => null))) {
       return redirect(ctx.res, `/comenzi/${id}?eroare_proforma=${encodeURIComponent(CST.REFUZ)}`);
     }
+    // Nici comanda de mostre (lib/comanda-mostre.js).
+    const CMO = require("../lib/comanda-mostre");
+    if (CMO.eMostre(await db.prepare("SELECT mostre FROM comenzi WHERE id = ?").get(id).catch(() => null))) {
+      return redirect(ctx.res, `/comenzi/${id}?eroare_proforma=${encodeURIComponent(CMO.REFUZ)}`);
+    }
     if (!(await poateEmite(ctx.user, id))) {
       return nuAiVoie(ctx, "Comanda nu e a unui client de-al tău", "Poți emite proforme pentru comenzile tale și ale clienților alocați ție. Pentru celelalte, vorbește cu agentul comenzii, cu financiarul sau cu administratorul.");
     }

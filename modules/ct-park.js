@@ -5093,7 +5093,7 @@ function register(router) {
            FROM ct_iesiri i
            JOIN ct_paleti p ON p.id = i.palet_id
            LEFT JOIN produse pr ON pr.id = p.produs_id
-          WHERE i.destinatie = 'consum'${luna ? " AND i.data LIKE ?" : ""}
+          WHERE (i.destinatie = 'consum' OR (i.destinatie = 'comanda' AND i.consum_motiv IS NOT NULL)) AND i.intoarsa_la IS NULL${luna ? " AND i.data LIKE ?" : ""}
           ORDER BY i.id DESC LIMIT 500`
       )
       .all(...(luna ? [luna + "%"] : []))
@@ -5118,7 +5118,7 @@ function register(router) {
       peIesire.get(k).push(l);
     }
     const luni = await db
-      .prepare("SELECT DISTINCT SUBSTR(data, 1, 7) AS luna FROM ct_iesiri WHERE destinatie = 'consum' ORDER BY 1 DESC")
+      .prepare("SELECT DISTINCT SUBSTR(data, 1, 7) AS luna FROM ct_iesiri WHERE destinatie = 'consum' OR (destinatie = 'comanda' AND consum_motiv IS NOT NULL) ORDER BY 1 DESC")
       .all()
       .catch(() => []);
     const cant = (v, um) => `${nr(v).toLocaleString("ro-RO", { maximumFractionDigits: 3 })}${um ? " " + esc(um) : ""}`;
