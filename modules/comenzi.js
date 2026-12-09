@@ -1438,6 +1438,34 @@ async function tineMinteAdresa(corp, partenerId, adresa, userId, om) {
   }
 }
 
+// „Anulează comanda — marfa revine în stoc": apare cât comanda are marfă ieșită
+// din depozit și neplecată (lib/anulare-comanda.js), la cine o poate anula.
+async function blocAnulareCuRetur(ctx, comanda) {
+  try {
+    const AC = require("../lib/anulare-comanda");
+    if (!ctx.user || !AC.SE_POATE.includes(String(comanda.status)) || !stari.poateMuta(ctx.user, comanda, "anulata")) return "";
+    const p = await AC.plan(comanda.id);
+    if (!AC.sePoate(p).ok) return "";
+    const partial = p.cevaPlecat || p.cevaFacturat;
+    const ce = p.deIntors.length
+      ? `Se întorc în stoc ${p.deIntors.length} ${p.deIntors.length === 1 ? "ieșire" : "ieșiri"}: ` +
+        p.deIntors.map((i) => `${i.marfa.map((m) => `${Number(m.cantitate).toLocaleString("ro-RO", { maximumFractionDigits: 3 })} ${m.um} ${m.text}`.replace(/\s+/g, " ").trim()).join("; ")} (${i.palet_cod || "palet"})`).join(" · ") + "."
+      : "Nu e marfă de întors în stoc.";
+    return `<details data-anulare-cu-retur style="margin:0 0 12px;max-width:860px">
+        <summary style="cursor:pointer;color:var(--danger)">${partial ? "Anulează restul comenzii" : "Anulează comanda"} — marfa nelivrată revine în stoc</summary>
+        <form method="post" action="/comenzi/${comanda.id}/anuleaza-cu-retur" class="form" style="margin-top:8px" onsubmit="return confirm('${partial ? "Anulezi restul comenzii" : "Anulezi comanda"}? Marfa ieșită și nelivrată se întoarce în stoc, iar avizele ei se anulează.')">
+          <p class="mic" style="margin:0 0 8px">${esc(ce)}${p.raman.length ? " Rămân plecate: " + esc(p.raman.map((x) => `${x.iesire.palet_cod || "palet"} (${x.motiv})`).join("; ")) + "." : ""}
+            ${partial ? " Ce s-a livrat sau facturat rămâne așa; comanda se închide ca livrată." : ""}</p>
+          <label class="field"><span>De ce se anulează</span><input name="motiv" required minlength="3" maxlength="300"></label>
+          <div class="form-actions"><button class="btn danger" type="submit" data-anuleaza-cu-retur>${partial ? "Anulează restul" : "Anulează comanda"}</button></div>
+        </form>
+      </details>`;
+  } catch (e) {
+    console.error("[comenzi] blocul de anulare:", e.message);
+    return "";
+  }
+}
+
 // Comanda pentru stoc nu se facturează (lib/comanda-stoc.js).
 function refuzDeStoc(ctx, comanda) {
   return send(ctx.res, 200, layout({
@@ -2193,6 +2221,10 @@ function register(router) {
     const body = `
       ${baraStatus(comanda, { cuProductie: productie.length > 0 || aprovizionari.some((a) => a.sursa === "productie") })}
       ${CST.banner(comanda)}
+      ${ctx.query.anulare_ok ? `<div class="flash" data-anulare-ok>${esc(String(ctx.query.anulare_ok))}</div>` : ""}
+      ${ctx.query.anulare_eroare ? `<div class="flash" data-anulare-eroare style="border-color:var(--danger);color:var(--danger)">${esc(String(ctx.query.anulare_eroare))}</div>` : ""}
+      ${comanda.rest_anulat_la ? `<div class="flash" data-rest-anulat>Restul comenzii a fost anulat pe ${esc(String(comanda.rest_anulat_la).slice(0, 10).split("-").reverse().join("."))}${comanda.rest_anulat_de ? " de " + esc(comanda.rest_anulat_de) : ""}${comanda.anulare_motiv ? ": " + esc(comanda.anulare_motiv) : ""}. Ce s-a livrat rămâne livrat.</div>` : ""}
+      ${await blocAnulareCuRetur(ctx, comanda)}
       ${
         CST.eDeStoc(comanda) && ctx.user && ctx.user.rol === "admin" && !["anulata", "ciorna", CST.STARE].includes(String(comanda.status))
           ? `<form method="post" action="/comenzi/${comanda.id}/pe-stoc" class="inline-form" style="margin:0 0 10px" onsubmit="return confirm('Marfa comenzii e în depozit? Comanda se închide ca intrată în stoc.')"><button class="btn secondary small" type="submit" data-inchide-pe-stoc>Marfa e în depozit — închide comanda</button></form>`
@@ -3380,6 +3412,18 @@ function register(router) {
         <a class="btn secondary" href="/comenzi/${comanda.id}">Înapoi la comandă</a></div>`,
     }));
   };
+  // Anularea comenzii cu marfa ieșită din depozit și nelivrată: marfa revine
+  // singură în stoc (lib/anulare-comanda.js; Vali, 09.12.2026). O poate face
+  // cine poate pune „anulată" pe comandă.
+  router.post("/comenzi/:id/anuleaza-cu-retur", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const c = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
+    if (!c) return redirect(ctx.res, "/comenzi");
+    if (!stari.poateMuta(ctx.user, c, "anulata")) return redirect(ctx.res, `/comenzi/${c.id}?anulare_eroare=${encodeURIComponent("Nu poți anula comanda asta.")}`);
+    const r = await require("../lib/anulare-comanda").anuleaza(c.id, { user: ctx.user, motiv: ctx.body && ctx.body.motiv });
+    redirect(ctx.res, `/comenzi/${c.id}?${r.ok ? "anulare_ok" : "anulare_eroare"}=${encodeURIComponent(r.mesaj || "")}`);
+  });
+
   // Comanda pentru stoc se închide singură când intră marfa cerută pe ea
   // (lib/stadiu-comanda.js). Butonul e pentru cele rămase pe drum: comenzi mai
   // vechi, marfă intrată fără cerere. Doar administratorul.

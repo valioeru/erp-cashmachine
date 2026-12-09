@@ -1723,7 +1723,7 @@ async function comenziDeschise() {
     .prepare(
       `SELECT c.id, c.numar, c.data, c.status, p.nume AS client
          FROM comenzi c JOIN parteneri p ON p.id = c.partener_id
-        WHERE c.status NOT IN ('anulata', 'ciorna', 'pe_stoc') AND COALESCE(c.pentru_stoc, 0) = 0
+        WHERE c.status NOT IN ('anulata', 'ciorna', 'pe_stoc') AND COALESCE(c.pentru_stoc, 0) = 0 AND c.rest_anulat_la IS NULL
           AND (c.status <> 'livrata'
                OR (c.factura_id IS NULL
                    AND EXISTS (SELECT 1 FROM comenzi_linii cl
@@ -7001,6 +7001,8 @@ async function regenereazaLocuri(randId) {
 
 module.exports = {
   register,
+  // Rezumatul paletului, după ce i se întoarce marfă (lib/anulare-comanda.js).
+  rescrieRezumat,
   // Submeniul Depozitului, filtrat pe drepturile omului — îl folosește și
   // pagina de stoc pe produse (modules/stoc-la-zi.js).
   subtabs,
