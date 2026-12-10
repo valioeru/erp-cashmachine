@@ -265,6 +265,7 @@ function register(router) {
               <label class="et-camp">Deșeu rezultat<input name="cantitate_deseu" inputmode="decimal" autocomplete="off" style="width:180px"></label>
             </div>
             <label class="et-camp" style="max-width:640px">De ce a rezultat deșeul<textarea name="motiv_deseu" rows="2" maxlength="500"></textarea></label>
+            ${await require("../lib/deseu-lot").campuri(cp)}
           </div>
           ${eUltima ? `<div class="et-rand"><label class="et-camp">Câte cutii au rezultat (pentru etichete)<input name="cutii" inputmode="numeric" autocomplete="off" style="width:200px"></label></div>` : ""}
           <p style="font-weight:600;margin:6px 0 0">Cum închizi?</p>
