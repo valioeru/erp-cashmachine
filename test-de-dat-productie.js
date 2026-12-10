@@ -1,0 +1,189 @@
+"use strict";
+// Depozit: de dat în producție, întoarce restul; mesaj pop-up de la admin (Vali, 10.12.2026).
+const path = require("path");
+const fs = require("fs");
+const Module = require("module");
+const { execFileSync } = require("child_process");
+
+const RAD = __dirname;
+const ENV = Object.assign({}, process.env, { PGHOST: "127.0.0.1", PGPORT: "5433", PGUSER: "postgres", PGDATABASE: "erp" });
+const lit = (v) => (v == null ? "NULL" : typeof v === "number" ? String(v) : "'" + String(v).replace(/'/g, "''") + "'");
+function csv(t) {
+  const R = []; let c = "", r = [], q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { r.push(c); c = ""; }
+    else if (ch === "\n") { r.push(c); R.push(r); r = []; c = ""; }
+    else if (ch !== "\r") c += ch;
+  }
+  if (c !== "" || r.length) { r.push(c); R.push(r); }
+  return R;
+}
+function q(sql, p) {
+  let i = 0;
+  const s = String(sql).replace(/\?/g, () => lit((p || [])[i++]));
+  let out;
+  try { out = execFileSync("psql", ["-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-c", s], { env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); }
+  catch (e) { throw new Error("SQL a picat:\n" + s.slice(0, 400) + "\n-> " + (e.stderr || e.message)); }
+  const L = csv(out).filter((x) => x.length && !(x.length === 1 && x[0] === ""));
+  if (!L.length) return [];
+  const h = L[0];
+  return L.slice(1).map((x) => { const o = {}; h.forEach((k, j) => (o[k] = x[j] === "" ? null : x[j])); return o; });
+}
+const unul = (sql, p) => { const r = q(sql, p); return r[0] ? Object.values(r[0])[0] : null; };
+
+process.env.DATABASE_URL = "postgres://postgres@127.0.0.1:5433/erp";
+const orig = Module._load;
+Module._load = function (req) {
+  if (req === "pg") return { Pool: function () { return { on: () => {}, query: async () => ({ rows: [] }) }; } };
+  if (/(^|\/)mail$/.test(req)) return { configUtilizator: () => null, trimite: async () => { throw new Error("test: fără email"); } };
+  return orig.apply(this, arguments);
+};
+const db = require(path.join(RAD, "lib", "db.js"));
+db.prepare = (sql) => ({
+  all: async (...p) => q(sql, p),
+  get: async (...p) => q(sql, p)[0] || null,
+  run: async (...p) => {
+    const s = String(sql);
+    if (/^\s*(UPDATE|DELETE)/i.test(s) && !/RETURNING/i.test(s)) {
+      let i = 0;
+      const t = s.replace(/\?/g, () => lit(p[i++]));
+      const out = execFileSync("psql", ["-X", "-v", "ON_ERROR_STOP=1", "-c", t], { env: ENV, encoding: "utf8" });
+      const m = out.match(/(?:UPDATE|DELETE) (\d+)/);
+      return { changes: m ? Number(m[1]) : 0 };
+    }
+    const r = q(sql, p);
+    return { lastInsertRowid: r[0] && r[0].id ? Number(r[0].id) : undefined, changes: r.length };
+  },
+});
+
+
+
+const rute = { get: {}, post: {} };
+const router = { get: (p, h) => { if (!rute.get[p]) rute.get[p] = h; }, post: (p, h) => { if (!rute.post[p]) rute.post[p] = h; }, put: () => {}, delete: () => {} };
+for (const m of ["depozit-livrari", "ct-park", "anunturi"]) require(path.join(RAD, "modules", m + ".js")).register(router);
+
+function res() {
+  const o = { cod: 0, antet: {}, corp: "" };
+  o.writeHead = (c, h) => { o.cod = c; o.antet = h || {}; return o; };
+  o.setHeader = (k, v) => { o.antet[k] = v; };
+  o.end = (b) => { o.corp = b || ""; };
+  return o;
+}
+async function cer(metoda, cale, user, { body, query } = {}) {
+  let h = rute[metoda][cale];
+  let par = {};
+  if (!h) {
+    for (const [tipar, fn] of Object.entries(rute[metoda])) {
+      const re = new RegExp("^" + tipar.replace(/:[^/]+/g, "([^/]+)") + "$");
+      const m = re.exec(cale);
+      if (m) {
+        const nume = (tipar.match(/:[^/]+/g) || []).map((x) => x.slice(1));
+        par = Object.fromEntries(nume.map((n, i) => [n, m[i + 1]]));
+        h = fn;
+        break;
+      }
+    }
+  }
+  if (!h) throw new Error("nicio rută pentru " + metoda + " " + cale);
+  const r = res();
+  await h({ user, params: par, query: query || {}, body: body || {}, res: r, req: { url: cale, method: metoda.toUpperCase(), headers: {} } });
+  return r;
+}
+const unde = (r) => String((r.antet && r.antet.Location) || "");
+
+let esecuri = 0;
+function bine(descriere, conditie, detaliu) {
+  if (conditie) console.log("  ok     " + descriere);
+  else { console.log("  ESEC   " + descriere + (detaliu !== undefined ? "  -> " + String(detaliu).slice(0, 500) : "")); esecuri++; }
+}
+const egal = (d, a, b) => bine(d + " = " + JSON.stringify(b), JSON.stringify(a) === JSON.stringify(b), JSON.stringify(a));
+
+const DP = require(path.join(RAD, "lib", "de-dat-productie.js"));
+const CL = require(path.join(RAD, "lib", "cost-loturi.js"));
+const ADMIN = { id: 99801, nume: "Dp Admin", rol: "admin" };
+const DEP = { id: 99802, nume: "Dp Depozit", rol: "depozit" };
+const COLEG = { id: 99803, nume: "Dp Coleg", rol: "vanzari" };
+const PCL = 99811, MP = 99821, CP1 = 99841;
+function curata() {
+  const ids = q(`SELECT id FROM ct_paleti WHERE cod LIKE 'DPT-%' OR cod LIKE 'RT-DPT-%'`).map((x) => Number(x.id));
+  if (ids.length) {
+    const L = ids.join(",");
+    q(`DELETE FROM ct_iesiri_linii WHERE iesire_id IN (SELECT id FROM ct_iesiri WHERE palet_id IN (${L}))`);
+    q(`DELETE FROM ct_iesiri WHERE palet_id IN (${L})`);
+    q(`DELETE FROM ct_ocupari WHERE palet_id IN (${L})`);
+    q(`DELETE FROM ct_palet_linii WHERE palet_id IN (${L})`);
+    q(`DELETE FROM ct_paleti WHERE id IN (${L})`);
+  }
+  q(`DELETE FROM cereri_materie_prima WHERE produs_id = ${MP}`);
+  q(`DELETE FROM comenzi_productie WHERE id = ${CP1}`);
+  q(`DELETE FROM anunturi_utilizator WHERE utilizator_id IN (${ADMIN.id},${DEP.id},${COLEG.id})`);
+  q(`DELETE FROM produse WHERE id = ${MP}`);
+  q(`DELETE FROM parteneri WHERE id = ${PCL}`);
+  q(`DELETE FROM utilizatori WHERE id IN (${ADMIN.id},${DEP.id},${COLEG.id})`);
+}
+const pal = (cod, c, zi) => {
+  const id = Number(unul(`INSERT INTO ct_paleti (cod, produs_id, produs_text, cantitate, cantitate_intrare, um, data_intrare, lot, pret_unitar) VALUES ('${cod}', ${MP}, 'Dp granulă', ${c}, ${c}, 'kg', '${zi}', 'LOT-${cod}', 4) RETURNING id`));
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, produs_text, cantitate, um, lot, pret_unitar) VALUES (${id}, ${MP}, 'Dp granulă', ${c}, 'kg', 'LOT-${cod}', 4)`);
+  return id;
+};
+
+(async () => {
+  curata();
+  for (const u of [ADMIN, DEP, COLEG]) q(`INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol, activ) VALUES (${u.id}, '${u.nume}', 'dp${u.id}@test.ro', 'x', 'y', '${u.rol}', 1)`);
+  q(`INSERT INTO parteneri (id, nume, tip, cui) VALUES (${PCL}, 'Dp Client SRL', 'client', 'RO99811')`);
+  q(`INSERT INTO produse (id, cod, denumire, unitate_masura) VALUES (${MP}, 'DP-MP', 'Dp granulă', 'kg')`);
+  q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, partener_id, status, trimisa_productie_la, materie_produs_id, materie_cantitate) VALUES (${CP1}, 'DP-CP1', 'Dp pungă', '1000', 'buc', ${PCL}, 'in_productie', '2026-12-09 08:00:00', ${MP}, '350 kg')`);
+  const A = pal("DPT-A", 500, "2026-10-01");
+  pal("DPT-B", 300, "2026-11-01");
+  q(`INSERT INTO cereri_materie_prima (produs_id, cantitate, um, termen_cerut, status, cerut_de, creata_la) VALUES (${MP}, 75, 'kg', '2026-12-12', 'ceruta', 'Dp Producție', '2026-12-10 09:00:00')`);
+  let r;
+
+  console.log("\n── Cantitatea cerută ───────────────────────────────────────");
+  egal("„350 kg” e o cantitate; „70%” și textul liber nu", [DP.cantitateCeruta("350 kg"), DP.cantitateCeruta("1.250,5kg") === null, DP.cantitateCeruta("70%"), DP.cantitateCeruta("cât e nevoie")], [{ numar: 350, um: "kg" }, true, null, null]);
+  let x = (await DP.lista()).comenzi.find((c) => Number(c.cp.id) === CP1);
+  egal("comanda de producție: cerut 350 kg, dat 0, de dat 350, paleții cei mai vechi întâi", [x.materii[0].cantitate, x.materii[0].dat, x.materii[0].ramas, x.materii[0].paleti.map((p) => p.cod), x.deDat], ["350 kg", 0, 350, ["DPT-A", "DPT-B"], true]);
+
+  console.log("\n── Pagina De livrat ────────────────────────────────────────");
+  r = await cer("get", "/depozit/de-livrat", DEP, { query: {} });
+  bine("secțiunea portocalie „De dat în producție”, cu cantitatea cerută și paleții", r.cod === 200 && r.corp.includes(`data-de-dat-productie="${CP1}"`) && r.corp.includes("DE DAT ÎN PRODUCȚIE") && />350 kg</.test(r.corp) && r.corp.includes(`comanda_productie_id=${CP1}&palet=${A}`), r.cod);
+  bine("și cererea de materie primă a producției, cu 75 kg", r.corp.includes("data-cereri-materie") && r.corp.includes("Dp Producție") && /75 kg/.test(r.corp));
+
+  console.log("\n── Dat și întors ───────────────────────────────────────────");
+  await cer("post", "/stocuri/ct-park/iesire", DEP, { body: { paleti: [String(A)], destinatie: "productie", comanda_productie_id: String(CP1) } });
+  x = (await DP.lista()).comenzi.find((c) => Number(c.cp.id) === CP1);
+  egal("s-a dat paletul întreg, 500 kg: dat 500, nimic de dat", [x.materii[0].dat, x.materii[0].ramas, x.deDat], [500, 0, false]);
+  const ies = Number(unul(`SELECT id FROM ct_iesiri WHERE palet_id = ${A}`));
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", COLEG, { body: { iesire_id: String(ies), cantitate: "150" } });
+  bine("restul nu-l întoarce un agent", /eroare=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM ct_paleti WHERE neconform_din_iesire = ${ies}`)) === 0);
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(ies), cantitate: "600" } });
+  bine("mai mult decât s-a dat: refuz", /eroare=/.test(unde(r)));
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(ies), cantitate: "150" } });
+  const rt = q(`SELECT cod, cantitate, lot, pret_unitar, neconform, data_iesire FROM ct_paleti WHERE neconform_din_iesire = ${ies}`)[0];
+  bine("150 kg s-au întors pe un palet nou, marfă bună, cu același lot și preț", /ok=/.test(unde(r)) && rt && rt.cod === "RT-DPT-A-1" && Number(rt.cantitate) === 150 && rt.lot === "LOT-DPT-A" && Number(rt.pret_unitar) === 4 && Number(rt.neconform) === 0 && rt.data_iesire === null, unde(r) + JSON.stringify(rt || null));
+  x = (await DP.lista()).comenzi.find((c) => Number(c.cp.id) === CP1);
+  egal("pe comandă rămân date 350 kg, cât s-a cerut", [x.materii[0].dat, x.materii[0].ramas], [350, 0]);
+  egal("costul comenzii de producție: 350 kg × 4 = 1.400 lei", (await CL.productie(CP1)).materie, 1400);
+  bine("paletul întors nu apare la neconforme", !(await require(path.join(RAD, "lib", "neconform.js")).lista()).some((p) => p.cod === "RT-DPT-A-1"));
+
+  console.log("\n── Mesaje între colegi ─────────────────────────────────────");
+  r = await cer("get", "/notificari/mesaj", COLEG, { query: {} });
+  bine("orice om are pagina de mesaj: colegii de bifat, „tuturor” și emoticoanele", r.cod === 200 && r.corp.includes("data-trimite-mesaj") && r.corp.includes(`name="catre" value="${DEP.id}"`) && !r.corp.includes(`name="catre" value="${COLEG.id}"`) && r.corp.includes('name="toti"') && r.corp.includes('data-emoticon="😛"'), r.cod);
+  bine("butonul „Trimite mesaj” e sus, pe orice pagină", r.corp.includes("data-trimite-mesaj-buton"));
+  r = await cer("post", "/notificari/trimite", COLEG, { body: { mesaj: "salut" } });
+  bine("fără destinatar: refuz", /eroare=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM anunturi_utilizator WHERE utilizator_id IN (${ADMIN.id},${DEP.id})`)) === 0, unde(r));
+  r = await cer("post", "/notificari/trimite", ADMIN, { body: { catre: String(COLEG.id), mesaj: "Nu se aprobă 😛" } });
+  const an = q(`SELECT titlu, mesaj, de_la, legatura FROM anunturi_utilizator WHERE utilizator_id = ${COLEG.id}`)[0];
+  bine("unui singur coleg: mesajul ajunge cu numele celui care l-a scris și cu „Răspunde”", /ok=trimis/.test(unde(r)) && an && an.titlu === "Mesaj de la Dp Admin" && an.mesaj === "Nu se aprobă 😛" && Number(an.de_la) === ADMIN.id && an.legatura === `/notificari/mesaj?catre=${ADMIN.id}`, unde(r) + JSON.stringify(an || null));
+  egal("ceilalți n-au primit nimic", Number(unul(`SELECT COUNT(*) FROM anunturi_utilizator WHERE utilizator_id = ${DEP.id}`)), 0);
+  r = await cer("post", "/notificari/trimite", COLEG, { body: { catre: [String(ADMIN.id), String(DEP.id)], mesaj: "am înțeles 👍" } });
+  egal("mai multora: câte un mesaj la fiecare, nu și la sine", [Number(unul(`SELECT COUNT(*) FROM anunturi_utilizator WHERE utilizator_id = ${ADMIN.id} AND mesaj = 'am înțeles 👍'`)), Number(unul(`SELECT COUNT(*) FROM anunturi_utilizator WHERE utilizator_id = ${DEP.id} AND mesaj = 'am înțeles 👍'`)), Number(unul(`SELECT COUNT(*) FROM anunturi_utilizator WHERE utilizator_id = ${COLEG.id} AND mesaj = 'am înțeles 👍'`))], [1, 1, 0]);
+  const inainte = Number(unul("SELECT COUNT(*) FROM anunturi_utilizator WHERE mesaj = 'test către toți — de șters'"));
+  egal("(niciun mesaj de test către toți nu se trimite: ar ajunge și la oamenii adevărați din bază)", inainte, 0);
+
+  curata();
+  console.log(esecuri ? `\n${esecuri} ESECURI` : "\nTot bine.");
+  process.exit(esecuri ? 1 : 0);
+})().catch((e) => { console.error(e); try { curata(); } catch (_) {} process.exit(1); });
