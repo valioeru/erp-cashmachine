@@ -3467,7 +3467,7 @@ function register(router) {
     if (comanda.factura_id) return dejaFacturata(ctx, comanda, false);
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
     const grupuri = await grupuriFacturare(comanda);
-    if (!grupuri || !grupuri[0].stare.cevaFacturabil) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
+    if (!grupuri || !(grupuri[0].stare.cevaFacturabil || grupuri[0].stare.cevaPosibil)) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
     // Pagina nu se ține minte în browser: la „Înapoi" după ce factura s-a făcut,
     // formularul vechi nu mai apare ca și cum s-ar mai putea schimba ceva.
     ctx.res.setHeader("Cache-Control", "no-store");
@@ -3487,7 +3487,7 @@ function register(router) {
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
     const FCm = require("../lib/facturare-comenzi");
     const grupuri = await grupuriFacturare(comanda);
-    if (!grupuri || !grupuri[0].stare.cevaFacturabil) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
+    if (!grupuri || !(grupuri[0].stare.cevaFacturabil || grupuri[0].stare.cevaPosibil)) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
     const alese = FCm.alege(grupuri, ctx.body || {});
     if (!alese.length) return redirect(ctx.res, `/comenzi/${comanda.id}/facturare?eroare=${encodeURIComponent("N-am făcut nicio factură: toate cantitățile sunt 0.")}`);
     const azi = new Date().toISOString().slice(0, 10);
