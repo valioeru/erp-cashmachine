@@ -2565,6 +2565,7 @@ function register(router) {
           : ""
       }
       ${await require("../lib/bon-consum").bloc(ctx.user, comanda, ctx.query)}
+      ${await require("../lib/cost-loturi").blocComanda(ctx.user, comanda.id)}
     `;
     // Confirmarea de după salvare. Nu se ține în sesiune și nu se scrie în
     // bază: e un cuvânt pe un ecran, iar dacă omul dă refresh și-l mai vede o

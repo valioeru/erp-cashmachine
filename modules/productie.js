@@ -2272,6 +2272,7 @@ function register(router) {
         <label class="field">Observații<textarea name="observatii" rows="2">${esc(c.observatii || "")}</textarea></label>
         <div class="form-actions"><button class="btn" type="submit">Salvează</button> <a class="btn secondary" href="/productie">Înapoi</a></div>
       </form>
+      ${await require("../lib/cost-loturi").blocProductie(c.id, ctx.user)}
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: `Comanda ${c.numar || c.id}`, active: "/productie", body }));
   });

@@ -1344,6 +1344,8 @@ async function puneMarfa(ctx, b, grupuri, cantitatePalet, opt) {
         pretSursa
       )
       .catch(() => null);
+    // Fiecare intrare are lot (lib/loturi.js): cel scris de om, altfel unul dat de ERP.
+    await require("../lib/loturi").asigura(id);
     idPaleti.push(id);
   }
   // Pe paleți e mai mult decât scria recepția că a venit: recepția ia
@@ -1876,6 +1878,8 @@ async function iesireIntreaga(user, b) {
   }
 
   if (!scoase.length) return inapoi("Paleții bifați ieșiseră deja din depozit.");
+  // Ieșirea spre producție ține minte comanda de producție (lib/loturi.js).
+  if (destinatie === "productie") await require("../lib/loturi").leagaDeProductie(iesiriNoi, b.comanda_productie_id).catch((e) => console.error("[ct-park] legarea de producție:", e.message));
 
   // Marfa scoasă pe o comandă e de acum facturabilă și apare „gata de
   // livrare" (Vali, 02.12.2026; lib/iesit-comanda.js).
@@ -1988,6 +1992,7 @@ async function iesirePartiala(user, id, b) {
       consum.solicitant
     );
   const iesireId = ies.lastInsertRowid;
+  if (destinatie === "productie") await require("../lib/loturi").leagaDeProductie([iesireId], b.comanda_productie_id).catch((e) => console.error("[ct-park] legarea de producție:", e.message));
   for (const m of v.miscate) {
     await db
       .prepare(
@@ -3778,6 +3783,7 @@ function register(router) {
     // (Vali, 30.10.2026). Doar pe un palet din depozit.
     const linii = p.data_iesire ? [] : (await liniiPalet(p.id).catch(() => [])).filter((l) => nr(l.cantitate) > CPL.EPS);
     const comenzi = linii.length ? await comenziDeschise() : [];
+    const campProductie = linii.length ? await require("../lib/loturi").campProductie(0, "field") : "";
     const q = ctx.query || {};
     const umLinie = (l) => esc(l.um || l.produs_um || "");
     const numeLinie = (l) =>
@@ -3834,6 +3840,7 @@ function register(router) {
             <select name="comanda_id"><option value="">— alege comanda —</option>
               ${comenzi.map((c) => `<option value="${c.id}">${esc(c.numar || "#" + c.id)} · ${esc(c.client || "")}</option>`).join("")}
             </select></label>
+          ${campProductie}
           <div class="ct-pa-consum" hidden>
             <label class="field">Pentru ce s-a scos<input name="consum_motiv" type="text" maxlength="${CONSUM_MOTIV_MAX}" autocomplete="off" placeholder="ex. folie pentru înfoliat paleții din depozit"></label>
             <label class="field">Cine a cerut<input name="consum_solicitant" type="text" maxlength="${CONSUM_SOLICITANT_MAX}" autocomplete="off" placeholder="numele persoanei"></label>
@@ -4724,6 +4731,7 @@ function register(router) {
     }
 
     const comenzi = await comenziDeschise();
+    const campProductie = await require("../lib/loturi").campProductie(nr((ctx.query || {}).comanda_productie_id), "field");
 
     // Comanda aleasă: lista se strânge la paleții cu produsele ei, cu câmp de
     // cantitate pe fiecare (Vali, 03.12.2026). „toti=1" arată iar tot depozitul.
@@ -4844,6 +4852,7 @@ function register(router) {
           </select>
           <span class="ajutor">Obligatoriu dacă destinația e „Comandă". Clientul, numărul și data ajung pe etichetă.</span>
         </label>
+        ${campProductie}
 
         <div id="camp-consum" style="display:none;border-left:3px solid var(--primary);padding-left:10px">
           <label class="field"><span>Pentru ce s-a scos</span>

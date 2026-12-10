@@ -639,6 +639,7 @@ function registerIesire(router) {
     const CT = require("./ct-park");
     const vechi = await SC.maiVechi(p);
     const comenzi = await SC.comenziPentru(p);
+    const campProductie = await require("../lib/loturi").campProductie(0, "sc-f");
     const oLinie = p.linii.length === 1;
     const total = oLinie ? nr(p.linii[0].cantitate) : nr(p.cantitate);
     const um = (oLinie ? p.linii[0].um : p.um) || "";
@@ -679,6 +680,7 @@ function registerIesire(router) {
           </select>
           <span class="sc-mic">Cu ✓ sunt comenzile care au produsul ăsta. La ieșire se fac avizul și comanda clientului, de tipărit.</span>
         </label>
+        ${campProductie}
         <div id="sc-consum">
           <label class="sc-f">Pentru ce s-a scos
             <input name="consum_motiv" maxlength="300" autocomplete="off" value="${esc(String(qy.consum_motiv || ""))}" placeholder="ex. folie pentru înfoliat paleții">
@@ -756,6 +758,7 @@ function registerIesire(router) {
       r = await CT.iesirePartiala(ctx.user, p.id, {
         destinatie,
         comanda_id: b.comanda_id,
+        comanda_productie_id: b.comanda_productie_id,
         observatii: [text(b.peste_rand), text(b.observatii)].filter(Boolean).join(" · "),
         consum_motiv: b.consum_motiv,
         consum_solicitant: b.consum_solicitant,
@@ -767,6 +770,7 @@ function registerIesire(router) {
         paleti: [p.id],
         destinatie,
         comanda_id: b.comanda_id,
+        comanda_productie_id: b.comanda_productie_id,
         peste_rand: text(b.peste_rand),
         observatii: text(b.observatii),
         consum_motiv: b.consum_motiv,
