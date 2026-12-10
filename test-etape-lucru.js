@@ -106,6 +106,9 @@ const P1 = { id: 99811, nume: "productie1", rol: "productie" };
 const AGENT = { id: 99812, nume: "Eltest Agent", rol: "vanzari" };
 const CP = 99831, F1 = 99841, U1 = 99851, U2 = 99852, OM1 = 99861, OM2 = 99862, OM3 = 99863, PROD = 99871, MAT = 99872;
 function curata() {
+  // Loturile de deșeu făcute la închiderea etapelor (lib/deseu-lot.js).
+  q(`DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE lot LIKE 'D%-${CP}-%')`);
+  q(`DELETE FROM ct_paleti WHERE lot LIKE 'D%-${CP}-%'`);
   q(`DELETE FROM etichete_tiparite WHERE lot_id IN (SELECT id FROM etichete_loturi WHERE comanda_productie_id = ${CP})`);
   q(`DELETE FROM etichete_loturi WHERE comanda_productie_id = ${CP}`);
   q(`DELETE FROM productie_etape_lucru WHERE comanda_productie_id = ${CP}`);
@@ -203,7 +206,15 @@ const eOra = (t) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(t || "")
   r = await cer("post", `/productie/etape/${CP}/1/inchide`, P1, { body: { fel: "evenimente", cantitate_intrata: "600", cantitate_rezultata: "480", cantitate_deseu: "20", inchidere: "totala" } });
   bine("deșeu fără motiv: refuzat", /eroare=/.test(unde(r)) && !ture()[2].inchis_la, unde(r));
   r = await cer("post", `/productie/etape/${CP}/1/inchide`, P1, { body: { fel: "evenimente", cantitate_intrata: "600", cantitate_rezultata: "480", cantitate_deseu: "20", motiv_deseu: "ruptură de folie la pornire", inchidere: "totala" } });
+  bine("deșeu fără preț: refuzat", /eroare=/.test(unde(r)) && /pre%C8%9Bul%20de%C8%99eului/i.test(unde(r)) && !ture()[2].inchis_la, unde(r));
+  r = await cer("post", `/productie/etape/${CP}/1/inchide`, P1, { body: { fel: "evenimente", cantitate_intrata: "600", cantitate_rezultata: "480", cantitate_deseu: "20", motiv_deseu: "ruptură de folie la pornire", deseu_pret: "1,5", deseu_um: "kg", inchidere: "totala" } });
   t = ture()[2];
+  {
+    const dl = q(`SELECT p.cod, p.lot, p.cantitate, p.um, p.pret_unitar, p.categorie, p.data_iesire, t.deseu_pret FROM productie_etape_lucru t JOIN ct_paleti p ON p.id = t.deseu_palet_id WHERE t.id = ${t.id}`)[0];
+    bine("deșeul a intrat în depozit ca lot: 20 kg la 1,5 lei, materie primă, cu lot D…-comanda-etapa-tura și cod de palet", dl && Number(dl.cantitate) === 20 && dl.um === "kg" && Number(dl.pret_unitar) === 1.5 && dl.categorie === "materie primă" && new RegExp(`^D\\d{6}-${CP}-1-${t.id}$`).test(dl.lot) && /^CT\d{6}-\d+$/.test(dl.cod) && dl.data_iesire === null, JSON.stringify(dl || null));
+    const dv = await require(path.join(RAD, "lib", "deseu-lot.js")).valoare(CP);
+    egal("valoarea deșeului recuperat pe comandă: 30 lei", dv.total, 30);
+  }
   bine("închisă total, cu evenimente: intrat, rezultat, deșeu și motivul lui", t.inchidere === "totala" && Number(t.cantitate_intrata) === 600 && Number(t.cantitate_rezultata) === 480 && Number(t.cantitate_deseu) === 20 && t.motiv_deseu === "ruptură de folie la pornire" && t.fel === "evenimente", JSON.stringify(t));
   let s = await EL.citeste(CP);
   bine("etapa 1 e finalizată: totalul făcut adună turele (400,5 + 100 + 480), deșeul 20", s.etape[0].stare === "finalizata" && s.etape[0].rezultat === 980.5 && s.etape[0].deseu === 20, JSON.stringify([s.etape[0].rezultat, s.etape[0].deseu]));
