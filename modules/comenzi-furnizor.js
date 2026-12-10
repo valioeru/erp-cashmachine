@@ -2626,4 +2626,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, EXPEDITOR, MONEDE, UNITATI, poateModifica, citesteFormular, __test: { seamana, seamanaLarg, trasaturi } };
+module.exports = { register, EXPEDITOR, MONEDE, UNITATI, poateModifica, citesteFormular, cursulEfectiv, __test: { seamana, seamanaLarg, trasaturi } };
