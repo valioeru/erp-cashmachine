@@ -74,7 +74,7 @@ async function blocAmbalare(cp, pas, poate) {
   const a = await AP.aProductiei(cp.id);
   return `<div class="et-card" id="ambalare" data-et-ambalare>
     <h3>Ambalare și etichete de palet</h3>
-    ${a ? AP.tiparire({ a, caleEtichete: `/productie/ambalare/${a.id}/etichete`, mare: true }) : '<p class="mic">Scrie cum se ambalează comanda: câte intră într-o cutie și câte cutii stau pe palet. Iese câte o etichetă pentru fiecare palet, cu „Palet x din y”.</p>'}
+    ${a ? AP.tiparire({ a, caleEtichete: `/productie/ambalare/${a.id}/etichete`, mare: true }) : '<p class="mic">Scrie cum se ambalează comanda: câte intră într-o cutie/bax și câte cutii/baxuri stau pe palet. Iese câte o etichetă pentru fiecare palet, cu „Palet x din y”.</p>'}
     ${poate ? `<details${a ? "" : " open"} style="margin-top:12px"><summary style="cursor:pointer;font-size:16px">${a ? "Schimbă ambalarea" : "Scrie ambalarea"}</summary>
       <div style="margin-top:10px">${AP.formular({ actiune: `/productie/ambalare/${cp.id}`, baza, a, mare: true }).replace("<button", `<input type="hidden" name="inapoi" value="${CALE}/${cp.id}/${pas}"><button`)}</div></details>` : ""}
   </div>`;

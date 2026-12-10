@@ -91,7 +91,7 @@ function register(router) {
       <p style="margin:0 0 12px;color:var(--text-muted)">${esc(c.client || "")}</p>
       ${q.ok ? `<div class="flash" role="status">${esc(String(q.ok))}</div>` : ""}
       ${q.eroare ? `<div class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</div>` : ""}
-      <p style="max-width:860px">Pentru fiecare produs: modul de ambalare, câte intră într-o cutie și câte cutii stau pe palet. Iese câte o etichetă pentru fiecare palet, cu „Palet x din y”. Etichetele scrise în producție se pot retipări de aici; pentru marfa luată din stoc, ambalarea se scrie aici.</p>
+      <p style="max-width:860px">Pentru fiecare produs: modul de ambalare, câte intră într-o cutie/bax și câte cutii/baxuri stau pe palet. Iese câte o etichetă pentru fiecare palet, cu „Palet x din y”. Etichetele scrise în producție se pot retipări de aici; pentru marfa luată din stoc, ambalarea se scrie aici.</p>
       ${carduri.join("") || "<p>Comanda nu are produse.</p>"}
       ${avize.length ? `<div class="detail-box" data-ambalare-avize><h3 style="margin:0 0 6px;font-size:16px">Avizele comenzii (A4, pe imprimanta HP)</h3>${avize.map((a) => `<a class="btn small secondary" target="_blank" href="/avize/${a.id}" style="margin-right:8px">Aviz ${esc(a.serie || "")} ${esc(String(a.numar || ""))}</a>`).join("")}</div>` : ""}`;
     send(ctx.res, 200, layout({ user: ctx.user, title: `Ambalare · ${c.numar || "#" + c.id}`, active: "/depozit", body }));

@@ -764,6 +764,7 @@ function register(router) {
                a doua scriere ar dubla marfa pe stoc.
              </p>`
       }
+      ${await require("../lib/receptie-modificari").bloc(ctx.user, r, linii)}
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: r.numar || "Recepție", active: "/depozit/receptie", body }));
   });
@@ -841,6 +842,15 @@ function register(router) {
           WHERE id = ? AND receptie_id = ?`
       )
       .run(v.cantitate_primita, locuri[0] || v.loc_id, v.lot, v.conditie, v.motiv, v.stare, paletiNr, paletiPe, lid, id);
+    // Cine, ce și când a schimbat pe rând (lib/receptie-modificari.js).
+    await require("../lib/receptie-modificari")
+      .noteaza(id, lid, [
+        { ce: "cantitate primită", vechi: l.cantitate_primita == null ? null : Number(l.cantitate_primita), nou: v.cantitate_primita == null ? null : Number(v.cantitate_primita) },
+        { ce: "lot", vechi: l.lot, nou: v.lot },
+        { ce: "starea mărfii", vechi: l.conditie, nou: v.conditie },
+        { ce: "explicație", vechi: l.motiv, nou: v.motiv },
+      ], ctx.user, null)
+      .catch((e) => console.error("[receptie] istoricul rândului:", e.message));
     await db.prepare("DELETE FROM receptii_linii_locuri WHERE linie_id = ?").run(lid).catch(() => {});
     for (const locId of locuri) {
       await db
@@ -871,6 +881,18 @@ function register(router) {
     }
     await db.prepare("DELETE FROM receptii_linii WHERE id = ? AND receptie_id = ?").run(parseInt(ctx.params.lid, 10), id);
     redirect(ctx.res, `/depozit/receptie/${id}`);
+  });
+
+  // ---- Modificarea, cu istoric (lib/receptie-modificari.js) ----------------
+  router.post("/depozit/receptie/:id/modifica", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const r = await require("../lib/receptie-modificari").modificaAntet(id, ctx.body, ctx.user);
+    redirect(ctx.res, `/depozit/receptie/${id}?${r.ok ? "ok=" + encodeURIComponent("Antetul e modificat; schimbarea e în istoric.") : "eroare=" + encodeURIComponent(r.eroare)}#modificari`);
+  });
+  router.post("/depozit/receptie/:id/linie/:lid/modifica", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const r = await require("../lib/receptie-modificari").modificaLinie(id, ctx.params.lid, ctx.body, ctx.user);
+    redirect(ctx.res, `/depozit/receptie/${id}?${r.ok ? "ok=" + encodeURIComponent("Rândul e modificat" + (r.urmari.length ? ": " + r.urmari.join("; ") : "") + ". Schimbarea e în istoric.") : "eroare=" + encodeURIComponent(r.eroare)}#modificari`);
   });
 
   // ---- Finalizarea: aici se scrie stocul ---------------------------------
