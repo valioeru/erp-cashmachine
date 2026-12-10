@@ -67,6 +67,7 @@ function register(router) {
           ? "Dacă sunt prea multe, scoate bifa: nu mai sare nimic peste pagină, iar mesajele se adună aici."
           : "Pop-up-urile sunt oprite. Mesajele noi le găsești aici; lângă „Notificări”, sus, vezi câte sunt necitite."}</div>
       </div>
+      <p style="margin:12px 0 0"><a class="btn small" href="/notificari/mesaj" data-spre-mesaj>Trimite un mesaj colegilor</a></p>
       <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin:14px 0 8px">
         <div data-notificari-rezumat>${lista.length ? `${lista.length} ${lista.length === 1 ? "notificare" : "notificări"}${noi ? `, din care <b>${noi}</b> ${noi === 1 ? "nouă" : "noi"}` : ", toate văzute"}${lista.length === 300 ? " (ultimele 300)" : ""}` : ""}</div>
         ${noi ? `<form method="post" action="/notificari/vazute" style="margin:0"><button type="submit" class="btn secondary small">Marchează-le pe toate ca văzute</button></form>` : ""}
@@ -82,6 +83,68 @@ function register(router) {
     const da = String((ctx.body || {}).popup || "") === "1";
     await AN.punePopup(ctx.user.id, da);
     redirect(ctx.res, "/notificari?ok=" + (da ? "popup_da" : "popup_nu"));
+  });
+
+  // MESAJE ÎNTRE COLEGI (Vali, 10.12.2026): „un buton în dreapta sus la ERP,
+  // «trimite mesaj»: orice user alege cui să trimită — unuia, mai multora sau
+  // tuturor —, cu text și emoticoane, și apare în pop-up la ceilalți."
+  const EMOTICOANE = ["😀", "😂", "😉", "😛", "😎", "👍", "👎", "🙏", "👏", "💪", "❤️", "🔥", "✅", "❌", "⚠️", "⏰", "📦", "🚚", "📞", "☕"];
+  const colegii = (eu) => require("../lib/db").prepare("SELECT id, nume, rol FROM utilizatori WHERE COALESCE(activ, 1) = 1 AND id <> ? ORDER BY nume").all(eu).catch(() => []);
+  router.get("/notificari/mesaj", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const q = ctx.query || {};
+    const colegi = await colegii(ctx.user.id);
+    const ales = new Set(String(q.catre || "").split(",").map((x) => parseInt(x, 10)).filter(Boolean));
+    const body = `
+      ${q.ok === "trimis" ? `<div class="flash" role="status" data-mesaj-trimis>Mesajul a fost trimis către ${esc(String(q.cui || ""))}.</div>` : ""}
+      ${q.eroare ? `<div class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</div>` : ""}
+      <form method="post" action="/notificari/trimite" class="detail-box" data-trimite-mesaj style="max-width:860px">
+        <div style="font-weight:600;margin-bottom:6px">Cui trimiți</div>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:600;margin:0 0 8px;cursor:pointer"><input type="checkbox" name="toti" value="1" data-toti style="width:18px;height:18px"> Tuturor colegilor (${colegi.length})</label>
+        <div data-colegi style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 14px;margin-bottom:12px">
+          ${colegi.map((c) => `<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:0;cursor:pointer"><input type="checkbox" name="catre" value="${c.id}"${ales.has(Number(c.id)) ? " checked" : ""} style="width:17px;height:17px"> ${esc(c.nume)}</label>`).join("")}
+        </div>
+        <label style="display:block;font-weight:600;margin-bottom:4px" for="mesaj-text">Mesajul</label>
+        <textarea id="mesaj-text" name="mesaj" rows="3" required maxlength="500" style="width:100%" placeholder="scrie aici"></textarea>
+        <div data-emoticoane style="display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 12px">
+          ${EMOTICOANE.map((e) => `<button type="button" data-emoticon="${e}" title="adaugă în mesaj" style="font-size:20px;line-height:1;padding:4px 7px;border:1px solid var(--border,#d0d5dd);border-radius:6px;background:#fff;cursor:pointer">${e}</button>`).join("")}
+        </div>
+        <button class="btn" type="submit">Trimite mesajul</button>
+        <a class="btn secondary" href="/notificari">Notificările mele</a>
+        <div style="color:var(--text-muted);font-size:13px;margin-top:8px">Mesajul apare peste pagină la cei aleși (dacă au pop-up-urile pornite) și rămâne în Notificările lor, cu numele tău.</div>
+      </form>
+      <script>
+        (function () {
+          var f = document.querySelector("[data-trimite-mesaj]"); if (!f) return;
+          var t = f.querySelector("textarea"), toti = f.querySelector("[data-toti]"), lista = f.querySelector("[data-colegi]");
+          f.querySelectorAll("[data-emoticon]").forEach(function (b) {
+            b.addEventListener("click", function () {
+              var e = b.getAttribute("data-emoticon"), a = t.selectionStart == null ? t.value.length : t.selectionStart, z = t.selectionEnd == null ? a : t.selectionEnd;
+              t.value = t.value.slice(0, a) + e + t.value.slice(z); t.focus(); t.selectionStart = t.selectionEnd = a + e.length;
+            });
+          });
+          function vezi() { lista.style.opacity = toti.checked ? ".45" : "1"; }
+          toti.addEventListener("change", vezi); vezi();
+        })();
+      </script>`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: "Trimite un mesaj", active: "/notificari", body }));
+  });
+
+  router.post("/notificari/trimite", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const b = ctx.body || {};
+    const inapoi = (p) => redirect(ctx.res, "/notificari/mesaj?" + p);
+    const text = String(b.mesaj || "").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, " ").trim().slice(0, 500);
+    if (!text) return inapoi("eroare=" + encodeURIComponent("Scrie mesajul."));
+    const colegi = await colegii(ctx.user.id);
+    const cerute = new Set([].concat(b.catre || []).flatMap((x) => String(x).split(",")).map((x) => parseInt(x, 10)).filter(Boolean));
+    const catre = String(b.toti || "") === "1" ? colegi : colegi.filter((c) => cerute.has(Number(c.id)));
+    if (!catre.length) return inapoi("eroare=" + encodeURIComponent("Alege cui trimiți: un coleg, mai mulți sau toți."));
+    let trimise = 0;
+    for (const c of catre) if (await AN.pune({ utilizatorId: c.id, titlu: `Mesaj de la ${ctx.user.nume}`, mesaj: text, deLa: ctx.user.id, legatura: `/notificari/mesaj?catre=${ctx.user.id}`, etichetaLegatura: "Răspunde" })) trimise++;
+    if (!trimise) return inapoi("eroare=" + encodeURIComponent("Mesajul n-a putut fi trimis."));
+    console.log(`[mesaje] ${ctx.user.nume} → ${trimise} ${trimise === 1 ? "coleg" : "colegi"}`);
+    inapoi("ok=trimis&cui=" + encodeURIComponent(String(b.toti || "") === "1" ? `toți colegii (${trimise})` : trimise <= 4 ? catre.map((c) => c.nume).join(", ") : `${trimise} colegi`));
   });
 
   router.post("/notificari/vazute", async (ctx) => {

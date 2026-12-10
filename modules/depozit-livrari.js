@@ -46,7 +46,7 @@ function register(router) {
               <div class="form-actions" style="margin-top:8px"><a class="btn secondary small" data-ambalare href="/depozit/ambalare/comanda/${c.id}">Ambalare și etichete paleți</a> <a class="btn secondary small" href="/comenzi/${c.id}">Comanda</a></div>
             </div>`;
           }
-          return `<div class="detail-box" data-comanda-de-livrat="${c.id}" style="margin-bottom:14px">
+          return `<div class="detail-box" data-comanda-de-livrat="${c.id}" style="margin-bottom:14px;border-left:5px solid #2f7d4f">
             <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between">
               <div><strong style="font-size:17px">${esc(c.numar || "#" + c.id)}</strong> · ${esc(c.client)} ${IN.eticheta(c)}
                 ${asteaptaProductia ? `<span class="badge albastru" title="Restul comenzii e încă în producție">${asteaptaProductia} în producție</span>` : ""}</div>
@@ -60,6 +60,72 @@ function register(router) {
           </div>`;
         }).join("")
       : '<p style="color:var(--text-muted)" data-nimic-de-livrat>Nicio comandă de scos din depozit acum.</p>';
+
+    // DE DAT ÎN PRODUCȚIE (lib/de-dat-productie.js): ce a cerut producția, cu
+    // cantitatea cerută, cât s-a dat și de pe ce paleți se ia. Portocaliu, ca să
+    // nu se amestece cu livrările la clienți (verde) și cu marfa aflată în producție (albastru).
+    const DP = await require("../lib/de-dat-productie").lista().catch((e) => { console.error("[de-livrat] producția:", e.message); return { comenzi: [], cereri: [] }; });
+    const ORANJ = "#c07018";
+    const paletiLink = (lista, cpId) =>
+      lista && lista.length
+        ? lista.map((p) => `<a href="/stocuri/ct-park/iesire?destinatie=productie${cpId ? "&comanda_productie_id=" + cpId : ""}&palet=${p.palet_id}">${esc(p.cod)}</a> · ${p.loc ? esc(p.loc) : "fără loc"} · ${IN.cant(p.cantitate)} ${esc(p.um || "")}${p.lot ? ` <span style="color:var(--text-muted)">lot ${esc(p.lot)}</span>` : ""}`).join("<br>")
+        : '<span class="badge rosu">nu e pe stoc</span>';
+    const carduriProductie = DP.comenzi
+      .map(({ cp, materii, date, deDat }) => {
+        const randuri = materii.map((m) => [
+          `${m.cod ? `<span class="badge gri">${esc(m.cod)}</span> ` : ""}${esc(m.nume)}`,
+          m.cantitate ? `<b style="font-size:16px" data-ceruta>${esc(m.cantitate)}</b>` : '<span class="badge galben">cantitate nescrisă</span>',
+          m.dat > 0 ? `${IN.cant(m.dat)}` : "—",
+          m.ramas === null ? (m.dat > 0 ? "—" : '<span style="color:var(--text-muted)">de dat</span>') : m.ramas > 0.0005 ? `<b style="color:${ORANJ}">${IN.cant(m.ramas)} ${esc(m.ceruta.um || "")}</b>` : '<span class="badge verde">dat tot</span>',
+          paletiLink(m.paleti, cp.id),
+        ]);
+        const dateTabel = date.length
+          ? `<details style="margin-top:8px"${deDat ? "" : " open"}><summary style="cursor:pointer;font-size:13px">Dat până acum: ${date.length} ${date.length === 1 ? "ieșire" : "ieșiri"} — întoarce restul nefolosit</summary>
+              ${table(["Palet", "Marfă", "Dat (fără ce s-a întors)", "Întoarce restul"], date.map((d) => [
+                `<a href="/stocuri/ct-park/palet/${d.palet_id}">${esc(d.palet || "#" + d.palet_id)}</a><div style="font-size:12px;color:var(--text-muted)">lot ${esc(d.lot || "—")} · ${dataRo(d.data)}</div>`,
+                esc(d.denumire),
+                `${IN.cant(d.cantitate)} ${esc(d.um)}${d.intors ? `<div style="font-size:12px;color:var(--text-muted)">întors ${IN.cant(d.intors)}</div>` : ""}`,
+                poateDepozit(ctx.user) && d.cantitate > 0.0005
+                  ? `<form method="post" action="/depozit/de-livrat/intoarce-rest" class="inline-form" style="display:flex;gap:6px;align-items:center">
+                       <input type="hidden" name="iesire_id" value="${d.iesire_id}">
+                       <input name="cantitate" inputmode="decimal" autocomplete="off" placeholder="cât se întoarce" style="width:130px" required> ${esc(d.um)}
+                       <button class="btn small secondary" type="submit" data-intoarce-rest>Întoarce</button></form>`
+                  : "",
+              ]))}</details>`
+          : "";
+        return `<div class="detail-box" data-de-dat-productie="${cp.id}" style="margin-bottom:14px;background:#fdf3e6;border-left:5px solid ${ORANJ}">
+          <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between">
+            <div><strong style="font-size:17px">${esc(cp.numar || "#" + cp.id)}</strong> · ${esc(cp.client || "")}
+              <span class="badge" style="background:${ORANJ};color:#fff">DE DAT ÎN PRODUCȚIE</span>
+              ${deDat ? "" : '<span class="badge verde">materia e dată</span>'}</div>
+            <div style="font-size:13px">${esc(String(cp.tip_produs || "").slice(0, 90))} · ${esc(String(cp.cantitate || ""))} ${esc(cp.um || "")}${cp.data_livrare ? ` · livrare <b>${dataRo(cp.data_livrare)}</b>` : ""}</div>
+          </div>
+          ${randuri.length ? `<div style="overflow-x:auto;margin-top:8px">${table(["Materie cerută", "Cantitate cerută", "Dat", "De dat", "De pe paleții (cei mai vechi întâi)"], randuri)}</div>` : '<p style="margin:8px 0 0;font-size:13px">Pe comandă nu e scrisă materia primă.</p>'}
+          ${dateTabel}
+          <div class="form-actions" style="margin-top:8px">${poateDepozit(ctx.user) ? `<a class="btn small" style="background:${ORANJ};border-color:${ORANJ}" href="/stocuri/ct-park/iesire?destinatie=productie&comanda_productie_id=${cp.id}">Scoate materie pentru comanda asta</a> ` : ""}<a class="btn secondary small" href="/productie/${cp.id}">Comanda de producție</a></div>
+        </div>`;
+      })
+      .join("");
+    const cereriProductie = DP.cereri.length
+      ? `<div class="detail-box" data-cereri-materie style="margin-bottom:14px;background:#fdf3e6;border-left:5px solid ${ORANJ}">
+          <strong>Cereri de materie primă de la producție</strong> <span class="badge" style="background:${ORANJ};color:#fff">${DP.cereri.length}</span>
+          <div style="overflow-x:auto;margin-top:8px">${table(["Materie", "Cantitate cerută", "Termen", "Cerut de", "De pe paleții (cei mai vechi întâi)"], DP.cereri.map((m) => [
+            `${m.cod ? `<span class="badge gri">${esc(m.cod)}</span> ` : ""}${esc(m.produs || m.descriere || "—")}${m.observatii ? `<div style="font-size:12px;color:var(--text-muted)">${esc(m.observatii)}</div>` : ""}`,
+            `<b style="font-size:16px">${IN.cant(m.cantitate)} ${esc(m.um || "")}</b>`,
+            `${dataRo(m.termen_cerut)}${m.status === "confirmata" ? ` <span class="badge albastru">confirmată${m.termen_confirmat ? " " + dataRo(m.termen_confirmat) : ""}</span>` : ' <span class="badge gri">nevalidată</span>'}`,
+            `${esc(m.cerut_de || "")}${m.productie_numar ? `<div style="font-size:12px;color:var(--text-muted)">pentru ${esc(m.productie_numar)}</div>` : ""}`,
+            paletiLink(m.paleti, m.productie_id),
+          ]))}</div>
+          <div class="form-actions" style="margin-top:8px"><a class="btn secondary small" href="/depozit/aprovizionare">Validează sau închide cererile</a></div>
+        </div>`
+      : "";
+    const nrProductie = DP.comenzi.filter((x) => x.deDat).length + DP.cereri.length;
+    const sectiuneProductie =
+      carduriProductie || cereriProductie
+        ? `<h2 id="de-dat-productie" style="margin-top:26px;color:${ORANJ}">De dat în producție — ${nrProductie}</h2>
+           <p style="max-width:820px;color:var(--text-muted);font-size:13px">Materia cerută de producție, cu cantitatea cerută. Dacă dai paletul întreg, ce nu se folosește se întoarce cu „Întoarce restul”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft.</p>
+           ${cereriProductie}${carduriProductie}`
+        : "";
 
     const sectiuneAdmin = admin
       ? `<h2 id="de-indrumat" style="margin-top:26px">De îndrumat — ${deIndrumat.length}</h2>
@@ -82,11 +148,22 @@ function register(router) {
       <div class="cards">
         <div class="card"><div class="label">De scos din depozit</div><div class="value">${lista.filter((x) => !x.inProductie).length}</div><div style="font-size:12px">${lista.filter((x) => !x.inProductie).reduce((s, x) => s + x.linii.length, 0)} produse</div></div>
         <div class="card" style="border-left:4px solid #2f5d9c"><div class="label">În producție</div><div class="value" data-cate-in-productie>${lista.filter((x) => x.inProductie).length}</div><div style="font-size:12px">urmează să intre în depozit</div></div>
+        <div class="card" style="border-left:4px solid #c07018"><div class="label">De dat în producție</div><div class="value" data-cate-de-dat-productie>${nrProductie}</div><div style="font-size:12px">${sectiuneProductie ? '<a href="#de-dat-productie">vezi mai jos</a>' : "nimic cerut"}</div></div>
         ${admin ? `<div class="card"><div class="label">De îndrumat</div><div class="value">${deIndrumat.length}</div><div style="font-size:12px"><a href="#de-indrumat">vezi mai jos</a></div></div>` : ""}
       </div>
       ${carduri}
+      ${sectiuneProductie}
       ${sectiuneAdmin}`;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Depozit — de livrat", active: "/depozit", body }));
+  });
+
+  // Restul nefolosit de producție se întoarce în depozit (lib/neconform.js, dinProductie cu bun: true).
+  router.post("/depozit/de-livrat/intoarce-rest", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poateDepozit(ctx.user)) return redirect(ctx.res, "/depozit/de-livrat?eroare=" + encodeURIComponent("Restul îl întoarce depozitul."));
+    const b = ctx.body || {};
+    const r = await require("../lib/neconform").dinProductie({ iesireId: b.iesire_id, cantitate: b.cantitate, user: ctx.user, bun: true });
+    redirect(ctx.res, `/depozit/de-livrat?${r.ok ? "ok=" + encodeURIComponent(`S-au întors în depozit ${IN.cant(r.cantitate)} ${r.um}, pe paletul ${r.cod}. Așteaptă raftul în Intrare marfă.`) : "eroare=" + encodeURIComponent(r.eroare)}#de-dat-productie`);
   });
 
   router.post("/comenzi/:id/indrumare", async (ctx) => {
