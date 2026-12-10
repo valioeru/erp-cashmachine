@@ -269,7 +269,11 @@ function curata() {
     bine("dar pe „toate” se văd", /REC-/.test(toate.corp));
     const fisa = await cer("/depozit/receptie/:id", { params: { id: String(receptieProd) } });
     bine("fișa răspunde", fisa.cod === 200);
-    bine("recepția închisă n-are casete de scris", !/name="cantitate_primita"/.test(fisa.corp));
+    // De la 10.12.2026 recepția finalizată se poate modifica, dar jos, în
+    // „Modifică recepția", cu motiv și istoric (lib/receptie-modificari.js) —
+    // tabelul de sus rămâne fără casete.
+    bine("recepția închisă n-are casete de scris în tabel", !/form="lin-\d+" name="cantitate_primita"/.test(fisa.corp));
+    bine("…dar are „Modifică recepția”, jos", /data-receptie-modifica/.test(fisa.corp));
     bine("dar arată ce s-a primit", /450/.test(fisa.corp));
     const locuri = await cer("/depozit/locuri");
     bine("pagina de locuri răspunde", locuri.cod === 200 && /T-01-1/.test(locuri.corp));
