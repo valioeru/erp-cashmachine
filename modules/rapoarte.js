@@ -700,6 +700,7 @@ const RANDURI_BILANT = [
   { cheie: "indatorare", nume: "Grad de îndatorare (datorii ÷ activ)", fmt: "proc", sens: -1, tinta: "≤ 60%", jos: [60, 80] },
   { cheie: "leverage", nume: "Leverage (total datorii ÷ capitaluri)", fmt: "rata", sens: -1, tinta: "≤ 2,0", jos: [2, 3] },
   { cheie: "gearing", nume: "Gearing (datorie netă ÷ capitaluri)", fmt: "proc", sens: -1, tinta: "≤ 100%", jos: [100, 150] },
+  { cheie: "datorieBrutaEbitda", nume: "Datorie brută ÷ EBITDA (anualizat)", fmt: "rata", sens: -1, tinta: "≤ 3,5", jos: [3.5, 4.5] },
   { cheie: "datorieNetaEbitda", nume: "Datorie netă ÷ EBITDA (anualizat)", fmt: "rata", sens: -1, tinta: "≤ 3,0", jos: [3, 4] },
   { cheie: "acoperireDobanda", nume: "Acoperirea dobânzii (EBIT ÷ dobânzi)", fmt: "rata", sens: 1, tinta: "≥ 3,0", sus: [3, 1.5] },
   { cheie: "lichiditate", nume: "Lichiditate curentă", fmt: "rata", sens: 1, tinta: "≥ 1,20", sus: [1.2, 1] },
@@ -1016,13 +1017,13 @@ function comentariulIndicatorilor(ref, prec, perioada, top1, numeTop1) {
   });
 
   pune({
-    nume: "Gradul de îndatorare: leverage, gearing și datorie netă ÷ EBITDA",
-    valoare: `leverage ${rata(ref.leverage)} · gearing ${procent(ref.gearing, 0)} · datorie netă/EBITDA ${rata(ref.datorieNetaEbitda)}`,
-    tinta: "leverage ≤ 2,0 · gearing ≤ 100% · datorie netă/EBITDA ≤ 3,0",
+    nume: "Gradul de îndatorare: leverage, gearing și datorie ÷ EBITDA (brută și netă)",
+    valoare: `leverage ${rata(ref.leverage)} · gearing ${procent(ref.gearing, 0)} · datorie brută/EBITDA ${rata(ref.datorieBrutaEbitda)} · datorie netă/EBITDA ${rata(ref.datorieNetaEbitda)}`,
+    tinta: "leverage ≤ 2,0 · gearing ≤ 100% · datorie brută/EBITDA ≤ 3,5 · datorie netă/EBITDA ≤ 3,0",
     bun: ref.leverage !== null && ref.leverage <= 2 && ref.datorieNetaEbitda !== null && ref.datorieNetaEbitda <= 3,
     ceArata: `Datoriile financiare sunt ${bani(ref.datoriiFin)}, cash-ul ${bani(ref.cash)}, deci datoria netă e ${bani(
       ref.datorieNeta
-    )}. Raportată la EBITDA anualizat (${bani(ref.ebitdaAnual)}), dă ${rata(
+    )}. Raportată la EBITDA anualizat (${bani(ref.ebitdaAnual)}), datoria brută dă ${rata(ref.datorieBrutaEbitda)}, iar cea netă ${rata(
       ref.datorieNetaEbitda
     )}. Ăsta e indicatorul pe care banca îl scrie ca angajament în contract.`,
     deCe:
@@ -2844,6 +2845,13 @@ function register(router) {
           explicatie: `Datoria financiară minus cash-ul, raportată la capitaluri. Datorie financiară ${money(B.datoriiFin)}, cash ${money(B.cash)} ⇒ datorie netă ${money(B.datorieNeta)}.`,
         },
         {
+          nume: "Datorie brută ÷ EBITDA (anualizat)",
+          valoare: val(B.datorieBrutaEbitda, (v) => v.toFixed(2)),
+          tinta: "≤ 3,5",
+          stare: st(B.datorieBrutaEbitda, { jos: [3.5, 4.5] }),
+          explicatie: `Toată datoria financiară (${money(B.datoriiFin)}: credite pe termen lung + credite pe termen scurt), fără să se scadă cash-ul, raportată la EBITDA anualizat. E varianta prudentă a indicatorului de mai jos: cash-ul de azi poate să nu mai fie în cont mâine, datoria rămâne.`,
+        },
+        {
           nume: "Datorie netă ÷ EBITDA (anualizat)",
           valoare: val(B.datorieNetaEbitda, (v) => v.toFixed(2)),
           tinta: "≤ 3,0",
@@ -3025,7 +3033,7 @@ function register(router) {
 
     const sectiuneBilant = balante.length
       ? `${sectiuneLuna}${sectiuneAn}${sectiuneLunar}${notaProfit}${notaCashFlow}${notaBalanteSarite}
-      <p style="font-size:12px;color:var(--text-muted)">Ținte uzuale de bancă: lichiditate curentă ≥ 1,2 · equity ratio ≥ 30% · grad de îndatorare ≤ 60–70% · leverage ≤ 2,0 · datorie netă ÷ EBITDA ≤ 3,0 · capitaluri proprii pozitive și în creștere. EBITDA = profit net + impozit + dobânzi + amortizare − câștigul din vânzarea de active (7583 − 6583): o vânzare de active se face o dată, nu e activitate, iar banii din ea sunt la investiții, nu la exploatare. Calculat direct din balanțele SmartBill Conta încărcate la <a href="/rapoarte/balanta/istoric">Balanțe istorice</a>. Balanțele cu mai puțin de ${PRAG_CONTURI_BALANTA} de conturi sunt sărite — nu sunt balanțe întregi și ar strica comparația.</p>`
+      <p style="font-size:12px;color:var(--text-muted)">Ținte uzuale de bancă: lichiditate curentă ≥ 1,2 · equity ratio ≥ 30% · grad de îndatorare ≤ 60–70% · leverage ≤ 2,0 · datorie brută ÷ EBITDA ≤ 3,5 · datorie netă ÷ EBITDA ≤ 3,0 · capitaluri proprii pozitive și în creștere. EBITDA = profit net + impozit + dobânzi + amortizare − câștigul din vânzarea de active (7583 − 6583): o vânzare de active se face o dată, nu e activitate, iar banii din ea sunt la investiții, nu la exploatare. Calculat direct din balanțele SmartBill Conta încărcate la <a href="/rapoarte/balanta/istoric">Balanțe istorice</a>. Balanțele cu mai puțin de ${PRAG_CONTURI_BALANTA} de conturi sunt sărite — nu sunt balanțe întregi și ar strica comparația.</p>`
       : `<div class="flash" style="background:#fbf0da;border-color:#e6d0a0;color:var(--warn)">Pentru indicatorii de bilanț REALI (capitaluri proprii, EBITDA, CFO, lichiditate, leverage, gearing — exact ce cere banca), încarcă balanțele din SmartBill Conta la <a href="/rapoarte/balanta/istoric">Balanțe istorice</a>.</div>`;
 
     const carduri = `

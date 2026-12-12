@@ -364,6 +364,8 @@ function fixtureBalante(cuAugustVechi) {
     ["Equity ratio (capitaluri ÷ total activ)", "28.2%"],
     ["Lichiditate curentă", "1.45"],
     ["Leverage (total datorii ÷ capitaluri)", "2.55"],
+    // datorie brută ÷ EBITDA = 300.000 / 525.000 = 0,57 (fără să scad cash-ul de 120.000)
+    ["Datorie brută ÷ EBITDA (anualizat)", "0.57"],
     ["Datorie netă ÷ EBITDA (anualizat)", "0.34"],
     ["Zile de stoc", "55 zile"],
     ["Rotația stocurilor (ori pe an)", "6.67"],
@@ -440,6 +442,8 @@ function fixtureBalante(cuAugustVechi) {
     ["Grad de îndatorare (datorii ÷ activ)", "71.3%"],
     ["Leverage (total datorii ÷ capitaluri)", "2.48"],
     ["Gearing (datorie netă ÷ capitaluri)", "33.4%"],
+    // datorie brută ÷ EBITDA = 300.000 / 539.230,77 = 0,56
+    ["Datorie brută ÷ EBITDA (anualizat)", "0.56"],
     ["Datorie netă ÷ EBITDA (anualizat)", "0.33"],
     ["Acoperirea dobânzii (EBIT ÷ dobânzi)", "9.00"],
     ["Lichiditate curentă", "1.46"],
@@ -515,6 +519,7 @@ function fixtureBalante(cuAugustVechi) {
   //   leverage    = 1.500.000 / 420.000 = 3,57
   //   datorie netă= 300.000 − 120.000 = 180.000 ⇒ gearing = 180.000/420.000 = 42,9%
   //   EBITDA anualizat = 350.000 × 365/243 zile = 525.720 ⇒ datorie netă/EBITDA = 0,34
+  //   datorie brută/EBITDA = 300.000 / 525.720 = 0,57
   //   acoperirea dobânzii = (220.000+20.000+30.000)/30.000 = 9,00
   //   stoc mediu = (400.000+500.000)/2 = 450.000 ⇒ zile = 450.000/2.000.000 × 243 = 55
   //                                              ⇒ rotația = 365/55 = 6,68
@@ -532,7 +537,7 @@ function fixtureBalante(cuAugustVechi) {
   cere(
     "equity ratio, leverage, gearing, datorie netă ÷ EBITDA",
     r.corp,
-    ["Equity ratio (capitaluri ÷ total activ)", "21.9%", "Leverage (total datorii ÷ capitaluri)", "3.57", "Gearing (datorie netă ÷ capitaluri)", "42.9%", "Datorie netă ÷ EBITDA (anualizat)", "0.34"]
+    ["Equity ratio (capitaluri ÷ total activ)", "21.9%", "Leverage (total datorii ÷ capitaluri)", "3.57", "Gearing (datorie netă ÷ capitaluri)", "42.9%", "Datorie brută ÷ EBITDA (anualizat)", "0.57", "Datorie netă ÷ EBITDA (anualizat)", "0.34"]
   );
   cere("acoperirea dobânzii", r.corp, ["Acoperirea dobânzii (EBIT ÷ dobânzi)", "9.00"]);
   cere("rotația stocurilor și zilele de stoc", r.corp, ["Rotația stocurilor", "6.68", "Zile de stoc", "55 zile"]);
@@ -724,6 +729,8 @@ function fixtureBalante(cuAugustVechi) {
     ["Profit / (pierdere) — sold 121", "220.000,00 lei"],
     ["din care câștig din vânzarea de active (7583 − 6583)", "200.000,00 lei"],
     ["Acoperirea dobânzii (EBIT ÷ dobânzi)", "2.33"],
+    // datorie brută ÷ EBITDA = 300.000 / 225.308,64 = 1,33
+    ["Datorie brută ÷ EBITDA (anualizat)", "1.33"],
     ["Datorie netă ÷ EBITDA (anualizat)", "0.80"],
     ["Cash flow din exploatare (CFO)", "-60.000,00 lei"],
     ["Cash flow din investiții (CFI)", "100.000,00 lei"],
@@ -758,7 +765,7 @@ function fixtureBalante(cuAugustVechi) {
       "Comentariul indicatorilor",
       "EBITDA și marja EBITDA",
       "Equity ratio (capitaluri proprii ÷ total activ)",
-      "Gradul de îndatorare: leverage, gearing și datorie netă ÷ EBITDA",
+      "Gradul de îndatorare: leverage, gearing și datorie ÷ EBITDA (brută și netă)",
       "Lichiditatea curentă",
       "Rotația stocurilor",
       "Cash flow din exploatare (CFO)",
