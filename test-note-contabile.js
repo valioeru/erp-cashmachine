@@ -395,6 +395,27 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   bine("două facturi la fel de potrivite: ERP-ul nu ghicește, recepția rămâne pe 408, de legat de om", n8.operatiune === "receptie_fara_factura" && /^408/.test(n8.cont_credit) && !n8.factura_id, JSON.stringify(n8));
   stergeV();
 
+  console.log("\n── Factura sosită după închiderea lunii ────────────────────");
+  // Aceeași recepție și aceeași factură ca mai sus; luna recepției (05.2031) e închisă în Conta.
+  q(`INSERT INTO receptii (id, numar, sursa, stare, partiala, partener_id, document_extern, data, finalizata_la) VALUES (${R7}, 'REC-NC-7', 'furnizor', 'finalizata', 0, ${FZ}, 'AVZ 900', '2031-05-10', '2031-05-10 10:00:00')`);
+  pal("NCT-V7", MP, 100, 43.21, "materie primă", R7);
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FV7}, 'FV', 7, ${FZ}, 'achizitie', '2031-06-03', 'emisa', 'FV 0007', ${F1}, 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FV7}, NULL, 'Total factură', 1, 4330, 21)`);
+  q(`DELETE FROM conta_luni WHERE firma_id = ${F1} AND luna = '2031-05'`);
+  q(`INSERT INTO conta_luni (firma_id, luna, deschisa, vazuta_la, vazuta_de) VALUES (${F1}, '2031-05', 0, '2031-06-05 10:00:00', 'test')`);
+  await NC.genereaza();
+  const m7 = q(`SELECT operatiune, cont_debit, cont_credit, explicatie FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R7}`)[0];
+  bine("luna recepției e închisă: nota recepției NU se schimbă, rămâne pe 408 și spune de ce", m7.operatiune === "receptie_fara_factura" && /^408/.test(m7.cont_credit) && /după închiderea lunii/.test(m7.explicatie), JSON.stringify(m7));
+  const c7 = q(`SELECT cont_debit, cont_credit, suma, data FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FV7} AND rol = 'cost'`)[0];
+  bine("factura, în luna ei, stinge 408-ul: 408 = 401, la valoarea facturii, fără să mai încarce stocul", c7 && /^408/.test(c7.cont_debit) && /^401/.test(c7.cont_credit) && Number(c7.suma) === 4330 && c7.data === "2031-06-03", JSON.stringify(c7));
+  q(`DELETE FROM conta_luni WHERE firma_id = ${F1} AND luna = '2031-05'`);
+  await NC.genereaza();
+  const d7 = q(`SELECT operatiune, cont_credit FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R7}`)[0];
+  const e7 = q(`SELECT cont_debit FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FV7} AND rol = 'cost'`)[0];
+  bine("luna deschisă: nota recepției trece direct pe furnizor (401), iar factura rămâne doar cu TVA-ul", d7.operatiune === "receptie" && /^401/.test(d7.cont_credit) && !e7, JSON.stringify([d7, e7]));
+  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FV7}`);
+  stergeV();
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);
