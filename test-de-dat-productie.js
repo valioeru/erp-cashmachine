@@ -118,7 +118,7 @@ function curata() {
     q(`DELETE FROM ct_paleti WHERE id IN (${L})`);
   }
   q(`DELETE FROM cereri_materie_prima WHERE produs_id = ${MP}`);
-  q(`DELETE FROM comenzi_productie WHERE id = ${CP1}`);
+  q(`DELETE FROM comenzi_productie WHERE id IN (${CP1}, 99842)`);
   q(`DELETE FROM anunturi_utilizator WHERE utilizator_id IN (${ADMIN.id},${DEP.id},${COLEG.id})`);
   q(`DELETE FROM produse WHERE id = ${MP}`);
   q(`DELETE FROM parteneri WHERE id = ${PCL}`);
@@ -151,6 +151,9 @@ const pal = (cod, c, zi) => {
   bine("secțiunea portocalie „De dat în producție”, cu cantitatea cerută și paleții", r.cod === 200 && r.corp.includes(`data-de-dat-productie="${CP1}"`) && r.corp.includes("DE DAT ÎN PRODUCȚIE") && />350 kg</.test(r.corp) && r.corp.includes(`comanda_productie_id=${CP1}&palet=${A}`), r.cod);
   bine("și cererea de materie primă a producției, cu 75 kg", r.corp.includes("data-cereri-materie") && r.corp.includes("Dp Producție") && /75 kg/.test(r.corp));
 
+  egal("recomandarea pe FIFO: paletul cel mai vechi, întreg, acoperă cei 350 kg", [x.materii[0].recomandare.paleti.map((p) => p.cod), x.materii[0].recomandare.total], [["DPT-A"], 500]);
+  bine("pagina spune ce scoate butonul, înainte de apăsare", r.corp.includes("data-scoate-fifo") && r.corp.includes("data-recomandare-fifo") && /Recomandat pe FIFO[^<]*<\/b> DPT-A/.test(r.corp));
+
   console.log("\n── Dat și întors ───────────────────────────────────────────");
   await cer("post", "/stocuri/ct-park/iesire", DEP, { body: { paleti: [String(A)], destinatie: "productie", comanda_productie_id: String(CP1) } });
   x = (await DP.lista()).comenzi.find((c) => Number(c.cp.id) === CP1);
@@ -167,6 +170,22 @@ const pal = (cod, c, zi) => {
   egal("pe comandă rămân date 350 kg, cât s-a cerut", [x.materii[0].dat, x.materii[0].ramas], [350, 0]);
   egal("costul comenzii de producție: 350 kg × 4 = 1.400 lei", (await CL.productie(CP1)).materie, 1400);
   bine("paletul întors nu apare la neconforme", !(await require(path.join(RAD, "lib", "neconform.js")).lista()).some((p) => p.cod === "RT-DPT-A-1"));
+
+  console.log("\n── O apăsare scoate pe FIFO ────────────────────────────────");
+  const CP2 = 99842;
+  q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, partener_id, status, trimisa_productie_la, materie_produs_id, materie_cantitate) VALUES (${CP2}, 'DP-CP2', 'Dp sac', '500', 'buc', ${PCL}, 'in_productie', '2026-12-14 08:00:00', ${MP}, '5 role')`);
+  r = await cer("post", "/depozit/de-livrat/scoate-productie", DEP, { body: { comanda_productie_id: String(CP2) } });
+  bine("cerut în role, pe palet în kg: nu ghicește, trimite la ales de mână", /eroare=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM ct_iesiri WHERE comanda_productie_id = ${CP2}`)) === 0, unde(r));
+  q(`UPDATE comenzi_productie SET materie_cantitate = '400 kg' WHERE id = ${CP2}`);
+  r = await cer("post", "/depozit/de-livrat/scoate-productie", COLEG, { body: { comanda_productie_id: String(CP2) } });
+  bine("un agent nu scoate marfă", /eroare=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM ct_iesiri WHERE comanda_productie_id = ${CP2}`)) === 0);
+  r = await cer("post", "/depozit/de-livrat/scoate-productie", DEP, { body: { comanda_productie_id: String(CP2) } });
+  const scosi = q(`SELECT p.cod, p.cantitate, p.data_iesire FROM ct_iesiri i JOIN ct_paleti p ON p.id = i.palet_id WHERE i.comanda_productie_id = ${CP2} ORDER BY p.cod`);
+  egal("400 kg cerute: ies paleții întregi rămași (300 + 150), legați de comandă", [scosi.map((p) => p.cod), scosi.every((p) => p.data_iesire), /ok=/.test(unde(r)) && /etichete=\d/.test(unde(r))], [["DPT-B", "RT-DPT-A-1"], true, true]);
+  x = (await DP.lista()).comenzi.find((c) => Number(c.cp.id) === CP2);
+  egal("pe comandă: dat 450, nimic de dat, nimic de recomandat", [x.materii[0].dat, x.materii[0].ramas, x.materii[0].recomandare.paleti.length], [450, 0, 0]);
+  r = await cer("post", "/depozit/de-livrat/scoate-productie", DEP, { body: { comanda_productie_id: String(CP2) } });
+  bine("a doua apăsare nu mai scoate nimic", /eroare=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM ct_iesiri WHERE comanda_productie_id = ${CP2}`)) === 2);
 
   console.log("\n── Mesaje între colegi ─────────────────────────────────────");
   r = await cer("get", "/notificari/mesaj", COLEG, { query: {} });
