@@ -224,7 +224,8 @@ function register(router) {
                  <li${s.fara_valoare ? ' style="color:#b3261e"' : ""}>${s.fara_valoare || 0} fără valoare — rămân de rezolvat (paleți fără preț, cost necalculat); nu se trimit până n-au valoare</li>
                  <li${s.de_lamurit ? ' style="color:#b3261e"' : ""}>${s.de_lamurit || 0} cu un cont „de lămurit” (473) — rămân de rezolvat; pleacă după ce li se pune contul</li>
                  <li>${s.trimise_neschimbate || 0} trimise deja și neschimbate — se ignoră</li>
-                 <li>${s.operatiune_nebifata || 0} din operațiuni care nu se trimit (facturile emise și cele de la furnizori ajung singure în Conta din SmartBill Facturare)</li>
+                 <li>Facturile emise și cele de la furnizori pleacă și ele de aici, fiecare cu nota ei: nu se mai urcă în Conta din SmartBill Facturare, ca să nu ajungă de două ori.</li>${s.operatiune_nebifata ? `
+                 <li>${s.operatiune_nebifata} din operațiuni nebifate la această trimitere</li>` : ""}
                </ul>
                <form method="post" action="${BAZA}/conta/porneste" class="inline-form" onsubmit="return confirm('${fost ? "Trimiți modificările" : "Trimiți notele"} în SmartBill Conta, pe ${esc(numeFirma)}, luna ${lunaRo(luna)}? Se scrie doar în luna asta și doar dacă e deschisă în Conta.')">
                  <input type="hidden" name="firma" value="${firma}"><input type="hidden" name="luna" value="${luna}"><input type="hidden" name="inapoi" value="${esc(coada)}">
