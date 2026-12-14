@@ -214,6 +214,34 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   await NC.genereaza();
   egal("regula schimbată de financiar, cu analitice: nota propusă o urmează", scurt(nota("iesire", ies, "consum")), ["601.01", "301.02", 3000, "propusa"]);
 
+  console.log("\n── Reguli adăugate și șterse ───────────────────────────────");
+  const cateInCurs = () => Number(unul(`SELECT COUNT(*) FROM note_contabile WHERE sursa_tip = 'iesire' AND sursa_id = ${ies} AND rol = 'in_curs'`));
+  r = await cer("post", "/financiar/note-contabile/reguli/sterge", AGENT, { body: { cheie: "productie_in_curs:materie" } });
+  egal("un agent nu șterge reguli", [(await NC.reguli()).some((x) => x.cheie === "productie_in_curs:materie"), cateInCurs()], [true, 1]);
+  r = await cer("post", "/financiar/note-contabile/reguli/sterge", FIN, { body: { cheie: "productie_in_curs:materie" } });
+  egal("regula ștearsă iese din tabel, trece la „șterse”, iar nota ei propusă dispare pe loc", [/ok=/.test(unde(r)), (await NC.reguli()).some((x) => x.cheie === "productie_in_curs:materie"), (await NC.reguliSterse()).map((x) => x.cheie), cateInCurs()], [true, false, ["productie_in_curs:materie"], 0]);
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { reguli: "1" } });
+  bine("pagina are „Șterge” pe fiecare regulă, formularul „+ Regulă nouă” și lista celor șterse, cu „pune înapoi”", r.corp.includes('data-sterge-regula="consum_intern:marfuri"') && r.corp.includes("data-adauga-regula") && r.corp.includes("data-reguli-sterse") && r.corp.includes("pune înapoi"));
+  r = await cer("post", "/financiar/note-contabile/reguli/adauga", FIN, { body: { operatiune: "consum_intern", fel: "materie", cont_debit: "601", cont_credit: "301" } });
+  bine("o regulă care există deja nu se adaugă a doua oară", /eroare=/.test(unde(r)) && /exist/.test(decodeURIComponent(unde(r))), unde(r));
+  r = await cer("post", "/financiar/note-contabile/reguli/adauga", FIN, { body: { operatiune: "productie_in_curs", fel: "materie", cont_debit: "332", cont_credit: "711" } });
+  egal("regula ștearsă, adăugată din nou cu alte conturi: nota reapare pe conturile noi", [/ok=/.test(unde(r)), scurt(nota("iesire", ies, "in_curs")).slice(0, 2), (await NC.reguliSterse()).length], [true, ["332", "711"], 0]);
+  await cer("post", "/financiar/note-contabile/reguli", FIN, { body: { cheie: "productie_in_curs:materie", cont_debit: "331", cont_credit: "711" } });
+  await NC.genereaza();
+  egal("…și înapoi pe conturile din oficiu", scurt(nota("iesire", ies, "in_curs")).slice(0, 2), ["331", "711"]);
+  pal("NCT-S", MP, 4, 25, "produse intermediare", R2);
+  await NC.genereaza();
+  egal("din oficiu, semifabricatele cumpărate intră la recepție ca materie primă", [Number(nota("receptie", R2, "stoc:materie").suma), nota("receptie", R2, "stoc:intermediare")], [1600, undefined]);
+  r = await cer("post", "/financiar/note-contabile/reguli/adauga", FIN, { body: { operatiune: "receptie_fara_factura", fel: "intermediare", cont_debit: "341", cont_credit: "408" } });
+  egal("regulă NOUĂ (recepție, factura nesosită / semifabricate): își face nota ei, 341 = 408", [(await NC.reguli()).find((x) => x.cheie === "receptie_fara_factura:intermediare").adaugata, scurt(nota("receptie", R2, "stoc:intermediare")), Number(nota("receptie", R2, "stoc:materie").suma)], [true, ["341", "408", 100, "propusa"], 1500]);
+  r = await cer("post", "/financiar/note-contabile/reguli/sterge", FIN, { body: { cheie: "receptie_fara_factura:intermediare" } });
+  egal("regula adăugată, ștearsă: dispare de tot, iar semifabricatele se întorc la materie primă", [(await NC.reguli()).some((x) => x.cheie === "receptie_fara_factura:intermediare"), (await NC.reguliSterse()).length, nota("receptie", R2, "stoc:intermediare"), Number(nota("receptie", R2, "stoc:materie").suma)], [false, 0, undefined, 1600]);
+  r = await cer("post", "/financiar/note-contabile/reguli/sterge", FIN, { body: { cheie: "inchidere_in_curs:finite" } });
+  r = await cer("post", "/financiar/note-contabile/reguli/repune", FIN, { body: { cheie: "inchidere_in_curs:finite" } });
+  egal("„pune înapoi” readuce regula din oficiu și nota ei", [(await NC.reguli()).find((x) => x.cheie === "inchidere_in_curs:finite").debit, scurt(nota("receptie", R3, "inchidere:finite")).slice(0, 2)], ["711", ["711", "331"]]);
+  q(`DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE cod = 'NCT-S')`); q(`DELETE FROM ct_paleti WHERE cod = 'NCT-S'`);
+  await NC.genereaza();
+
   console.log("\n── Modificarea de către om ─────────────────────────────────");
   n = Number(unul(`SELECT id FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R2} AND rol = 'stoc:materie'`));
   r = await cer("post", `/financiar/note-contabile/${n}`, AGENT, { body: { cont_debit: "371", cont_credit: "401", suma: "1" } });
@@ -326,6 +354,9 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   bine("notele celeilalte firme nu apar acolo", !r.corp.includes("REC-NC-3"));
   r = await cer("get", "/financiar/note-contabile/export.csv", FIN, { query: { firma: String(F1), de: "2031-01-01", la: "2031-12-31" } });
   bine("exportul CSV dă aceleași note, cu conturile", r.cod === 200 && String(r.corp).includes("Cont debit;Cont credit") && String(r.corp).includes(";345;711;3150,00;"), String(r.corp).slice(0, 200));
+  r = await cer("get", "/financiar/note-contabile/export.xlsx", FIN, { query: { firma: String(F1), de: "2031-01-01", la: "2031-12-31" } });
+  bine("exportul Excel e un .xlsx adevărat (ZIP), cu antet de descărcare", r.cod === 200 && Buffer.isBuffer(r.corp) && r.corp.slice(0, 2).toString() === "PK" && r.corp.length > 2000 && /note-contabile-2031-01-01-2031-12-31/.test(JSON.stringify(r.antet)), r.cod + " " + JSON.stringify(r.antet).slice(0, 200));
+  bine("agentul nu-l poate descărca", (await cer("get", "/financiar/note-contabile/export.xlsx", AGENT, { query: {} })).cod === 302);
   r = await cer("post", "/financiar/note-contabile/noua", FIN, { body: { data: "2031-03-31", firma_id: String(F1), document: "NC-TEST 1", cont_debit: "6811", cont_credit: "2813", suma: "250", explicatie: "Nc amortizare" } });
   egal("nota scrisă de mână intră ca atare și nu e atinsă de generare", [/ok=/.test(unde(r)), (await NC.genereaza(), q(`SELECT cont_debit, cont_credit, suma, stare, sursa_tip FROM note_contabile WHERE document = 'NC-TEST 1'`).map((x) => [x.cont_debit, x.cont_credit, Number(x.suma), x.stare, x.sursa_tip]))], [true, [["6811", "2813", 250, "modificata", "manual"]]]);
 
