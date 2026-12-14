@@ -273,6 +273,31 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   bine("în listă, sub document, apare factura legată", r.corp.includes("data-factura-asociata") && r.corp.includes("factura FZ 3003"));
   egal("căutarea găsește factura după număr, chiar scris legat", (await NC.facturiDeAsociat({ cauta: "FZ3003" })).some((x) => Number(x.id) === FB) || (await NC.facturiDeAsociat({ cauta: "3003" })).some((x) => Number(x.id) === FB), true);
 
+  console.log("\n── Legarea de factură schimbă nota ─────────────────────────");
+  const stareaNotei = (id) => { const x = q(`SELECT operatiune, cont_debit, cont_credit, partener_id, firma_id, stare, factura_id, explicatie FROM note_contabile WHERE id = ${id}`)[0]; return x; };
+  egal("consum intern legat de o factură de FURNIZOR rămâne consum intern", stareaNotei(N2).operatiune, "consum_intern");
+  r = await cer("post", `/financiar/note-contabile/${N2}`, FIN, { body: { cont_debit: "6028", cont_credit: "3028", suma: "1200", factura: String(FV) } });
+  let sn = stareaNotei(N2);
+  egal("consum intern legat de o factură EMISĂ devine descărcare de gestiune la vânzare: 607 = 3028, pe clientul facturii", [sn.operatiune, sn.cont_debit, sn.cont_credit, Number(sn.partener_id), Number(sn.firma_id), Number(sn.factura_id)], ["descarcare_vanzare", "607", "3028", CL, F1, FV]);
+  bine("mesajul spune că nota s-a schimbat, iar explicația numește factura și clientul", /schimbat/.test(decodeURIComponent(unde(r))) && /Descărcare de gestiune la vânzare, factura NCF/.test(sn.explicatie), unde(r) + " | " + sn.explicatie);
+  await NC.genereaza();
+  egal("generarea nu o întoarce la consum intern cât timp e legată", stareaNotei(N2).operatiune, "descarcare_vanzare");
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F1), de: "2031-01-01", la: "2031-12-31", operatiune: "descarcare_vanzare" } });
+  bine("filtrul de operațiune o găsește la „Descărcare de gestiune la vânzare”", r.cod === 200 && r.corp.includes("Descărcare de gestiune la vânzare"));
+  await cer("post", `/financiar/note-contabile/${N2}`, FIN, { body: { cont_debit: "607", cont_credit: "3028", suma: "1200", factura: "" } });
+  egal("legătura desfăcută: nota redevine propunere", [stareaNotei(N2).stare, stareaNotei(N2).factura_id], ["propusa", null]);
+  await NC.genereaza();
+  sn = stareaNotei(N2);
+  egal("…și la următoarea generare e iar consum intern, 6028 = 3028", [sn.operatiune, sn.cont_debit, sn.cont_credit], ["consum_intern", "6028", "3028"]);
+  const NR = idNota("receptie", R2, "stoc:materie");
+  r = await cer("post", `/financiar/note-contabile/${NR}`, FIN, { body: { cont_debit: "301", cont_credit: "408", suma: "1500", factura: String(FB) } });
+  sn = stareaNotei(NR);
+  bine("recepția „factura nesosită” legată de factura furnizorului trece de pe 408 pe 401", sn.operatiune === "receptie" && sn.cont_debit === "301" && /^401/.test(sn.cont_credit) && Number(sn.partener_id) === FZ, JSON.stringify(sn));
+  await cer("post", `/financiar/note-contabile/${NR}/propunere`, FIN, { body: {} });
+  await NC.genereaza();
+  sn = stareaNotei(NR);
+  egal("„Înapoi la propunere” desface și factura; nota e iar pe 408", [sn.operatiune, sn.cont_credit.slice(0, 3), sn.factura_id], ["receptie_fara_factura", "408", null]);
+
   console.log("\n── Filtrul de firmă și perioada ────────────────────────────");
   const f0 = await FF.citeste({}, "2031-06-15");
   egal("din oficiu: cumulat, anul curent întreg", [f0.firma, f0.de, f0.la, f0.implicit], [0, "2031-01-01", "2031-12-31", true]);
