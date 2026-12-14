@@ -122,6 +122,7 @@ function curata() {
     q(`DELETE FROM ct_paleti WHERE id IN (${L})`);
   }
   q(`DELETE FROM note_reguli WHERE modificat_de = 'Nc Stefania'`);
+  q(`DELETE FROM conta_conturi WHERE firma_cif IN ('98661','98662')`);
   q(`DELETE FROM note_contabile WHERE firma_id IN (${F1},${F2})`);
   q(`DELETE FROM facturi WHERE id = ${FACT}`);
   q(`DELETE FROM receptii WHERE id IN (${R1},${R2},${R3})`);
@@ -162,6 +163,13 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   egal("recepție fără factură găsită: 301 = 408, pe firma implicită", [scurt(nota("receptie", R2, "stoc:materie")), nota("receptie", R2, "stoc:materie").operatiune, Number(nota("receptie", R2, "stoc:materie").firma_id)], [["301", "408", 1500, "propusa"], "receptie_fara_factura", F1]);
   r = await NC.genereaza();
   egal("a doua generare nu dublează și nu schimbă nimic", [r.noi, r.actualizate], [0, 0]);
+
+  console.log("\n── Analiticul furnizorului din SmartBill Conta ─────────────");
+  q(`INSERT INTO conta_conturi (firma_cif, simbol, denumire, sintetic, partener_cif, adus_la) VALUES ('98662', '401.00777', 'Nc Furnizor SA', 0, '98611', '2031-03-01 00:00:00'), ('98662', '401', 'Furnizori', 1, NULL, '2031-03-01 00:00:00')`);
+  r = await NC.genereaza();
+  egal("recepția ia analiticul furnizorului din planul firmei ei (după CUI): 301 = 401.00777", [scurt(nota("receptie", R1, "stoc:materie")), scurt(nota("receptie", R1, "stoc:consumabile"))[1]], [["301", "401.00777", 5000, "propusa"], "401.00777"]);
+  const fara = q(`SELECT cont_credit, explicatie FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R2} AND rol = 'stoc:materie'`)[0];
+  bine("pe firma unde furnizorul n-are analitic rămâne sinteticul, iar nota o spune — ERP-ul nu inventează analitice", fara.cont_credit === "408" && /n-are analitic/.test(fara.explicatie), JSON.stringify(fara));
 
   console.log("\n── Materia dată în producție și restul întors ──────────────");
   await cer("post", "/stocuri/ct-park/iesire", DEP, { body: { paleti: [String(A)], destinatie: "productie", comanda_productie_id: String(CP) } });
