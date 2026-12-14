@@ -4314,33 +4314,42 @@ function register(router) {
   // ---- Comercial: comenzile mici pe clienți (lib/raport-comenzi-mici.js; Vali, 14.12.2026) ----
   const filtruComenziMici = (ctx) => {
     const RCM = require("../lib/raport-comenzi-mici");
-    return { RCM, an: RCM.anul(ctx.query || {}), firma: String((ctx.query || {}).firma || "").trim(), q: String((ctx.query || {}).q || "").trim().slice(0, 80) };
+    const lu = RCM.lunile(ctx.query || {});
+    return { RCM, an: RCM.anul(ctx.query || {}), firma: String((ctx.query || {}).firma || "").trim(), q: String((ctx.query || {}).q || "").trim().slice(0, 80), lunaDe: lu.de, lunaLa: lu.la };
   };
   router.get("/rapoarte/comenzi-mici.xlsx", async (ctx) => {
-    const { RCM, an, firma, q } = filtruComenziMici(ctx);
-    const r = await RCM.raport({ an, firma, q });
+    const { RCM, an, firma, q, lunaDe, lunaLa } = filtruComenziMici(ctx);
+    const r = await RCM.raport({ an, firma, q, lunaDe, lunaLa });
     const XLS = require("../lib/export-xlsx");
     const buf = XLS.carte(RCM.foi(r, { firma, q, cine: (ctx.user && (ctx.user.nume || ctx.user.email)) || "" }));
-    send(ctx.res, 200, buf, XLS.antete(`comenzi-mici-pe-clienti-${an}`, buf.length));
+    const doi = (n) => String(n).padStart(2, "0");
+    send(ctx.res, 200, buf, XLS.antete(`comenzi-mici-pe-clienti-${an}${lunaDe === 1 && lunaLa === 12 ? "" : lunaDe === lunaLa ? "-" + doi(lunaDe) : "-" + doi(lunaDe) + "-" + doi(lunaLa)}`, buf.length));
   });
   router.get("/rapoarte/comenzi-mici", async (ctx) => {
-    const { RCM, an, firma, q } = filtruComenziMici(ctx);
-    const r = await RCM.raport({ an, firma, q });
+    const { RCM, an, firma, q, lunaDe, lunaLa } = filtruComenziMici(ctx);
+    const r = await RCM.raport({ an, firma, q, lunaDe, lunaLa });
     const acum = Number(azi().slice(0, 4));
-    const coada = `an=${an}${firma ? "&firma=" + encodeURIComponent(firma) : ""}${q ? "&q=" + encodeURIComponent(q) : ""}`;
+    const totAnul = lunaDe === 1 && lunaLa === 12;
+    const coada = `an=${an}${totAnul ? "" : "&luna_de=" + lunaDe + "&luna_la=" + lunaLa}${firma ? "&firma=" + encodeURIComponent(firma) : ""}${q ? "&q=" + encodeURIComponent(q) : ""}`;
+    const lunaAzi = Number(azi().slice(5, 7));
+    const optLuni = (aleasa) => RCM.LUNI.map((n, i) => `<option value="${i + 1}"${i + 1 === aleasa ? " selected" : ""}>${n}</option>`).join("");
+    const baza = `an=${an}${firma ? "&firma=" + encodeURIComponent(firma) : ""}${q ? "&q=" + encodeURIComponent(q) : ""}`;
     const continut = `
-      <h1>Comenzi mici pe clienți — ${an}</h1>
+      <h1>Comenzi mici pe clienți — ${totAnul ? an : (lunaDe === lunaLa ? RCM.LUNI[lunaDe - 1] : RCM.LUNI[lunaDe - 1] + " – " + RCM.LUNI[lunaLa - 1]) + " " + an}</h1>
       <p style="max-width:900px;color:var(--text-muted);font-size:13px">O comandă = o factură de vânzare, la valoarea ei fără TVA (comenzile de client există în ERP abia din noiembrie 2026, deci pe tot anul se numără facturile).
         „Sub 1.000” le cuprinde și pe cele sub 500. Nu intră facturile anulate, ciornele, facturile dintre firmele grupului și ${r.scoase} stornări sau facturi fără valoare.</p>
       <form method="get" action="/rapoarte/comenzi-mici" class="filtre" data-filtru-comenzi-mici style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center">
         <label>Anul <select name="an">${[...new Set([an, acum, acum - 1, acum - 2])].sort((x, y) => y - x).map((a) => `<option value="${a}"${a === an ? " selected" : ""}>${a}</option>`).join("")}</select></label>
+        <label>din luna <select name="luna_de" data-luna-de>${optLuni(lunaDe)}</select></label>
+        <label>până în luna <select name="luna_la" data-luna-la>${optLuni(lunaLa)}</select></label>
         <label>Firma <select name="firma"><option value="">toate</option>${r.firme.map((f) => `<option value="${esc(f)}"${f === firma ? " selected" : ""}>${esc(f)}</option>`).join("")}</select></label>
         <label>Client <input name="q" value="${esc(q)}" placeholder="nume sau CUI" style="min-width:200px"></label>
         <button class="btn secondary" type="submit">Arată</button>
         <a class="btn" href="/rapoarte/comenzi-mici.xlsx?${coada}" data-export-comenzi-mici>Descarcă Excel</a>
+        <span style="font-size:13px"><a href="/rapoarte/comenzi-mici?${baza}">tot anul</a> · <a href="/rapoarte/comenzi-mici?${baza}&luna_de=${lunaAzi}&luna_la=${lunaAzi}">luna în curs</a> · <a href="/rapoarte/comenzi-mici?${baza}&luna_de=${Math.max(1, lunaAzi - 1)}&luna_la=${Math.max(1, lunaAzi - 1)}">luna trecută</a></span>
       </form>
       <div class="cards" data-total-comenzi-mici>
-        <div class="card"><div class="label">Comenzi în ${an}</div><div class="value">${r.total.nr}</div><div style="font-size:12px">${money(r.total.val)} fără TVA · ${r.total.clienti} clienți</div></div>
+        <div class="card"><div class="label">Comenzi ${totAnul ? "în " + an : "în lunile alese"}</div><div class="value">${r.total.nr}</div><div style="font-size:12px">${money(r.total.val)} fără TVA · ${r.total.clienti} clienți</div></div>
         <div class="card"><div class="label">Sub 1.000 lei</div><div class="value">${r.total.s1000nr}</div><div style="font-size:12px">${money(r.total.s1000val)} · ${r.total.nr ? Math.round((r.total.s1000nr / r.total.nr) * 100) : 0}% din comenzi · ${r.total.clientiCuMici} clienți</div></div>
         <div class="card"><div class="label">Sub 500 lei</div><div class="value">${r.total.s500nr}</div><div style="font-size:12px">${money(r.total.s500val)} · ${r.total.nr ? Math.round((r.total.s500nr / r.total.nr) * 100) : 0}% din comenzi</div></div>
       </div>
