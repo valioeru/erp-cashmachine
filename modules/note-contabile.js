@@ -89,7 +89,7 @@ function register(router) {
               ["Data", "Document", "Operațiune", "Explicație", "Debit", "Credit", "Sumă", "Firma", "Stare", ""],
               note.map((n) => [
                 dataRo(n.data),
-                esc(n.document || "—"),
+                esc(n.document || "—") + (n.factura_id ? `<div style="font-size:11.5px" data-factura-asociata><a href="/facturi/${n.factura_id}">factura ${esc(n.factura_asociata || "#" + n.factura_id)}</a></div>` : ""),
                 esc(NC.OPERATIUNI[n.operatiune] || n.operatiune),
                 `<span style="font-size:12.5px">${esc(n.explicatie || "")}</span>`,
                 `<b>${esc(n.cont_debit)}</b>`,
@@ -137,6 +137,21 @@ function register(router) {
 
   const formular = async (ctx, n, titlu, actiune, inapoi) => {
     const firme = await FF.firme();
+    // Factura asociată (Vali, 14.12.2026): o factură poate ține mai multe note; din valoarea ei se scade ce s-a asociat.
+    const optF = (x) => `#${x.id} · ${x.document} · ${x.partener} · ${x.directie === "achizitie" ? "furnizor" : "emisă"} ${dataRo(x.data)} · fără TVA ${money(x.net)} · rămas ${money(x.rest)}`;
+    const asociata = n.id && n.factura_id ? await NC.facturaCuRest(n.factura_id) : null;
+    const cauta = String((ctx.query && ctx.query.cauta_factura) || "").trim();
+    const candidate = n.id ? await NC.facturiDeAsociat({ partenerId: n.partener_id, cauta }) : [];
+    const campFactura = `
+        <label class="field" data-camp-factura><span>Factura asociată</span>
+          <input name="factura" list="facturi-de-asociat" value="${asociata ? esc(optF(asociata)) : ""}" placeholder="scrie numărul facturii sau numele partenerului și alege din listă" autocomplete="off">
+          <datalist id="facturi-de-asociat">${candidate.map((x) => `<option value="${esc(optF(x))}"></option>`).join("")}</datalist>
+        </label>
+        <p class="explic" style="font-size:12px;margin-top:-6px">O factură poate fi legată de mai multe note; din valoarea ei fără TVA se scade suma fiecărei note legate. Lasă gol ca să desfaci legătura.
+          ${asociata ? `<br><b>${esc(asociata.document)}</b> · ${esc(asociata.partener)}: fără TVA ${money(asociata.net)}, asociat ${money(asociata.asociat)}, <b${asociata.rest < -0.005 ? ' style="color:var(--danger)"' : ""}>rămas ${money(asociata.rest)}</b> · <a href="/facturi/${asociata.id}">deschide factura</a>` : ""}
+          ${candidate.length ? "" : "<br>Nicio factură găsită."}
+          <br>Nu găsești factura în listă? Caut-o cu căsuța de sub formular.
+        </p>`;
     return layout({
       user: ctx.user,
       title: titlu,
@@ -156,12 +171,18 @@ function register(router) {
         <label class="field"><span>Cont credit</span><input name="cont_credit" value="${esc(n.cont_credit || "")}" list="conturi-plan" required></label>
         <label class="field"><span>Suma (lei)</span><input name="suma" inputmode="decimal" value="${n.suma != null ? String(n.suma).replace(".", ",") : ""}" required></label>
         <label class="field"><span>Explicație</span><textarea name="explicatie" rows="3" maxlength="500">${esc(n.explicatie || "")}</textarea></label>
+        ${n.id ? campFactura : ""}
         <div class="form-actions">
           <button class="btn" type="submit" data-salveaza-nota>Salvează modificarea</button>
           <button class="btn secondary" type="submit" name="valideaza" value="1" data-valideaza-nota>Salvează și validează</button>
           <a class="btn secondary" href="${BAZA}?${esc(inapoi)}">Renunță</a>
         </div>
       </form>
+      ${n.id ? `<form method="get" action="${BAZA}/${n.id}" class="filtre" style="margin-top:10px;max-width:720px" data-cauta-factura>
+        ${["firma", "de", "la", "operatiune", "stare"].filter((k) => ctx.query && ctx.query[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(ctx.query[k])}">`).join("")}
+        <input name="cauta_factura" value="${esc(cauta)}" placeholder="caută o factură: număr sau partener" style="min-width:280px">
+        <button class="btn secondary small" type="submit">Caută facturi</button>
+      </form>` : ""}
       ${n.id && n.sursa_tip !== "manual" && n.stare !== "propusa" ? `<form method="post" action="${BAZA}/${n.id}/propunere" class="inline-form" style="margin-top:10px"><input type="hidden" name="inapoi" value="${esc(inapoi)}"><button class="link-btn" type="submit">Întoarce nota la propunerea ERP-ului</button></form>` : ""}`,
     });
   };
@@ -237,7 +258,8 @@ function register(router) {
     const inapoi = inapoiBun(b.inapoi);
     const r = await NC.modifica(ctx.params.id, b, ctx.user);
     if (!r.ok) return redirect(ctx.res, `${BAZA}/${parseInt(ctx.params.id, 10) || 0}?${inapoi}&eroare=${encodeURIComponent(r.eroare)}`);
-    redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent(b.valideaza === "1" ? "Nota a fost validată." : "Nota a fost modificată.")}`);
+    const despreFactura = r.factura ? ` Legată de factura ${r.factura.document}: rămas de asociat ${money(r.factura.rest)}${r.depasit ? " — ATENȚIE, notele legate depășesc valoarea facturii cu " + money(r.depasit) : ""}.` : "";
+    redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent((b.valideaza === "1" ? "Nota a fost validată." : "Nota a fost modificată.") + despreFactura)}`);
   });
 
   router.post(BAZA + "/:id/propunere", async (ctx) => {
