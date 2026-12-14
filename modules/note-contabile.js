@@ -66,6 +66,11 @@ function register(router) {
         </div>
       </div>
       ${FF.html(BAZA, f, {}, inPlus)}
+      <form method="post" action="${BAZA}/actualizeaza" class="inline-form" style="margin:6px 0 10px">
+        <input type="hidden" name="inapoi" value="${esc(coada)}">
+        <button class="btn" type="submit" data-actualizeaza-note>⟳ Actualizează tot</button>
+        <span style="font-size:12px;color:var(--text-muted)">Aduce din SmartBill Conta planul de conturi la zi, reia învățarea conturilor și reface notele propuse din tot ce e nou în ERP (facturi, recepții, producție, consum). Notele modificate sau validate rămân neatinse.</span>
+      </form>
       <div class="cards">
         <div class="card"><div class="label">Note în perioadă · ${esc(f.firmaNume)}</div><div class="value" data-cate-note>${rez.note}</div><div style="font-size:12px">${dataRo(f.de)} – ${dataRo(f.la)}</div></div>
         <div class="card"><div class="label">Valoare totală</div><div class="value">${money(total)}</div></div>
@@ -180,6 +185,27 @@ function register(router) {
       .prepare("INSERT INTO note_contabile (firma_id, data, operatiune, sursa_tip, sursa_id, rol, document, cont_debit, cont_credit, suma, explicatie, stare, generat_la, modificat_de, modificat_la) VALUES (?, ?, 'manual', 'manual', 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(Number(b.firma_id) || null, b.data, String(b.document || "").trim().slice(0, 120) || null, String(b.cont_debit).trim(), String(b.cont_credit).trim(), Math.round(suma * 100) / 100, String(b.explicatie || "").trim().slice(0, 500) || null, b.valideaza === "1" ? "validata" : "modificata", new Date().toISOString().slice(0, 19).replace("T", " "), ctx.user.nume, new Date().toISOString().slice(0, 19).replace("T", " "));
     redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent("Nota a fost adăugată.")}`);
+  });
+
+  // „Actualizează tot" (Vali, 14.12.2026): planul din Conta adus acum, învățarea reluată în fundal, notele refăcute.
+  router.post(BAZA + "/actualizeaza", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const SC = require("../lib/smartbill-conta");
+    const inapoi = /^[a-z_]+=[^<>"']*$/i.test(String((ctx.body || {}).inapoi || "")) ? String(ctx.body.inapoi) : "";
+    const bucati = [];
+    const planuri = await SC.aducePlanurile(0).catch((e) => [{ firma: "SmartBill Conta", adus: false, motiv: e.message }]);
+    const aduse = planuri.filter((x) => x.adus);
+    bucati.push(aduse.length ? `plan de conturi adus pentru ${aduse.length} ${aduse.length === 1 ? "firmă" : "firme"} (${aduse.reduce((t, x) => t + (x.conturi || 0), 0)} conturi)` : "planul de conturi nu s-a putut aduce" + (planuri[0] && planuri[0].motiv ? ": " + planuri[0].motiv : ""));
+    const inv = SC.invataInFundal(3);
+    bucati.push(inv.pornit ? "învățarea conturilor din ultimele 3 luni a pornit în fundal (câteva minute)" : "învățarea conturilor rula deja");
+    try {
+      const g = await NC.genereaza();
+      bucati.push(`note: ${g.noi} noi, ${g.actualizate} recalculate, ${g.sterse || 0} scoase, ${g.neatinse} ținute de om`);
+    } catch (e) {
+      return redirect(ctx.res, `${BAZA}?${inapoi}&eroare=${encodeURIComponent("Notele n-au putut fi refăcute: " + e.message)}`);
+    }
+    redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent("Actualizat: " + bucati.join("; ") + ".")}`);
   });
 
   router.post(BAZA + "/invata", async (ctx) => {
