@@ -180,6 +180,23 @@ const linia = (id) => { const x = q(`SELECT pret_unitar, pret_sursa FROM ct_pale
   egal("a doua oară nu mai are ce scrie din test", (await PC.propune({})).deScris.filter((x) => x.produs_id >= 99911 && x.produs_id <= 99919).length, 0);
   bine("aceeași unitate scrisă altfel", PC.aceeasiUm("Buc.", "bucăți") && PC.aceeasiUm("role", "rola") && !PC.aceeasiUm("kg", "rola") && PC.aceeasiUm("", "kg"));
 
+  console.log("\n── Ca la marjă: prețul de vânzare × rata de cost ───────────");
+  q(`UPDATE produse SET pret_vanzare = 10, cost_rata = 0.62 WHERE id = ${P(6)}`);
+  await PC.completeaza({});
+  egal("fără niciun preț știut, dar cu rată de cost din contabilitate: 62% din prețul de vânzare", [linia(a6)[0], /^estimat: rata de cost a produsului din contabilitate, 62% din prețul de vânzare de 10 lei$/.test(linia(a6)[1])], [6.2, true]);
+  q(`UPDATE ct_palet_linii SET pret_unitar = NULL, pret_sursa = NULL WHERE palet_id = ${a6}`); q(`UPDATE ct_paleti SET pret_unitar = NULL, pret_sursa = NULL WHERE id = ${a6}`);
+  q(`UPDATE produse SET cost_rata = NULL WHERE id = ${P(6)}`);
+  const rataVeche = unul(`SELECT valoare FROM setari_app WHERE cheie = 'cost_rata_firma'`);
+  q(`DELETE FROM setari_app WHERE cheie = 'cost_rata_firma'`); q(`INSERT INTO setari_app (cheie, valoare) VALUES ('cost_rata_firma', '0.7')`);
+  require(path.join(RAD, "lib", "cost.js")).uitaRata();
+  await PC.completeaza({});
+  egal("fără rata produsului: rata firmei (70%)", [linia(a6)[0], /^estimat: rata de cost a firmei, 70% din prețul de vânzare de 10 lei$/.test(linia(a6)[1])], [7, true]);
+  egal("paletul pe altă unitate decât produsul rămâne tot fără preț (prețul de vânzare e pe kg, paletul în role)", linia(a5), [null, null]);
+  q(`DELETE FROM setari_app WHERE cheie = 'cost_rata_firma'`); if (rataVeche) q(`INSERT INTO setari_app (cheie, valoare) VALUES ('cost_rata_firma', ${lit(rataVeche)})`);
+  require(path.join(RAD, "lib", "cost.js")).uitaRata();
+  q(`UPDATE ct_palet_linii SET pret_unitar = NULL, pret_sursa = NULL WHERE palet_id = ${a6}`); q(`UPDATE ct_paleti SET pret_unitar = NULL, pret_sursa = NULL WHERE id = ${a6}`);
+  q(`UPDATE produse SET pret_vanzare = NULL WHERE id = ${P(6)}`);
+
   console.log("\n── Pagina paleților fără preț ──────────────────────────────");
   let p = await cer("get", "/stocuri/ct-park/paleti", DEP, { query: { fara_pret: "1" } });
   bine("are butonul „Completează prețurile” și lista „de pus de mână”, cu motivul", p.cod === 200 && p.corp.includes("data-completeaza-preturi") && p.corp.includes("data-preturi-de-mana") && p.corp.includes("Pc Marfă pe altă unitate"), p.cod);
