@@ -14,7 +14,11 @@ const STARI = { propusa: '<span class="badge gri">propusă</span>', modificata: 
 const BAZA = "/financiar/note-contabile";
 
 async function conturiCunoscute() {
-  const r = await db.prepare("SELECT simbol, denumire FROM plan_conturi WHERE COALESCE(activ, 1) = 1 ORDER BY simbol").all().catch(() => []);
+  // Întâi conturile din SmartBill Conta (fără analiticele pe parteneri, care sunt mii), apoi planul general.
+  const conta = await db.prepare("SELECT DISTINCT simbol, denumire FROM conta_conturi WHERE partener_cif IS NULL ORDER BY simbol LIMIT 1500").all().catch(() => []);
+  const plan = await db.prepare("SELECT simbol, denumire FROM plan_conturi WHERE COALESCE(activ, 1) = 1 ORDER BY simbol").all().catch(() => []);
+  const vazute = new Set(conta.map((c) => c.simbol));
+  const r = conta.concat(plan.filter((c) => !vazute.has(c.simbol)));
   return `<datalist id="conturi-plan">${r.map((c) => `<option value="${esc(c.simbol)}">${esc(c.denumire)}</option>`).join("")}</datalist>`;
 }
 
@@ -22,6 +26,8 @@ function register(router) {
   router.get("/financiar/note-contabile", async (ctx) => {
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const q = ctx.query || {};
+    // Planul de conturi din SmartBill Conta (analiticele furnizorilor) se reîmprospătează cel mult o dată pe zi.
+    await require("../lib/smartbill-conta").aducePlanurile(24).catch((e) => console.error("[note-contabile] planul din Conta:", e.message));
     // Propunerile se aduc la zi la fiecare deschidere; ce a modificat omul rămâne neatins.
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
     const f = await FF.citeste(q);
