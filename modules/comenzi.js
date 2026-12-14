@@ -2231,6 +2231,12 @@ function register(router) {
          <button class="btn small" type="submit">${esc(etichetaButon)}</button>
        </form>`;
 
+    // Ce lipsește e deja comandat la un furnizor? (Vali, 14.12.2026)
+    const CF = require("../lib/comandat-furnizor");
+    const lipsesc = linii.filter((l) => { const st = stocPeLinie.get(Number(l.id)); return st && st.ramas > 0.0001 && st.lipsa > 0.0001 && l.produs_id; }).map((l) => l.produs_id);
+    const comandatLaFurnizor = lipsesc.length ? await CF.pentru(lipsesc, { comandaId: comanda.id }).catch((e) => { console.error("[comenzi] comandat la furnizor:", e.message); return new Map(); }) : new Map();
+    const veziProcurement = !!(ctx.user && require("../lib/auth").poateAccesa(ctx.user, "/procurement/comenzi"));
+
     const body = `
       ${baraStatus(comanda, { cuProductie: productie.length > 0 || aprovizionari.some((a) => a.sursa === "productie") })}
       ${CST.banner(comanda)}
@@ -2297,7 +2303,7 @@ function register(router) {
 
       ${mesajStatusLinii}
       ${table(
-        ["Produs", "Cantitate", "UM", "Preț unitar", "Subtotal", "În stoc acum"].concat(peProduse ? ["Status"] : []),
+        ["Produs", "Cantitate", "UM", "Preț unitar", "Subtotal", "În stoc acum", "Comandat la furnizor"].concat(peProduse ? ["Status"] : []),
         linii.map((l) => {
           const st = stocPeLinie.get(Number(l.id));
           const stocTxt = !st
@@ -2324,6 +2330,8 @@ function register(router) {
               (String(comanda.moneda || "RON") === "RON" && ML.nota(l) ? `<br><span class="mic" style="color:var(--text-muted)" data-pret-valuta>${esc(ML.nota(l))}</span>` : ""),
             sumaIn(l.cantitate * l.pret_unitar, comanda.moneda),
             stocTxt,
+            // Doar unde lipsește marfă: e comandat produsul sau materia lui, și când vine (lib/comandat-furnizor.js).
+            st && st.ramas > 0.0001 && st.lipsa > 0.0001 && l.produs_id ? `<span data-comandat-furnizor="${l.id}">${CF.celula(comandatLaFurnizor.get(Number(l.produs_id)), { cuLegatura: veziProcurement })}</span>` : "—",
           ].concat(
             peProduse
               ? [
