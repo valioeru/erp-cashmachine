@@ -198,6 +198,10 @@ async function sectiune(user, query) {
                   onsubmit="return confirm('Desfaci paletul ${esc(p.cod)}? Cantitatea lui se întoarce în lista de alocat.')">
               <button class="btn small secondary" type="submit">Renunță</button>
             </form>
+            <form method="post" action="/stocuri/ct-park/gata/palet/${p.id}/pe-stoc" class="inline-form" style="margin:0"
+                  onsubmit="return confirm('Paletul ${esc(p.cod)} rămâne pe stoc în depozit și nu mai pleacă? Îi dai apoi loc pe raft.')">
+              <button class="btn small secondary" type="submit" data-pe-stoc="${p.id}">Întoarce pe stoc</button>
+            </form>
           </div></td>
         <td><strong>${cant(p.cantitate)} ${esc(p.um)}</strong></td>
         <td style="white-space:normal">${
@@ -288,6 +292,7 @@ async function sectiune(user, query) {
       <p style="margin:0 0 8px;font-size:13px;color:var(--text-muted);max-width:900px">
         Paleții alocați la client sau în fulfillment, încă în depozit. „Scoate” deschide ieșirea din CT-Park cu paletul bifat
         (la client iese și avizul); „Renunță” desface paletul și îi întoarce cantitatea în lista de alocat.
+        „Întoarce pe stoc” păstrează paletul cu eticheta lui, dar nu-l mai trimite nicăieri: trece la paleții fără loc pe raft, de unde îi dai loc.
       </p>
       <div class="tabel-scroll"><table class="table">
         <thead><tr><th>Produs</th><th>Cantitate</th><th>Unde pleacă</th><th>Palet</th></tr></thead>
@@ -518,6 +523,12 @@ function register(router) {
   router.post("/stocuri/ct-park/gata/palet/:id/renunta", async (ctx) => {
     if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
     const x = await GP.renunta(ctx.params.id);
+    return inapoi(ctx, x.ok ? "gata_ok" : "gata_eroare", x.ok ? x.mesaj : x.eroare);
+  });
+
+  router.post("/stocuri/ct-park/gata/palet/:id/pe-stoc", async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
+    const x = await GP.peStoc(ctx.params.id, ctx.user);
     return inapoi(ctx, x.ok ? "gata_ok" : "gata_eroare", x.ok ? x.mesaj : x.eroare);
   });
 

@@ -2211,7 +2211,7 @@ function register(router) {
           : ""
       }
 
-      ${await FC.casetaProductie(c, { inapoi: `/productie/${c.id}`, poateScrie: poateAlegeFurnizor(ctx.user), eroareMaterie: ctx.query.eroare_materie })}
+      ${await FC.casetaProductie(c, { inapoi: `/productie/${c.id}`, poateScrie: poateAlegeFurnizor(ctx.user), eroareMaterie: ctx.query.eroare_materie, okMaterie: ctx.query.ok_materie })}
 
       ${blocFlux}
 
@@ -2458,7 +2458,8 @@ function register(router) {
     const ales = await FC.rezolvaMaterie(b);
     const r = await FC.adaugaMaterie(id, ales, ctx.user, b.cantitate);
     if (!r.gasita) return redirect(ctx.res, "/productie");
-    redirect(ctx.res, inapoi + (r.eroare ? "?eroare_materie=" + encodeURIComponent(r.eroare) : ""));
+    const okSupl = r.suplimentata ? `Cantitatea cerută din „${r.nume}” a crescut${r.inainte ? " de la " + r.inainte : ""} la ${r.cantitate}. Depozitul vede restul la „De dat în producție”.` : "";
+    redirect(ctx.res, inapoi + (r.eroare ? "?eroare_materie=" + encodeURIComponent(r.eroare) : okSupl ? "?ok_materie=" + encodeURIComponent(okSupl) : ""));
   });
   // Fluxul comenzii și utilajul fiecărei etape (lib/flux-etape.js).
   router.post("/productie/:id/flux", async (ctx) => {

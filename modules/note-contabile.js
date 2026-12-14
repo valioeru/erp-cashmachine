@@ -37,7 +37,7 @@ function register(router) {
     const f = await FF.citeste(q);
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
-    const AFISATE = 400;
+    const AFISATE = 3000;
     const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE });
     const rez = await NC.rezumat({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
     const total = rez.suma;
@@ -98,7 +98,8 @@ function register(router) {
                 esc(n.firma || "—"),
                 (STARI[n.stare] || esc(n.stare)) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
                 `<a class="btn small secondary" href="${BAZA}/${n.id}?${coada}" data-modifica-nota="${n.id}">Modifică</a>`,
-              ])
+              ]),
+              { filtre: "note-contabile" }
             )
           : ""
       }
