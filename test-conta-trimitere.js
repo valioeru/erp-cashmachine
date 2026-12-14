@@ -132,7 +132,7 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   const M1 = nota("CT-M1", "2031-03-09", "manual", "6811", "2813", 250, "validata");
   const M2 = nota("CT-M2", "2031-03-09", "manual", "6811", "2813", 250, "validata");
   nota("CT-Z", "2031-03-10", "consum_intern", "601", "301", 0, "validata", "iesire");
-  const N4 = nota("CT-N", "2031-03-11", "consum_productie", "601", "301", 80, "modificata", "iesire");
+  const N4 = nota("CT-N", "2031-03-11", "consum_productie", "473", "301", 80, "modificata", "iesire");
   nota("CT-F", "2031-03-12", "factura_emisa", "4111.1", "707", 1000, "validata", "factura");
   const N6 = nota("CT-A", "2031-04-02", "manual", "628", "401", 40, "validata");
   let r, p;
@@ -143,7 +143,10 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   egal("același produs, pe toată luna, pe aceleași conturi = O notă cu suma paleților și data ultimei mișcări; alt produs, recepția și notele scrise de mână, separat", dupaSuma(p), [["noua", "2031-03-05", "331", "711", 33, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-06", "331", "711", 320.5, 4], ["noua", "2031-03-07", "301", "408", 900, 1]]);
   const gFolie = p.deTrimis.find((g) => g.note === 4);
   egal("nota strânsă spune produsul, câte mișcări are și luna", [gFolie.explicatie, gFolie.document], ["Producție în curs: Ct folie, 4 mișcări în 03.2031", "ERP 03.2031"]);
-  egal("nu pleacă: fără valoare, nevalidate, facturile (ajung singure în Conta)", p.sarite, { fara_valoare: 1, nevalidate: 1, operatiune_nebifata: 1, trimise_neschimbate: 0 });
+  egal("rămân de rezolvat: cea fără valoare și cea cu cont de lămurit (473); facturile nu se trimit (ajung singure în Conta)", p.sarite, { fara_valoare: 1, de_lamurit: 1, operatiune_nebifata: 1, trimise_neschimbate: 0 });
+  q(`UPDATE note_contabile SET stare = 'propusa' WHERE id = ${M2}`);
+  bine("nota nu trebuie validată de om ca să plece: și o propunere în regulă se trimite", (await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === M2)));
+  q(`UPDATE note_contabile SET stare = 'validata' WHERE id = ${M2}`);
   bine("fără firmă sau cu o lună dinainte de noiembrie 2026 nu se face nimic", Boolean((await CT.deTrimis({ firma: 0, luna: LUNA })).eroare) && Boolean((await CT.deTrimis({ firma: F, luna: "2026-10" })).eroare));
   egal("lunile din care se alege: din noiembrie 2026 până în luna curentă, cea mai nouă întâi", CT.luni("2027-01-15"), ["2027-01", "2026-12", "2026-11"]);
   egal("facturile emise și cele de la furnizori nu se trimit din oficiu", CT.operatiuniDinOficiu().filter((o) => /^factura_/.test(o)), []);
@@ -206,14 +209,20 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   r = await cer("post", "/financiar/note-contabile/conta/raport", FIN, { body: { lot: String(LOT2), rand: String((await CT.noteleLotului(LOT2))[0].id), ok: "1", ref: "NC 777" } });
   bine("un lot oprit nu mai primește rezultate", r.cod === 400);
 
+  console.log("\n── Orice problemă se spune ─────────────────────────────────");
+  r = await cer("post", "/financiar/note-contabile/conta/porneste", FIN, { body: { firma: String(F), luna: "2031-07" } });
+  bine("nimic de trimis: butonul nu tace, spune de ce", /eroare=/.test(unde(r)) && /Nu%20e%20nimic%20de%20trimis/.test(unde(r)) && /conta=1/.test(unde(r)), unde(r).slice(0, 200));
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: "2031-07-01", la: "2031-07-31", conta: "1", eroare: "Nu e nimic de trimis: test" } });
+  bine("mesajul apare chiar în caseta de trimitere, iar butonul nu e niciodată stins", r.corp.includes("data-mesaj-conta") && r.corp.includes("Nu e nimic de trimis: test") && !/data-trimite-conta-buton[^>]*disabled/.test(r.corp));
+
   console.log("\n── Oprirea de către om și validarea lunii ──────────────────");
   await CT.scrieLuna(F, LUNA, true, FIN);
   r = await cer("post", "/financiar/note-contabile/conta/porneste", FIN, { body: { firma: String(F), luna: LUNA } });
   const LOT3 = Number(unul(`SELECT MAX(id) FROM conta_loturi WHERE firma_id = ${F}`));
   r = await cer("post", "/financiar/note-contabile/conta/opreste", FIN, { body: { lot: String(LOT3) } });
   egal("„Oprește trimiterea” închide lotul; notele rămân de trimis", [(await CT.stare(LOT3)).stare, (await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.length], ["oprit", 3]);
-  r = await cer("post", "/financiar/note-contabile/conta/valideaza-luna", FIN, { body: { firma: String(F), luna: LUNA } });
-  egal("„validează-le pe toate cele cu valoare”: nota nevalidată, cu valoare, devine validată, cea fără valoare rămâne pe dinafară", [unul(`SELECT stare FROM note_contabile WHERE id = ${N4}`), (await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.length, (await CT.deTrimis({ firma: F, luna: LUNA })).sarite.fara_valoare], ["validata", 4, 1]);
+  q(`UPDATE note_contabile SET cont_debit = '601' WHERE id = ${N4}`);
+  egal("după ce i se pune contul, nota „de lămurit” pleacă și ea; cea fără valoare rămâne pe loc", [(await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.length, (await CT.deTrimis({ firma: F, luna: LUNA })).sarite.de_lamurit, (await CT.deTrimis({ firma: F, luna: LUNA })).sarite.fara_valoare], [4, 0, 1]);
   bine("nota din altă lună nu intră niciodată în luna aleasă", !(await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === N6)));
   bine("A1–A3 există și stau în aceeași grupă", [A1, A2, A3].every(Boolean) && CT.cheieGrupa({ sursa_tip: "iesire", data: "2031-03-05", operatiune: "productie_in_curs", cont_debit: "331", cont_credit: "711", produs: "Ct folie" }) === "produs|productie_in_curs|331|711|Ct folie" && CT.cheieGrupa({ id: 7, sursa_tip: "receptie", operatiune: "receptie" }) === "nota|7" && Boolean(M2));
 
