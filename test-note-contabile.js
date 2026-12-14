@@ -216,10 +216,11 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
 
   console.log("\n── Reguli adăugate și șterse ───────────────────────────────");
   const cateInCurs = () => Number(unul(`SELECT COUNT(*) FROM note_contabile WHERE sursa_tip = 'iesire' AND sursa_id = ${ies} AND rol = 'in_curs'`));
-  r = await cer("post", "/financiar/note-contabile/reguli/sterge", AGENT, { body: { cheie: "productie_in_curs:materie" } });
+  r = await cer("post", "/financiar/note-contabile/reguli/scoate", AGENT, { body: { cheie: "productie_in_curs:materie" } });
   egal("un agent nu șterge reguli", [(await NC.reguli()).some((x) => x.cheie === "productie_in_curs:materie"), cateInCurs()], [true, 1]);
-  r = await cer("post", "/financiar/note-contabile/reguli/sterge", FIN, { body: { cheie: "productie_in_curs:materie" } });
+  r = await cer("post", "/financiar/note-contabile/reguli/scoate", FIN, { body: { cheie: "productie_in_curs:materie" } });
   egal("regula ștearsă iese din tabel, trece la „șterse”, iar nota ei propusă dispare pe loc", [/ok=/.test(unde(r)), (await NC.reguli()).some((x) => x.cheie === "productie_in_curs:materie"), (await NC.reguliSterse()).map((x) => x.cheie), cateInCurs()], [true, false, ["productie_in_curs:materie"], 0]);
+  bine("ruta de ștergere a regulilor nu e una pe care serverul o ține doar pentru administrator (POST pe „/sterge”)", !/\/(sterge|curata-tot)(\/|$)/.test("/financiar/note-contabile/reguli/scoate") && !fs.readFileSync(path.join(RAD, "modules", "note-contabile.js"), "utf8").includes('reguli/sterge'));
   r = await cer("get", "/financiar/note-contabile", FIN, { query: { reguli: "1" } });
   bine("pagina are „Șterge” pe fiecare regulă, formularul „+ Regulă nouă” și lista celor șterse, cu „pune înapoi”", r.corp.includes('data-sterge-regula="consum_intern:marfuri"') && r.corp.includes("data-adauga-regula") && r.corp.includes("data-reguli-sterse") && r.corp.includes("pune înapoi"));
   r = await cer("post", "/financiar/note-contabile/reguli/adauga", FIN, { body: { operatiune: "consum_intern", fel: "materie", cont_debit: "601", cont_credit: "301" } });
@@ -234,9 +235,9 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   egal("din oficiu, semifabricatele cumpărate intră la recepție ca materie primă", [Number(nota("receptie", R2, "stoc:materie").suma), nota("receptie", R2, "stoc:intermediare")], [1600, undefined]);
   r = await cer("post", "/financiar/note-contabile/reguli/adauga", FIN, { body: { operatiune: "receptie_fara_factura", fel: "intermediare", cont_debit: "341", cont_credit: "408" } });
   egal("regulă NOUĂ (recepție, factura nesosită / semifabricate): își face nota ei, 341 = 408", [(await NC.reguli()).find((x) => x.cheie === "receptie_fara_factura:intermediare").adaugata, scurt(nota("receptie", R2, "stoc:intermediare")), Number(nota("receptie", R2, "stoc:materie").suma)], [true, ["341", "408", 100, "propusa"], 1500]);
-  r = await cer("post", "/financiar/note-contabile/reguli/sterge", FIN, { body: { cheie: "receptie_fara_factura:intermediare" } });
+  r = await cer("post", "/financiar/note-contabile/reguli/scoate", FIN, { body: { cheie: "receptie_fara_factura:intermediare" } });
   egal("regula adăugată, ștearsă: dispare de tot, iar semifabricatele se întorc la materie primă", [(await NC.reguli()).some((x) => x.cheie === "receptie_fara_factura:intermediare"), (await NC.reguliSterse()).length, nota("receptie", R2, "stoc:intermediare"), Number(nota("receptie", R2, "stoc:materie").suma)], [false, 0, undefined, 1600]);
-  r = await cer("post", "/financiar/note-contabile/reguli/sterge", FIN, { body: { cheie: "inchidere_in_curs:finite" } });
+  r = await cer("post", "/financiar/note-contabile/reguli/scoate", FIN, { body: { cheie: "inchidere_in_curs:finite" } });
   r = await cer("post", "/financiar/note-contabile/reguli/repune", FIN, { body: { cheie: "inchidere_in_curs:finite" } });
   egal("„pune înapoi” readuce regula din oficiu și nota ei", [(await NC.reguli()).find((x) => x.cheie === "inchidere_in_curs:finite").debit, scurt(nota("receptie", R3, "inchidere:finite")).slice(0, 2)], ["711", ["711", "331"]]);
   q(`DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE cod = 'NCT-S')`); q(`DELETE FROM ct_paleti WHERE cod = 'NCT-S'`);
