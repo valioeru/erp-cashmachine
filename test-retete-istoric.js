@@ -207,21 +207,19 @@ const txt = (h) => String(h).replace(/<script[\s\S]*?<\/script>/g, " ").replace(
   egal("un produs nu ajunge în propria rețetă prin copiere", reteta(M2), []);
   q(`DELETE FROM retete_componente WHERE produs_id = ${M1}`);
 
-  console.log("\n5. Importul din SmartBill și rețeta ținută de mână");
+  console.log("\n5. SmartBill nu mai scrie rețete (Vali, 14.12.2026)");
   egal("rețeta schimbată de om e marcată „ținută de mână”; cea neatinsă nu", [deMana(F1), deMana(F3)], [1, 0]);
   r = await cer("get", `/productie/retete/${F1}`, MIHAI);
-  bine("pagina o spune și are legătura „lasă SmartBill s-o refacă”", r.corp.includes("data-reteta-de-mana") && /Rețetă ținută de mână/.test(r.corp) && r.corp.includes(`/productie/retete/${F1}/dezleaga`));
+  bine("pagina spune că rețeta se ține doar în ERP și nu mai oferă „lasă SmartBill s-o refacă”", r.corp.includes("data-reteta-de-mana") && r.corp.includes("data-retete-doar-erp") && !r.corp.includes(`/productie/retete/${F1}/dezleaga`) && !r.corp.includes("Producția din SmartBill"));
   const bon = (finit, cant, consum) => ({ finite: [{ produs: finit, cantitate: cant, um: "buc" }], consum: consum.map(([p, c]) => ({ produs: p, cantitate: c, um: "kg" })) });
-  let rez = await PUNTE.HANDLERE.productie([bon("RT Punga finita", 1000, [["RT Granule", 20]]), bon("RT Sac fara reteta", 100, [["RT Granule", 5]])]);
-  egal("sincronizarea nu atinge rețeta ținută de mână (rămâne 0,015, nu 0,02) și o numără", [reteta(F1), rez.reteteDeMana, istoric(F1).filter((x) => x[4] === "smartbill").length], [[[M1, 0.015], [M3, 0.01]], 1, 0]);
-  egal("…dar scrie rețeta produsului neatins, cu urmă în istoric („SmartBill”)", [reteta(F3), istoric(F3), deMana(F3)], [[[M1, 0.05]], [["adaugat", M1, null, 0.05, "smartbill", null]], 0]);
-  rez = await PUNTE.HANDLERE.productie([bon("RT Sac fara reteta", 1000, [["RT Granule", 50.2]])]);
-  egal("o mișcare sub 1% din SmartBill se scrie în rețetă, dar nu umple istoricul", [reteta(F3), istoric(F3).length], [[[M1, 0.0502]], 1]);
-  rez = await PUNTE.HANDLERE.productie([bon("RT Sac fara reteta", 1000, [["RT Granule", 70]])]);
-  egal("o schimbare mare din SmartBill intră în istoric cu ce era și ce a rămas", istoric(F3).slice(-1)[0], ["modificat", M1, 0.0502, 0.07, "smartbill", null]);
-  r = await cer("post", `/productie/retete/${F1}/dezleaga`, VALI);
-  rez = await PUNTE.HANDLERE.productie([bon("RT Punga finita", 1000, [["RT Granule", 20]])]);
-  egal("după „lasă SmartBill s-o refacă”: sincronizarea o rescrie din nou, iar dezlegarea e în istoric", [deMana(F1), reteta(F1)[0], istoric(F1).slice(-2).map((x) => [x[0], x[4]])], [0, [M1, 0.02], [["dezlegat", "om"], ["modificat", "smartbill"]]]);
+  const produseInainte = Number(unul("SELECT COUNT(*) FROM produse"));
+  let rez = await PUNTE.HANDLERE.productie([bon("RT Punga finita", 1000, [["RT Granule", 20]]), bon("RT Sac fara reteta", 100, [["RT Granule", 5]]), bon("RT Produs necunoscut din SmartBill", 10, [["RT Materie necunoscuta", 1]])]);
+  egal("bonurile de producție din SmartBill nu ating rețeta ținută de mână", reteta(F1), [[M1, 0.015], [M3, 0.01]]);
+  egal("…și nici pe cea neatinsă de om: rămâne fără rețetă, fără urmă în istoric", [reteta(F3), istoric(F3).length, deMana(F3)], [[], 0, 0]);
+  egal("lotul spune că e oprit, cu zero rețete scrise, și nu face produse noi", [rez.retete, Boolean(rez.oprit), Number(unul("SELECT COUNT(*) FROM produse")) - produseInainte], [0, true, 0]);
+  egal("nici chemat direct, „smartbill” nu mai scrie nimic", [(await RT.pune({ produsId: F3, componentaId: M1, cantitate: 0.05, sursa: "smartbill" })).oprit, reteta(F3)], [true, []]);
+  await RT.pune({ produsId: F3, componentaId: M1, cantitate: 0.07, sursa: "om", user: VALI });
+  egal("omul scrie rețeta în ERP ca până acum", [reteta(F3), istoric(F3).slice(-1)[0].slice(0, 5)], [[[M1, 0.07]], ["adaugat", M1, null, 0.07, "om"]]);
 
   console.log("\n6. Fișa produsului și unificarea");
   await cer("post", `/produse/${F3}/reteta`, VALI, { body: { componenta_id: String(M1), cantitate: "0.08" } });
@@ -231,7 +229,7 @@ const txt = (h) => String(h).replace(/<script[\s\S]*?<\/script>/g, " ").replace(
   const FZ = require(path.join(RAD, "lib", "produse-fuziune.js"));
   bine("motorul de unificare a produselor știe de istoricul rețetelor (ca produs și ca materie primă)", FZ.TABELE.some((t) => t.tabel === "retete_istoric" && t.coloana === "produs_id") && FZ.TABELE.some((t) => t.tabel === "retete_istoric" && t.coloana === "componenta_id"));
   r = await cer("post", `/productie/retete/${F1}/cantitate`, null, { body: { componenta_id: String(M1), cantitate: "9" } });
-  egal("fără om logat nu se schimbă nimic", [unde(r), reteta(F1)[0]], ["/login", [M1, 0.02]]);
+  egal("fără om logat nu se schimbă nimic", [unde(r), reteta(F1)[0]], ["/login", [M1, 0.015]]);
 
   curata();
   console.log(esecuri ? `\n${esecuri} EȘECURI` : "\nToate verificările au trecut.");

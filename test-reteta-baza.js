@@ -125,8 +125,8 @@ const bazaDe = (id) => unul(`SELECT reteta_baza FROM produse WHERE id = ${id}`);
     const r = await cer("/productie/retete/:id", { id: String(plic) });
     const t = text(r.corp);
     bine("se deschide", r.cod === 200, r.cod);
-    bine("are secțiunea „Producția din SmartBill”, cu baza de acum (1 bucată)", t.includes("Producția din SmartBill") && t.includes("1 pe bon = 1 bucată"));
-    bine("formularul trimite la /baza, cu bifa „împarte” pusă din oficiu", r.corp.includes(`action="/productie/retete/${plic}/baza"`) && /name="imparte" value="1" checked/.test(r.corp));
+    bine("secțiunea „Producția din SmartBill” nu mai e: rețeta se ține doar în ERP (14.12.2026)", !t.includes("Producția din SmartBill") && r.corp.includes("data-retete-doar-erp"));
+    bine("formularul bazei de bon nu mai apare pe pagină", !r.corp.includes(`action="/productie/retete/${plic}/baza"`));
   }
 
   console.log("\n2. Baza 1.000 cu „împarte”");
@@ -140,7 +140,7 @@ const bazaDe = (id) => unul(`SELECT reteta_baza FROM produse WHERE id = ${id}`);
     bine("costul s-a recalculat pe loc: ~0,032 lei pe plic, nu 32 de lei", cost > 0.02 && cost < 0.05, cost);
     bine("altă rețetă nu s-a atins", aproape(cant(ctrl, carton), 0.25), cant(ctrl, carton));
     const p = text((await cer("/productie/retete/:id", { id: String(plic) }, { ok: "x" })).corp);
-    bine("pagina arată acum „1 pe bon = 1.000 bucăți”", p.includes("1 pe bon = 1.000 bucăți"));
+    bine("pagina nu mai vorbește de bonul din SmartBill", !p.includes("1 pe bon ="));
   }
 
   console.log("\n3. Importul din SmartBill nu mai strică rețeta");
@@ -153,10 +153,10 @@ const bazaDe = (id) => unul(`SELECT reteta_baza FROM produse WHERE id = ${id}`);
       { finite: [{ produs: "TSTBAZA Cutie control", cod: PFX + "CTRL", cantitate: 4, um: "buc" }],
         consum: [{ produs: "TSTBAZA Carton", cod: PFX + "CARTON", cantitate: 1.2, um: "kg" }] },
     ]);
-    bine("importul a scris rețetele", rez && rez.retete >= 3, JSON.stringify(rez));
+    bine("importul din SmartBill nu mai scrie nicio rețetă", rez && rez.retete === 0 && Boolean(rez.oprit), JSON.stringify(rez));
     bine("hârtia rămâne pe plic: 80,87 / (2 × 1.000) = 0,040434", aproape(cant(plic, hartie), 0.040433964), cant(plic, hartie));
     bine("filmul rămâne pe plic: 2,31132 / 2.000 = 0,00115566", aproape(cant(plic, film), 0.00115566), cant(plic, film));
-    bine("produsul fără bază, ca înainte: 1,2 / 4 = 0,3 kg pe cutie", aproape(cant(ctrl, carton), 0.3), cant(ctrl, carton));
+    bine("produsul fără bază rămâne cum era în ERP: 0,25 kg pe cutie", aproape(cant(ctrl, carton), 0.25), cant(ctrl, carton));
   }
 
   console.log("\n4. Baze greșite și varianta fără bifă");
@@ -166,7 +166,7 @@ const bazaDe = (id) => unul(`SELECT reteta_baza FROM produse WHERE id = ${id}`);
       bine(`baza „${v}” e refuzată, nimic schimbat`, unde(r).includes("eroare=") && Number(bazaDe(plic)) === 1000 && aproape(cant(plic, hartie), 0.040433964), unde(r));
     }
     const r = await trimite("/productie/retete/:id/baza", { id: String(ctrl) }, { baza: "10" });
-    bine("fără bifă: se schimbă doar baza, cantitățile rămân", unde(r).includes("au rămas cum erau") && Number(bazaDe(ctrl)) === 10 && aproape(cant(ctrl, carton), 0.3), unde(r));
+    bine("fără bifă: se schimbă doar baza, cantitățile rămân", unde(r).includes("au rămas cum erau") && Number(bazaDe(ctrl)) === 10 && aproape(cant(ctrl, carton), 0.25), unde(r));
   }
 
   console.log("\n5. Înapoi la 1 bucată");
