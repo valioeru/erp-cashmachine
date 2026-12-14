@@ -144,6 +144,19 @@ const fact = (id, client, data, net, extra) => {
   egal("căutarea după client, fără diacritice", (await RCM.raport({ an: 2031, firma: "Cm Firma SRL", q: "client MIC" })).total.nr, 4);
   egal("anul din oficiu e cel curent; unul aiurea cade pe cel curent", [RCM.anul({}, "2031-06-01"), RCM.anul({ an: "1999" }, "2031-06-01"), RCM.anul({ an: "2030" }, "2031-06-01")], [2031, 2031, 2030]);
 
+  console.log("\n── Filtrul pe luni ─────────────────────────────────────────");
+  let m = await RCM.raport({ an: 2031, firma: "Cm Firma SRL", lunaDe: 3, lunaLa: 3 });
+  egal("doar martie: 3 comenzi, una sub 500, niciuna între 500 și 1.000; tabelul pe luni are doar martie", [m.total.nr, m.total.s500nr, m.total.s1000nr, m.luni.map((l) => l.nume), m.mici.map((f) => f.document)], [3, 1, 1, ["martie"], ["CMT 98933"]]);
+  m = await RCM.raport({ an: 2031, firma: "Cm Firma SRL", lunaDe: 1, lunaLa: 2 });
+  egal("ianuarie–februarie: 2 comenzi, amândouă sub 1.000", [m.total.nr, m.total.s1000nr, m.luni.length, m.clienti.length], [2, 2, 2, 1]);
+  egal("lunile din adresă: goale = tot anul; inversate se îndreaptă; aiurea = tot anul", [RCM.lunile({}), RCM.lunile({ luna_de: "9", luna_la: "4" }), RCM.lunile({ luna_de: "13", luna_la: "x" })], [{ de: 1, la: 12, toate: true }, { de: 4, la: 9, toate: false }, { de: 1, la: 12, toate: true }]);
+  const foiM = RCM.foi(await RCM.raport({ an: 2031, firma: "Cm Firma SRL", lunaDe: 3, lunaLa: 3 }), {});
+  egal("în Excel: doar coloana lunii alese, iar foaia „Filtru” spune luna", [foiM[0].coloane.length, foiM[1].randuri.length, foiM[4].randuri.find((x) => x.ce === "Lunile").val], [13, 2, "martie"]);
+  let pl = await cer("get", "/rapoarte/comenzi-mici", ADMIN, { query: { an: "2031", firma: "Cm Firma SRL", luna_de: "3", luna_la: "3" } });
+  bine("pagina are cele două liste de luni, titlul cu luna și Excelul cu același filtru", pl.cod === 200 && pl.corp.includes("data-luna-de") && pl.corp.includes("data-luna-la") && pl.corp.includes("martie 2031") && /comenzi-mici\.xlsx\?an=2031&luna_de=3&luna_la=3/.test(pl.corp), pl.cod);
+  pl = await cer("get", "/rapoarte/comenzi-mici.xlsx", ADMIN, { query: { an: "2031", luna_de: "3", luna_la: "3" } });
+  bine("fișierul poartă luna în nume", /comenzi-mici-pe-clienti-2031-03/.test(JSON.stringify(pl.antet)), JSON.stringify(pl.antet).slice(0, 200));
+
   console.log("\n── Excel și pagină ─────────────────────────────────────────");
   const foi = RCM.foi(r, { firma: "Cm Firma SRL", cine: "Cm Admin" });
   egal("cartea are cele cinci foi", foi.map((f) => f.nume), ["Pe clienti", "Pe luni", "Client pe luni", "Comenzile sub 1000", "Filtru"]);
