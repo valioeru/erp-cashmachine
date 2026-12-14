@@ -110,7 +110,7 @@ const ALT = { id: 98903, nume: "Act Altul", rol: "vanzari" };
 const P = 98911, PR = 98921, PR2 = 98922, K1 = 98931, K2 = 98932, K3 = 98933, RAND = 9891;
 let LOC1, LOC2, PAL1, PAL2, PAL3, PAL4;
 function curata() {
-  const pal = q(`SELECT id FROM ct_paleti WHERE cod LIKE 'ACT-PAL-%'`).map((x) => Number(x.id));
+  const pal = q(`SELECT id FROM ct_paleti WHERE cod LIKE 'ACT-PAL-%' OR cod LIKE 'RT-ACT-PAL-%'`).map((x) => Number(x.id));
   if (pal.length) {
     q(`DELETE FROM transport_curse WHERE iesire_id IN (SELECT id FROM ct_iesiri WHERE palet_id IN (${pal.join(",")}))`);
     q(`DELETE FROM ct_iesiri_linii WHERE iesire_id IN (SELECT id FROM ct_iesiri WHERE palet_id IN (${pal.join(",")}))`);
@@ -221,6 +221,36 @@ function iesPartial(pal, k, pr, cat, av) {
   egal("avizul livrării rămâne, cel al mărfii întoarse e anulat", q(`SELECT anulat FROM avize WHERE id IN (${AV2},${AV3}) ORDER BY id`).map((x) => Number(x.anulat)), [0, 1]);
   r = await cer("get", `/comenzi/${K2}`, ADMIN);
   bine("pagina spune că restul a fost anulat", r.corp.includes("data-rest-anulat") && !r.corp.includes("data-anulare-cu-retur"));
+
+  console.log("\n── Paletul scos întreg, livrat doar în parte (Vali, 14.12.2026) ──");
+  // Ca la CT261127-0644: 300 scoase direct pe comandă, 100 livrate și facturate, restul anulat; 200 sunt încă în depozit.
+  const K4 = 98934;
+  q(`DELETE FROM comenzi_linii WHERE comanda_id = ${K4}`); q(`DELETE FROM comenzi WHERE id = ${K4}`);
+  q(`INSERT INTO comenzi (id, partener_id, numar, status, agent_id, rest_anulat_la, rest_anulat_de) VALUES (${K4}, ${P}, 'ACT-K4', 'livrata', ${AGENT.id}, '2026-12-09 10:00:00', 'Act Agent')`);
+  q(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar, cantitate_livrata) VALUES (${K4}, ${PR}, 300, 21.3, 100)`);
+  const PAL5 = Number(unul(`INSERT INTO ct_paleti (cod, produs_id, produs_text, cantitate, cantitate_intrare, um, lot, categorie, data_intrare, pret_unitar, pret_sursa) VALUES ('ACT-PAL-5', ${PR}, 'Act folie', 300, 300, 'buc', 'L-ACT-5', 'produse finite', '2026-11-27', 14.51, 'costul din rețetă') RETURNING id`));
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, produs_text, cantitate, um, lot, pret_unitar, pret_sursa) VALUES (${PAL5}, ${PR}, 'Act folie', 300, 'buc', 'L-ACT-5', 14.51, 'costul din rețetă')`);
+  const I5 = iesIntreg(PAL5, K4, null, null);
+  q(`UPDATE ct_iesiri SET cost = 4353 WHERE id = ${I5}`);
+  const stocTot = () => Number(unul(`SELECT COALESCE(SUM(pl.cantitate), 0) FROM ct_palet_linii pl JOIN ct_paleti p ON p.id = pl.palet_id WHERE p.data_iesire IS NULL AND pl.produs_id = ${PR}`));
+  const stocInainte = stocTot();
+  const pl4 = await AC.plan(K4);
+  egal("planul: ieșirea nu se întoarce întreagă (e pe factură), dar 200 din 300 sunt de întors", [pl4.deIntors.length, pl4.rest.map((x) => [x.cantitate, x.plecat])], [0, [[200, false]]]);
+  r = await cer("get", `/comenzi/${K4}`, ADMIN);
+  bine("pagina comenzii arată marfa scoasă și nefacturată, cu butonul „Întoarce în stoc ce n-a plecat”", r.cod === 200 && r.corp.includes("data-intoarce-rest-buton") && /200 buc Act folie \(paletul ACT-PAL-5\)/.test(r.corp), r.cod);
+  r = await cer("get", `/comenzi/${K4}`, ALT);
+  bine("alt agent nu are butonul", !r.corp.includes("data-intoarce-rest-buton"));
+  r = await cer("post", `/comenzi/${K4}/intoarce-rest`, ALT, { body: {} });
+  egal("…și nu poate întoarce marfa", stocTot(), stocInainte);
+  r = await cer("post", `/comenzi/${K4}/intoarce-rest`, ADMIN, { body: {} });
+  const rt = q(`SELECT id, cod, cantitate, cantitate_intrare, lot, categorie, pret_unitar, data_iesire, receptie_id, observatii FROM ct_paleti WHERE cod LIKE 'RT-ACT-PAL-5-%'`)[0] || {};
+  egal("cele 200 intră pe un palet nou, cu același lot, preț și categorie, fără recepție", [/anulare_ok=/.test(unde(r)), rt.cod, Number(rt.cantitate), rt.lot, rt.categorie, Number(rt.pret_unitar), rt.data_iesire, rt.receptie_id], [true, "RT-ACT-PAL-5-1", 200, "L-ACT-5", "produse finite", 14.51, null, null]);
+  bine("…care scrie din ce comandă s-a întors și apare la paleții fără loc pe raft", /întors în stoc din comanda ACT-K4/.test(rt.observatii || "") && (await require(path.join(RAD, "lib", "ct-scaner.js")).faraLoc("toate")).some((x) => Number(x.id) === Number(rt.id)), rt.observatii);
+  egal("stocul crește cu 200; pe comandă rămân ieșite doar cele 100 livrate; paletul vechi rămâne plecat cu 100", [stocTot() - stocInainte, await iesitPe(K4, PR), palet(PAL5)[1], Boolean(palet(PAL5)[0])], [200, 100, 100, true]);
+  egal("costul ieșirii scade la ce a plecat de fapt (100 × 14,51)", Number(unul(`SELECT cost FROM ct_iesiri WHERE id = ${I5}`)), 1451);
+  r = await cer("post", `/comenzi/${K4}/intoarce-rest`, ADMIN, { body: {} });
+  bine("a doua oară nu mai e nimic de întors", /anulare_eroare=/.test(unde(r)) && stocTot() - stocInainte === 200 && !(await cer("get", `/comenzi/${K4}`, ADMIN)).corp.includes("data-intoarce-rest-buton"), unde(r).slice(0, 150));
+  q(`DELETE FROM interactiuni WHERE subiect LIKE 'Comanda ACT-K4%'`); q(`DELETE FROM comenzi_linii WHERE comanda_id = ${K4}`); q(`DELETE FROM comenzi WHERE id = ${K4}`);
 
   console.log("\n── Ce nu se poate ──────────────────────────────────────────");
   egal("comanda nouă, fără marfă ieșită: se anulează din stare, ca până acum", AC.sePoate({ comanda: { status: "noua" }, raman: [], deIntors: [] }).ok, false);
