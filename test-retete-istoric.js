@@ -125,7 +125,17 @@ const [F1, F2, F3, M1, M2, M3] = [98901, 98902, 98903, 98911, 98912, 98913];
 const TOATE = `${F1}, ${F2}, ${F3}, ${M1}, ${M2}, ${M3}`;
 const VALI = { id: 98921, nume: "Vali Rt", rol: "admin" };
 const MIHAI = { id: 98922, nume: "Mihai Rt", rol: "productie" };
+// Prețul din rețete vine doar din intrările din depozit (14.12.2026): produsul cu preț primește și un palet intrat cu el.
+const paletCuPret = (cond) => {
+  q(`INSERT INTO ct_paleti (cod, produs_id, cantitate, cantitate_intrare, um, data_intrare, pret_unitar, pret_sursa) SELECT 'TPI-' || id, id, 1000, 1000, unitate_masura, '2026-01-01', pret_achizitie, 'scris la intrare' FROM produse WHERE (${cond}) AND COALESCE(pret_achizitie, 0) > 0 AND NOT EXISTS (SELECT 1 FROM ct_paleti x WHERE x.cod = 'TPI-' || produse.id)`);
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, cantitate, um, pret_unitar, pret_sursa) SELECT p.id, p.produs_id, 1000, p.um, p.pret_unitar, p.pret_sursa FROM ct_paleti p WHERE p.cod LIKE 'TPI-%' AND NOT EXISTS (SELECT 1 FROM ct_palet_linii l WHERE l.palet_id = p.id)`);
+};
+const scoatePaleti = (cond) => {
+  q(`DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE cod LIKE 'TPI-%' AND produs_id IN (SELECT id FROM produse WHERE ${cond}))`);
+  q(`DELETE FROM ct_paleti WHERE cod LIKE 'TPI-%' AND produs_id IN (SELECT id FROM produse WHERE ${cond})`);
+};
 function curata() {
+  scoatePaleti(`id IN (${TOATE})`);
   for (const s of [
     `DELETE FROM retete_istoric WHERE produs_id IN (${TOATE})`,
     `DELETE FROM retete_componente WHERE produs_id IN (${TOATE}) OR componenta_id IN (${TOATE})`,
@@ -153,6 +163,7 @@ const txt = (h) => String(h).replace(/<script[\s\S]*?<\/script>/g, " ").replace(
   q(`INSERT INTO produse (id, cod, denumire, unitate_masura, pret_vanzare, pret_achizitie, cota_tva, activ, cod_vechi_exceptat) VALUES
      (${F1}, 'RT-F1', 'RT Punga finita', 'buc', 1, 0, 21, 1, 1), (${F2}, 'RT-F2', 'RT Punga finita mare', 'buc', 2, 0, 21, 1, 1), (${F3}, 'RT-F3', 'RT Sac fara reteta', 'buc', 3, 0, 21, 1, 1),
      (${M1}, 'RT-M1', 'RT Granule', 'kg', 0, 8, 21, 1, 1), (${M2}, 'RT-M2', 'RT Colorant', 'kg', 0, 40, 21, 1, 1), (${M3}, 'RT-M3', 'RT Cutie', 'buc', 0, 2, 21, 1, 1)`);
+  paletCuPret(`id IN (${TOATE})`);
 
   console.log("\n2. Rețetă nouă");
   let r = await cer("get", "/productie/retete", MIHAI);

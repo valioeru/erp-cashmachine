@@ -180,6 +180,28 @@ const linia = (id) => { const x = q(`SELECT pret_unitar, pret_sursa FROM ct_pale
   egal("a doua oară nu mai are ce scrie din test", (await PC.propune({})).deScris.filter((x) => x.produs_id >= 99911 && x.produs_id <= 99919).length, 0);
   bine("aceeași unitate scrisă altfel", PC.aceeasiUm("Buc.", "bucăți") && PC.aceeasiUm("role", "rola") && !PC.aceeasiUm("kg", "rola") && PC.aceeasiUm("", "kg"));
 
+  console.log("\n── Prețul de intrare al produsului, doar din intrări reale ──");
+  const COST = require(path.join(RAD, "lib", "cost.js"));
+  await COST.recalculeazaIntrari();
+  const pi = (id) => { const x = q(`SELECT pret_intrare, pret_intrare_sursa FROM produse WHERE id = ${id}`)[0]; return [x.pret_intrare === "" || x.pret_intrare == null ? null : Number(x.pret_intrare), x.pret_intrare_sursa || null]; };
+  egal("marfa cu un palet intrat cu preț scris: prețul ei de intrare e cel de pe palet; paletul cu preț estimat nu intră la socoteală", pi(P(2)), [4.5, "media stocului din depozit (1 palet)"]);
+  egal("produsul care are doar prețuri puse din rețetă sau estimate nu are preț de intrare (rețeta nu se hrănește din ea însăși)", [pi(P(1))[0], pi(P(4))[0], pi(P(8))[0]], [null, null, null]);
+  egal("paletul venit din recepție, cu prețul recepției, e intrare reală", pi(P(3))[0], 6.1);
+  const a2b = palet(P(2), 300, "buc", 6.5, "prețul din recepție PCT-R9");
+  await COST.recalculeazaIntrari();
+  egal("două intrări reale pe stoc: media ponderată cu cantitatea (100 × 4,5 + 300 × 6,5) / 400", pi(P(2)), [6, "media stocului din depozit (2 paleți)"]);
+  q(`UPDATE ct_paleti SET data_iesire = '2031-02-01' WHERE produs_id = ${P(2)} AND pret_unitar > 0 AND COALESCE(pret_sursa, '') NOT LIKE 'estimat:%'`);
+  await COST.recalculeazaIntrari();
+  bine("fără nimic pe stoc: prețul ultimei intrări, cu paletul și data ei", pi(P(2))[0] > 0 && /^ultima intrare în depozit: paletul PCT-/.test(pi(P(2))[1]), JSON.stringify(pi(P(2))));
+  q(`UPDATE ct_paleti SET data_iesire = NULL WHERE produs_id = ${P(2)}`);
+  q(`DELETE FROM ct_palet_linii WHERE palet_id = ${a2b}`); q(`DELETE FROM ct_paleti WHERE id = ${a2b}`);
+  // Rețeta se socotește din prețul de intrare al componentei, nu din prețul scris de mână pe produs.
+  q(`UPDATE produse SET pret_achizitie = 99 WHERE id = ${P(2)}`);
+  q(`DELETE FROM retete_componente WHERE produs_id = ${P(9)}`); q(`INSERT INTO retete_componente (produs_id, componenta_id, cantitate) VALUES (${P(9)}, ${P(2)}, 2), (${P(9)}, ${P(6)}, 1)`);
+  await COST.recalculeazaRetete();
+  egal("costul rețetei: 2 × prețul de intrare (4,5), nu 2 × prețul scris pe produs (99); componenta fără intrare e numărată ca lipsă", q(`SELECT cost_reteta, cost_reteta_lipsa FROM produse WHERE id = ${P(9)}`).map((x) => [Number(x.cost_reteta), Number(x.cost_reteta_lipsa)]), [[9, 1]]);
+  q(`DELETE FROM retete_componente WHERE produs_id = ${P(9)}`); q(`UPDATE produse SET pret_achizitie = NULL, cost_reteta = 1, cost_reteta_lipsa = 0 WHERE id IN (${P(2)}, ${P(9)})`); q(`UPDATE produse SET cost_reteta = NULL WHERE id = ${P(2)}`);
+
   console.log("\n── Factura furnizorului ────────────────────────────────────");
   q(`DELETE FROM facturi_linii WHERE factura_id = 99931`); q(`DELETE FROM facturi WHERE id = 99931`); q(`DELETE FROM parteneri WHERE id = 99930`);
   q(`INSERT INTO parteneri (id, nume, tip) VALUES (99930, 'Pc Furnizor SA', 'furnizor')`);

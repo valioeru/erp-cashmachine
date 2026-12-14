@@ -100,13 +100,26 @@ function bine(descriere, conditie, detaliu) {
 const aproape = (a, b) => Math.abs(Number(a) - Number(b)) <= Math.abs(Number(b)) * 1e-5 + 1e-12;
 
 const PFX = "TSTBAZA-";
+// Prețul din rețete vine doar din intrările din depozit (14.12.2026): produsul cu preț primește și un palet intrat cu el.
+const paletCuPret = (cond) => {
+  q(`INSERT INTO ct_paleti (cod, produs_id, cantitate, cantitate_intrare, um, data_intrare, pret_unitar, pret_sursa) SELECT 'TPI-' || id, id, 1000, 1000, unitate_masura, '2026-01-01', pret_achizitie, 'scris la intrare' FROM produse WHERE (${cond}) AND COALESCE(pret_achizitie, 0) > 0 AND NOT EXISTS (SELECT 1 FROM ct_paleti x WHERE x.cod = 'TPI-' || produse.id)`);
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, cantitate, um, pret_unitar, pret_sursa) SELECT p.id, p.produs_id, 1000, p.um, p.pret_unitar, p.pret_sursa FROM ct_paleti p WHERE p.cod LIKE 'TPI-%' AND NOT EXISTS (SELECT 1 FROM ct_palet_linii l WHERE l.palet_id = p.id)`);
+};
+const scoatePaleti = (cond) => {
+  q(`DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE cod LIKE 'TPI-%' AND produs_id IN (SELECT id FROM produse WHERE ${cond}))`);
+  q(`DELETE FROM ct_paleti WHERE cod LIKE 'TPI-%' AND produs_id IN (SELECT id FROM produse WHERE ${cond})`);
+};
 function curata() {
+  scoatePaleti(`cod LIKE '${PFX}%'`);
   q(`DELETE FROM retete_componente WHERE produs_id IN (SELECT id FROM produse WHERE cod LIKE '${PFX}%')
         OR componenta_id IN (SELECT id FROM produse WHERE cod LIKE '${PFX}%')`);
   q(`DELETE FROM produse WHERE cod LIKE '${PFX}%'`);
 }
-const produs = (cod, den, um, pret) =>
-  Number(q(`INSERT INTO produse (cod, denumire, unitate_masura, pret_achizitie) VALUES (${lit(cod)}, ${lit(den)}, ${lit(um)}, ${pret}) RETURNING id`)[0].id);
+const produs = (cod, den, um, pret) => {
+  const idNou = Number(q(`INSERT INTO produse (cod, denumire, unitate_masura, pret_achizitie) VALUES (${lit(cod)}, ${lit(den)}, ${lit(um)}, ${pret}) RETURNING id`)[0].id);
+  paletCuPret(`id = ${idNou}`);
+  return idNou;
+};
 const cant = (finit, comp) => Number(unul(`SELECT cantitate FROM retete_componente WHERE produs_id = ${finit} AND componenta_id = ${comp}`));
 const bazaDe = (id) => unul(`SELECT reteta_baza FROM produse WHERE id = ${id}`);
 
