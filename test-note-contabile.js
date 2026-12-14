@@ -160,6 +160,7 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   const A = pal("NCT-A", MP, 1000, 5, "materie primă", R1);
   pal("NCT-B", MP, 200, 6, "consumabile", R1);
   pal("NCT-C", MP, 300, 5, "materie primă", R2);
+  pal("NCT-M", MP, 10, 20, "produse finite", R2);
   let r, n;
 
   console.log("\n── Recepțiile ──────────────────────────────────────────────");
@@ -167,6 +168,11 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   egal("recepție cu factura furnizorului legată: 301 = 401, la valoarea paleților, pe firma facturii", [scurt(nota("receptie", R1, "stoc:materie")), Number(nota("receptie", R1, "stoc:materie").firma_id), nota("receptie", R1, "stoc:materie").data], [["301", "401", 5000, "propusa"], F2, "2031-03-05"]);
   egal("consumabilele aceleiași recepții au nota lor: 3028 = 401", scurt(nota("receptie", R1, "stoc:consumabile")), ["3028", "401", 1200, "propusa"]);
   egal("recepție fără factură găsită: 301 = 408, pe firma implicită", [scurt(nota("receptie", R2, "stoc:materie")), nota("receptie", R2, "stoc:materie").operatiune, Number(nota("receptie", R2, "stoc:materie").firma_id)], [["301", "408", 1500, "propusa"], "receptie_fara_factura", F1]);
+  egal("marfa cumpărată („produse finite” venite de la furnizor) e MARFĂ: 371 = 408, pe rolul ei", [scurt(nota("receptie", R2, "stoc:marfuri")), nota("receptie", R2, "stoc:finite")], [["371", "408", 200, "propusa"], undefined]);
+  egal("produse finite și mărfuri, despărțite după de unde vine marfa", [NC.felMarfa("produse finite", { sursa: "productie" }), NC.felMarfa("produse finite", { sursa: "furnizor" }), NC.felMarfa("produse finite", { facut: 1 }), NC.felMarfa("produse finite", {}), NC.felMarfa("materie primă", { sursa: "furnizor" })], ["finite", "marfuri", "finite", "marfuri", "materie"]);
+  egal("regulile le țin separat: 345 pentru produse finite, 371 pentru mărfuri", [NC.REGULI["produse_finite:finite"][0], NC.REGULI["receptie:marfuri"][0], NC.REGULI["consum_intern:finite"], NC.REGULI["consum_intern:marfuri"], NC.FELURI.finite, NC.FELURI.marfuri], ["345", "371", ["711", "345"], ["607", "371"], "produse finite", "mărfuri"]);
+  egal("semifabricatele sunt pe 341 peste tot", [NC.REGULI["produse_finite:intermediare"], NC.REGULI["consum_intern:intermediare"]], [["341", "711"], ["711", "341"]]);
+  egal("la recepția de la furnizor nu există produse finite, nici semifabricate: doar mărfuri, materii prime, consumabile", Object.keys(NC.REGULI).filter((k) => /^receptie/.test(k)).map((k) => k.split(":")[1]).sort().join(","), "consumabile,consumabile,marfuri,marfuri,materie,materie");
   r = await NC.genereaza();
   egal("a doua generare nu dublează și nu schimbă nimic", [r.noi, r.actualizate], [0, 0]);
 
