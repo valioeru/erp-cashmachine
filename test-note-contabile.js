@@ -368,6 +368,33 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   r = await cer("post", "/financiar/note-contabile/noua", FIN, { body: { data: "2031-03-31", firma_id: String(F1), document: "NC-TEST 1", cont_debit: "6811", cont_credit: "2813", suma: "250", explicatie: "Nc amortizare" } });
   egal("nota scrisă de mână intră ca atare și nu e atinsă de generare", [/ok=/.test(unde(r)), (await NC.genereaza(), q(`SELECT cont_debit, cont_credit, suma, stare, sursa_tip FROM note_contabile WHERE document = 'NC-TEST 1'`).map((x) => [x.cont_debit, x.cont_credit, Number(x.suma), x.stare, x.sursa_tip]))], [true, [["6811", "2813", 250, "modificata", "manual"]]]);
 
+  console.log("\n── Recepția își caută factura după furnizor și valoare ─────");
+  const R7 = 98677, R8 = 98678, FV7 = 98681, FW1 = 98682, FW2 = 98683;
+  const stergeV = () => {
+    q(`DELETE FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id IN (${R7}, ${R8})`);
+    q(`DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE receptie_id IN (${R7}, ${R8}))`);
+    q(`DELETE FROM ct_paleti WHERE receptie_id IN (${R7}, ${R8})`);
+    q(`DELETE FROM receptii WHERE id IN (${R7}, ${R8})`);
+    q(`DELETE FROM facturi_linii WHERE factura_id IN (${FV7}, ${FW1}, ${FW2})`);
+    q(`DELETE FROM facturi WHERE id IN (${FV7}, ${FW1}, ${FW2})`);
+  };
+  stergeV();
+  q(`INSERT INTO receptii (id, numar, sursa, stare, partiala, partener_id, document_extern, data, finalizata_la) VALUES (${R7}, 'REC-NC-7', 'furnizor', 'finalizata', 0, ${FZ}, 'AVZ 900', '2031-05-10', '2031-05-10 10:00:00'), (${R8}, 'REC-NC-8', 'furnizor', 'finalizata', 0, ${FZ}, 'AVZ 901', '2031-06-10', '2031-06-10 10:00:00')`);
+  pal("NCT-V7", MP, 100, 43.21, "materie primă", R7);
+  pal("NCT-V8", MP, 100, 70, "materie primă", R8);
+  // O singură factură a furnizorului cu aceeași valoare (4.330 față de 4.321, sub 1%), la trei zile după recepție.
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FV7}, 'FV', 7, ${FZ}, 'achizitie', '2031-05-13', 'emisa', 'FV 0007', ${F1}, 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FV7}, NULL, 'Total factură', 1, 4330, 21)`);
+  // Două facturi cu aceeași valoare pentru cealaltă recepție: nu se ghicește.
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FW1}, 'FW', 1, ${FZ}, 'achizitie', '2031-06-11', 'emisa', 'FW 0001', ${F1}, 1), (${FW2}, 'FW', 2, ${FZ}, 'achizitie', '2031-06-12', 'emisa', 'FW 0002', ${F1}, 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FW1}, NULL, 'Total factură', 1, 7000, 21), (${FW2}, NULL, 'Total factură', 1, 7000, 21)`);
+  await NC.genereaza();
+  const n7 = q(`SELECT operatiune, cont_debit, cont_credit, factura_id, explicatie FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R7}`)[0];
+  bine("numărul de pe recepție e al avizului, dar factura furnizorului cu aceeași valoare se leagă singură: 301 = 401", n7.operatiune === "receptie" && n7.cont_debit === "301" && /^401/.test(n7.cont_credit) && /FV 0007/.test(n7.explicatie), JSON.stringify(n7));
+  const n8 = q(`SELECT operatiune, cont_credit, factura_id FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R8}`)[0];
+  bine("două facturi la fel de potrivite: ERP-ul nu ghicește, recepția rămâne pe 408, de legat de om", n8.operatiune === "receptie_fara_factura" && /^408/.test(n8.cont_credit) && !n8.factura_id, JSON.stringify(n8));
+  stergeV();
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);
