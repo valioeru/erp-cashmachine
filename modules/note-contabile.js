@@ -148,6 +148,7 @@ function register(router) {
           <datalist id="facturi-de-asociat">${candidate.map((x) => `<option value="${esc(optF(x))}"></option>`).join("")}</datalist>
         </label>
         <p class="explic" style="font-size:12px;margin-top:-6px">O factură poate fi legată de mai multe note; din valoarea ei fără TVA se scade suma fiecărei note legate. Lasă gol ca să desfaci legătura.
+          <br>Legarea schimbă nota: un consum intern legat de o factură emisă devine descărcare de gestiune la vânzare către clientul facturii (711 sau 607 în loc de consum); o recepție „factura nesosită” legată de factura furnizorului trece de pe 408 pe 401.
           ${asociata ? `<br><b>${esc(asociata.document)}</b> · ${esc(asociata.partener)}: fără TVA ${money(asociata.net)}, asociat ${money(asociata.asociat)}, <b${asociata.rest < -0.005 ? ' style="color:var(--danger)"' : ""}>rămas ${money(asociata.rest)}</b> · <a href="/facturi/${asociata.id}">deschide factura</a>` : ""}
           ${candidate.length ? "" : "<br>Nicio factură găsită."}
           <br>Nu găsești factura în listă? Caut-o cu căsuța de sub formular.
@@ -258,7 +259,8 @@ function register(router) {
     const inapoi = inapoiBun(b.inapoi);
     const r = await NC.modifica(ctx.params.id, b, ctx.user);
     if (!r.ok) return redirect(ctx.res, `${BAZA}/${parseInt(ctx.params.id, 10) || 0}?${inapoi}&eroare=${encodeURIComponent(r.eroare)}`);
-    const despreFactura = r.factura ? ` Legată de factura ${r.factura.document}: rămas de asociat ${money(r.factura.rest)}${r.depasit ? " — ATENȚIE, notele legate depășesc valoarea facturii cu " + money(r.depasit) : ""}.` : "";
+    const despreSchimbare = r.schimbata ? ` Nota s-a schimbat: ${r.schimbata}.` : "";
+    const despreFactura = despreSchimbare + (r.factura ? ` Legată de factura ${r.factura.document}: rămas de asociat ${money(r.factura.rest)}${r.depasit ? " — ATENȚIE, notele legate depășesc valoarea facturii cu " + money(r.depasit) : ""}.` : "");
     redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent((b.valideaza === "1" ? "Nota a fost validată." : "Nota a fost modificată.") + despreFactura)}`);
   });
 
