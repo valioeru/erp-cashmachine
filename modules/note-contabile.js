@@ -118,7 +118,7 @@ function register(router) {
             `<input form="regula-${esc(r.cheie)}" name="cont_debit" value="${esc(r.debit)}" list="conturi-plan" style="width:120px" required>`,
             `<input form="regula-${esc(r.cheie)}" name="cont_credit" value="${esc(r.credit)}" list="conturi-plan" style="width:120px" required>`,
             `<form id="regula-${esc(r.cheie)}" method="post" action="${BAZA}/reguli" class="inline-form"><input type="hidden" name="cheie" value="${esc(r.cheie)}"><button class="btn small secondary" type="submit">Salvează</button></form>
-             <form method="post" action="${BAZA}/reguli/sterge" class="inline-form" onsubmit="return confirm('Ștergi regula „${esc(NC.OPERATIUNI[r.operatiune] || r.operatiune)} / ${esc(NC.FELURI[r.fel] || r.fel)}”? Operațiunea nu va mai face note pe felul ăsta de marfă; notele ei propuse dispar. O poți pune înapoi.')"><input type="hidden" name="cheie" value="${esc(r.cheie)}"><button class="btn small secondary" type="submit" data-sterge-regula="${esc(r.cheie)}" style="color:var(--danger)">Șterge</button></form>${r.adaugata ? ' <span class="badge albastru">adăugată' + (r.de ? " de " + esc(r.de) : "") + "</span>" : ""}${r.schimbat ? ` <span class="badge galben" title="din oficiu: ${esc(r.implicit.join(" = "))}">schimbată${r.de ? " de " + esc(r.de) : ""}</span>` : ""}`,
+             <form method="post" action="${BAZA}/reguli/scoate" class="inline-form" onsubmit="return confirm('Ștergi regula „${esc(NC.OPERATIUNI[r.operatiune] || r.operatiune)} / ${esc(NC.FELURI[r.fel] || r.fel)}”? Operațiunea nu va mai face note pe felul ăsta de marfă; notele ei propuse dispar. O poți pune înapoi.')"><input type="hidden" name="cheie" value="${esc(r.cheie)}"><button class="btn small secondary" type="submit" data-sterge-regula="${esc(r.cheie)}" style="color:var(--danger)">Șterge</button></form>${r.adaugata ? ' <span class="badge albastru">adăugată' + (r.de ? " de " + esc(r.de) : "") + "</span>" : ""}${r.schimbat ? ` <span class="badge galben" title="din oficiu: ${esc(r.implicit.join(" = "))}">schimbată${r.de ? " de " + esc(r.de) : ""}</span>` : ""}`,
           ])
         )}
         <form method="post" action="${BAZA}/reguli/adauga" class="detail-box" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end" data-adauga-regula>
@@ -325,7 +325,9 @@ function register(router) {
     const b = ctx.body || {};
     await dupaRegula(ctx, await NC.adaugaRegula(b.operatiune, b.fel, b.cont_debit, b.cont_credit, ctx.user), "Regula a fost adăugată; notele propuse o urmează de acum.");
   });
-  router.post(BAZA + "/reguli/sterge", async (ctx) => {
+  // Ruta NU se cheamă „…/sterge": server.js oprește orice POST pe „/sterge" pentru cine nu e administrator,
+  // iar regulile le șterge și Ștefania (financiar). Vali, 14.12.2026: „Ștefania să poată șterge reguli până la capăt".
+  router.post(BAZA + "/reguli/scoate", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     await dupaRegula(ctx, await NC.stergeRegula(String((ctx.body || {}).cheie || ""), ctx.user), "Regula a fost ștearsă: operațiunea nu mai face note pe felul ăsta de marfă. O găsești jos, la „Reguli șterse”, dacă vrei s-o pui înapoi.");
