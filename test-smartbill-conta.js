@@ -165,7 +165,12 @@ SC._transport(async (cale, { antete, corp }) => {
   bine("ce iese spre pagină nu conține parola sau tokenul", !JSON.stringify(s).includes(stare.parolaBuna) && !JSON.stringify(s).includes("JWT-"));
 
   console.log("\n── Firma ───────────────────────────────────────────────────");
-  await SC.balanta({ de: "2031-01-01", la: "2031-11-30" }).then(() => bine("fără firmă aleasă balanța nu se cere", false), (e) => bine("fără firmă aleasă balanța nu se cere", /Alege firma/.test(e.message)));
+  egal("fără firmă aleasă, citirea ia singură firma cu CUI-ul firmei implicite din ERP", (await SC.firmaPentru()).nume, "CASH MACHINE S.R.L.");
+  egal("firma se poate cere după id-ul din SmartBill, după CUI sau după o bucată din nume", [(await SC.firmaPentru("502")).nume, (await SC.firmaPentru("RO27244210")).custCompanyId, (await SC.firmaPentru("warehouse")).custCompanyId], ["WAREHOUSE ALL SRL", "501", "502"]);
+  await SC.firmaPentru("Firma Inexistenta").then(() => bine("o firmă necunoscută e refuzată, nu ghicită", false), (e) => bine("o firmă necunoscută e refuzată, nu ghicită", e.cod === 400));
+  cereri.length = 0;
+  await SC.balanta({ de: "2031-01-01", la: "2031-11-30", firma: "502" });
+  egal("balanța cerută pe Warehouse All pleacă pe firma ei, fără să schimbe firma din oficiu", [cereri.filter((c) => c.corp && c.corp.custCompanyId).every((c) => c.corp.custCompanyId === "502"), (await SC.stare()).firma], [true, null]);
   r = await cer("post", "/configurari/smartbill-conta/firma", ADMIN, { body: { custCompanyId: "999" } });
   bine("o firmă la care utilizatorul n-are acces e refuzată", /eroare=/.test(unde(r)));
   r = await cer("post", "/configurari/smartbill-conta/firma", ADMIN, { body: { custCompanyId: "501" } });
