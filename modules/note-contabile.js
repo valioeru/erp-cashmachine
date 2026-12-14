@@ -40,7 +40,10 @@ function register(router) {
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
     const AFISATE = 3000;
-    const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE });
+    // Din oficiu notele se văd STRÂNSE PE PRODUS (Vali, 14.12.2026); „pe paleți" arată fiecare mișcare.
+    const pePaleti = String(q.vedere || "") === "paleti";
+    const note = pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [];
+    const stranse = pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
     const rez = await NC.rezumat({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
     const total = rez.suma;
     const centr = rez.centralizator;
@@ -84,8 +87,31 @@ function register(router) {
         <div class="card"><div class="label">Aduse la zi acum</div><div class="value">${gen.eroare ? "—" : (gen.noi || 0) + (gen.actualizate || 0)}</div><div style="font-size:12px">${gen.eroare ? "" : `${gen.noi || 0} noi, ${gen.actualizate || 0} recalculate, ${gen.neatinse || 0} ținute de om`}</div></div>
       </div>
 
-      <h2 style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap">Notele <a class="btn small secondary" href="${BAZA}/export.xlsx?${coada}" data-export-xlsx>Descarcă Excel</a> <a class="btn small secondary" href="${BAZA}/export.csv?${coada}">Descarcă CSV</a> <a class="btn small secondary" href="${BAZA}/noua?${FF.coada(f)}">+ Notă scrisă de mână</a></h2>
-      ${rez.note > note.length ? `<p style="font-size:13px;color:var(--text-muted)" data-doar-primele>Se văd cele mai noi ${note.length} din ${rez.note} note; totalurile și centralizatorul le cuprind pe toate. Îngustează filtrul sau descarcă CSV-ul pentru restul.</p>` : ""}
+      <h2 style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap">Notele
+        <span style="font-size:13px;font-weight:400" data-vedere>${pePaleti ? `<a href="${BAZA}?${coada}">strânse pe produs</a> · <strong>pe paleți</strong>` : `<strong>strânse pe produs</strong> · <a href="${BAZA}?${coada}&vedere=paleti">pe paleți (fiecare mișcare)</a>`}</span>
+        <a class="btn small secondary" href="${BAZA}/export.xlsx?${coada}" data-export-xlsx>Descarcă Excel</a> <a class="btn small secondary" href="${BAZA}/export.csv?${coada}">Descarcă CSV</a> <a class="btn small secondary" href="${BAZA}/noua?${FF.coada(f)}">+ Notă scrisă de mână</a></h2>
+      ${
+        !pePaleti && stranse.length
+          ? `<p style="font-size:13px;color:var(--text-muted);margin:0 0 6px">O linie pe operațiune, produs și pereche de conturi, cu suma tuturor paleților din perioadă. Așa pleacă și în SmartBill Conta. Conturile se schimbă la „pe paleți” sau din regulile de mai jos.</p>` +
+            table(
+              ["Perioada", "Operațiune", "Produs", "Debit", "Credit", "Note", "Sumă", "Stare", ""],
+              stranse.map((g) => [
+                g.de === g.la ? dataRo(g.de) : `${dataRo(g.de)} – ${dataRo(g.la)}`,
+                esc(NC.OPERATIUNI[g.operatiune] || g.operatiune),
+                g.produs ? esc(g.produs) : `<span style="font-size:12.5px">${esc(g.document || "")}${g.explicatie ? " · " + esc(String(g.explicatie).slice(0, 110)) : ""}</span>`,
+                `<b>${esc(g.cont_debit)}</b>`,
+                `<b>${esc(g.cont_credit)}</b>`,
+                g.note,
+                Math.abs(g.suma) >= 0.005 ? money(g.suma) + (g.fara ? `<div style="font-size:11px;color:#b3261e">${g.fara} fără valoare</div>` : "") : '<span class="badge rosu">fără valoare</span>',
+                g.validate === g.note ? '<span class="badge verde">validate</span>' : g.validate || g.modificate ? `<span class="badge galben">${g.validate} validate${g.modificate ? ", " + g.modificate + " modificate" : ""} din ${g.note}</span>` : '<span class="badge gri">propuse</span>',
+                g.note === 1 ? `<a class="btn small secondary" href="${BAZA}/${g.prima}?${coada}">Modifică</a>` : `<a class="btn small secondary" href="${BAZA}?${coada}&vedere=paleti" title="Vezi fiecare mișcare">Paleții</a>`,
+              ]),
+              { filtre: "note-contabile-produs", cauta: true }
+            )
+          : ""
+      }
+      ${!pePaleti && !stranse.length ? '<p style="color:var(--text-muted)">Nicio notă în perioada aleasă.</p>' : ""}
+      ${pePaleti && rez.note > note.length ? `<p style="font-size:13px;color:var(--text-muted)" data-doar-primele>Se văd cele mai noi ${note.length} din ${rez.note} note; totalurile și centralizatorul le cuprind pe toate. Îngustează filtrul sau descarcă CSV-ul pentru restul.</p>` : ""}
       ${
         note.length
           ? table(
@@ -191,7 +217,7 @@ function register(router) {
             : `<p style="margin:6px 0"><strong data-de-trimis>${p.deTrimis.length}</strong> ${p.deTrimis.length === 1 ? "notă de scris" : "note de scris"} în Conta
                  (${p.deTrimis.filter((x) => x.actiune === "noua").length} noi, ${p.deTrimis.filter((x) => x.actiune === "corecteaza").length} de corectat${p.deTrimis.some((x) => x.actiune === "scoate") ? `, ${p.deTrimis.filter((x) => x.actiune === "scoate").length} de scos` : ""}),
                  strânse din ${p.deTrimis.reduce((t, x) => t + x.note, 0)} note ale ERP-ului; luna are ${p.total} note.
-                 <span class="mic">În Conta pleacă totalul pe zi, operațiune și pereche de conturi — o singură notă pentru toți paleții, nu câte una pe palet.</span></p>
+                 <span class="mic">În Conta pleacă totalul lunii pe operațiune, produs și pereche de conturi — o singură notă pentru toți paleții, nu câte una pe palet sau pe zi.</span></p>
                <ul class="mic" style="margin:0 0 8px 18px">
                  <li>${s.nevalidate || 0} nevalidate — se trimit doar notele validate de un om${s.nevalidate ? `: <form method="post" action="${BAZA}/conta/valideaza-luna" class="inline-form" onsubmit="return confirm('Validezi toate notele cu valoare ale lunii ${lunaRo(luna)} pe ${esc(numeFirma)}? Înseamnă că cineva le-a văzut și sunt bune de trimis.')"><input type="hidden" name="firma" value="${firma}"><input type="hidden" name="luna" value="${luna}"><input type="hidden" name="inapoi" value="${esc(coada)}"><button class="link-btn" type="submit" data-valideaza-luna>validează-le pe toate cele cu valoare</button></form>` : ""}</li>
                  <li>${s.fara_valoare || 0} fără valoare — nu se trimit niciodată</li>

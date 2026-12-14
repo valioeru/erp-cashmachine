@@ -148,6 +148,13 @@ const CATEGORII = [
     ],
   },
   {
+    titlu: "Producție și profitabilitate",
+    descriere: "Ce s-a produs, cât a costat și cu ce marjă se vinde.",
+    rapoarte: [
+      { href: "/rapoarte/productie", nume: "Ce am produs — pe zile și pe produse", desc: "Marfa intrată în depozit din producție: cantități și cost de producție pe fiecare zi și pe fiecare produs, cu totalul perioadei. Din oficiu luna în curs; intră tot ce s-a produs, și produsele finite, și semifabricatele. Căutare pe produs." },
+    ],
+  },
+  {
     titlu: "Comerciale",
     descriere: "Clienți și vânzare: pipeline, activitate, clienți în risc de pierdere.",
     rapoarte: [
@@ -4303,6 +4310,70 @@ function register(router) {
   });
 
   // ---- Comercial: clienți activi / inactivi -----------------------------
+  // ---- Producție: ce am produs, pe zile și pe produse (lib/raport-productie.js; Vali, 14.12.2026) ----
+  router.get("/rapoarte/productie", async (ctx) => {
+    const RP = require("../lib/raport-productie");
+    const q = ctx.query || {};
+    const per = RP.perioada(q);
+    const categorie = String(q.categorie || "").trim();
+    const cauta = String(q.q || "").trim().slice(0, 80);
+    const r = await RP.raport({ de: per.de, la: per.la, categorie, q: cauta });
+    const nrRo = (v, z) => Number(v || 0).toLocaleString("ro-RO", { maximumFractionDigits: z == null ? 3 : z });
+    const cant = (l) => (l.length ? l.map((x) => `${nrRo(x.cantitate)} ${esc(x.um)}`).join(" + ") : "—");
+    const cost = (v) => (v == null ? '<span class="badge galben">fără cost</span>' : `${nrRo(v, 4)} lei`);
+    const lunaTrecuta = (() => { const [a, l] = per.de.slice(0, 7).split("-").map(Number); const d = new Date(Date.UTC(a, l - 2, 1)); const k = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; return { de: `${k}-01`, la: `${k}-${String(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()).padStart(2, "0")}` }; })();
+    const coada = (o) => Object.entries(Object.assign({ de: per.de, la: per.la, categorie, q: cauta }, o)).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+    const continut = `
+      <h1>Ce am produs — pe zile și pe produse</h1>
+      <p style="max-width:900px;color:var(--text-muted);font-size:13px">Marfa intrată în depozit din producție (recepțiile din producție, finalizate), în ziua în care a ajuns în depozit. Intră tot ce s-a produs: produse finite, semifabricate, orice categorie.
+        Costul e prețul de intrare de pe palet — costul real pe loturi, costul din rețetă sau o estimare. Cantitățile se adună doar pe aceeași unitate de măsură.</p>
+      <form method="get" action="/rapoarte/productie" class="filtre" data-filtru-productie style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center">
+        <label>de la <input type="date" name="de" value="${per.de}"></label>
+        <label>până la <input type="date" name="la" value="${per.la}"></label>
+        <label>Categorie <select name="categorie"><option value="">toate</option>${r.categorii.map((c) => `<option value="${esc(c)}"${c === categorie ? " selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+        <label>Produs <input name="q" value="${esc(cauta)}" placeholder="denumire sau cod" style="min-width:220px"></label>
+        <button class="btn secondary" type="submit">Arată</button>
+        <a href="/rapoarte/productie">luna în curs</a> · <a href="/rapoarte/productie?${coada({ de: lunaTrecuta.de, la: lunaTrecuta.la })}">luna dinainte</a> · <a href="/rapoarte/productie?${coada({ de: per.la.slice(0, 4) + "-01-01", la: per.la.slice(0, 4) + "-12-31" })}">tot anul</a>
+      </form>
+      <div class="cards" data-total-productie>
+        <div class="card"><div class="label">Valoare produsă, la cost</div><div class="value">${money(r.total.valoare)}</div><div style="font-size:12px">${dataRo(per.de)} – ${dataRo(per.la)}</div></div>
+        <div class="card"><div class="label">Cantitate produsă</div><div class="value" style="font-size:18px">${cant(r.total.cantitati)}</div></div>
+        <div class="card"><div class="label">Produse · zile cu producție</div><div class="value">${r.total.produse} · ${r.total.zile}</div><div style="font-size:12px">${r.total.paleti} ${r.total.paleti === 1 ? "palet" : "paleți"}</div></div>
+        <div class="card"><div class="label">Fără cost</div><div class="value"${r.total.randuriFaraCost ? ' style="color:#b3261e"' : ""}>${r.total.randuriFaraCost}</div><div style="font-size:12px">rânduri cu paleți fără preț — nu intră în valoare</div></div>
+      </div>
+      ${
+        r.detaliu.length
+          ? `<h2>Pe produse — totalul perioadei</h2>
+             ${table(
+               ["Produs", "Cod", "Categorie", "Cantitate", "UM", "Cost / unitate", "Total", "Zile", "Paleți"],
+               r.produse.map((x) => [
+                 x.produs_id ? `<a href="/produse/${x.produs_id}">${esc(x.produs)}</a>` : esc(x.produs),
+                 esc(x.cod), esc(x.categorie), nrRo(x.cantitate), esc(x.um), cost(x.cost_unitar),
+                 money(x.valoare) + (x.fara_cost > 0.0005 ? `<div style="font-size:11px;color:#b3261e">${nrRo(x.fara_cost)} ${esc(x.um)} fără cost</div>` : ""),
+                 x.zile, x.paleti,
+               ]),
+               { filtre: "raport-productie-produse", cauta: true }
+             )}
+             <h2 style="margin-top:22px">Pe zile</h2>
+             ${table(
+               ["Ziua", "Produse", "Cantitate", "Paleți", "Total"],
+               r.zile.map((z) => [dataRo(z.zi), z.produse, cant(z.cantitati), z.paleti, money(z.valoare) + (z.fara_cost ? ' <span class="badge galben">are paleți fără cost</span>' : "")]),
+               { total: ["Total", r.total.produse, cant(r.total.cantitati), r.total.paleti, money(r.total.valoare)] }
+             )}
+             <h2 style="margin-top:22px">Zi cu zi, pe produse</h2>
+             ${table(
+               ["Ziua", "Produs", "Categorie", "Cantitate", "UM", "Cost / unitate", "Total", "Paleți", "Comanda de producție"],
+               r.detaliu.map((x) => [
+                 dataRo(x.zi), x.produs_id ? `<a href="/produse/${x.produs_id}">${esc(x.produs)}</a>` : esc(x.produs), esc(x.categorie), nrRo(x.cantitate), esc(x.um), cost(x.cost_unitar), money(x.valoare), x.paleti,
+                 x.productie_id ? `<a href="/productie/${x.productie_id}">${esc(x.productie_numar || "#" + x.productie_id)}</a>${x.comenzi > 1 ? ` și încă ${x.comenzi - 1}` : ""}` : "—",
+               ]),
+               { filtre: "raport-productie-zile", cauta: true }
+             )}`
+          : `<p data-nimic-produs style="color:var(--text-muted)">Nimic intrat din producție în perioada și cu filtrul ales.</p>`
+      }`;
+    send(ctx.res, 200, pagina(ctx, "Ce am produs — pe zile și pe produse", "/rapoarte/productie", continut));
+  });
+
   router.get("/rapoarte/clienti", async (ctx) => {
     const prag = Math.min(1095, Math.max(30, parseInt(ctx.query.prag || "180", 10) || 180));
     const limita = new Date(Date.now() - prag * 86400000).toISOString().slice(0, 10);
