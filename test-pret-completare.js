@@ -180,6 +180,16 @@ const linia = (id) => { const x = q(`SELECT pret_unitar, pret_sursa FROM ct_pale
   egal("a doua oară nu mai are ce scrie din test", (await PC.propune({})).deScris.filter((x) => x.produs_id >= 99911 && x.produs_id <= 99919).length, 0);
   bine("aceeași unitate scrisă altfel", PC.aceeasiUm("Buc.", "bucăți") && PC.aceeasiUm("role", "rola") && !PC.aceeasiUm("kg", "rola") && PC.aceeasiUm("", "kg"));
 
+  console.log("\n── Factura furnizorului ────────────────────────────────────");
+  q(`DELETE FROM facturi_linii WHERE factura_id = 99931`); q(`DELETE FROM facturi WHERE id = 99931`); q(`DELETE FROM parteneri WHERE id = 99930`);
+  q(`INSERT INTO parteneri (id, nume, tip) VALUES (99930, 'Pc Furnizor SA', 'furnizor')`);
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, activ) VALUES (99931, 'X', 1, 99930, 'achizitie', '2031-01-06', 'emisa', 'PCF 77', 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (99931, NULL, 'pc marfă neștiută', 100, 1.85, 21)`);
+  await PC.completeaza({});
+  egal("produsul găsit pe factura furnizorului după denumire: prețul de pe ea", linia(a6), [1.85, "estimat: factura furnizorului PCF 77 (Pc Furnizor SA)"]);
+  q(`UPDATE ct_palet_linii SET pret_unitar = NULL, pret_sursa = NULL WHERE palet_id = ${a6}`); q(`UPDATE ct_paleti SET pret_unitar = NULL, pret_sursa = NULL WHERE id = ${a6}`);
+  q(`DELETE FROM facturi_linii WHERE factura_id = 99931`); q(`DELETE FROM facturi WHERE id = 99931`); q(`DELETE FROM parteneri WHERE id = 99930`);
+
   console.log("\n── Ca la marjă: prețul de vânzare × rata de cost ───────────");
   q(`UPDATE produse SET pret_vanzare = 10, cost_rata = 0.62 WHERE id = ${P(6)}`);
   await PC.completeaza({});
