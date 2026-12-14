@@ -1,0 +1,240 @@
+"use strict";
+// Note contabile pentru stoc și producție, filtrul de firmă și perioada din Financiar (Vali, 14.12.2026).
+const path = require("path");
+const fs = require("fs");
+const Module = require("module");
+const { execFileSync } = require("child_process");
+
+const RAD = __dirname;
+const ENV = Object.assign({}, process.env, { PGHOST: "127.0.0.1", PGPORT: "5433", PGUSER: "postgres", PGDATABASE: "erp" });
+const lit = (v) => (v == null ? "NULL" : typeof v === "number" ? String(v) : "'" + String(v).replace(/'/g, "''") + "'");
+function csv(t) {
+  const R = []; let c = "", r = [], q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { r.push(c); c = ""; }
+    else if (ch === "\n") { r.push(c); R.push(r); r = []; c = ""; }
+    else if (ch !== "\r") c += ch;
+  }
+  if (c !== "" || r.length) { r.push(c); R.push(r); }
+  return R;
+}
+function q(sql, p) {
+  let i = 0;
+  const s = String(sql).replace(/\?/g, () => lit((p || [])[i++]));
+  let out;
+  try { out = execFileSync("psql", ["-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-c", s], { env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); }
+  catch (e) { throw new Error("SQL a picat:\n" + s.slice(0, 400) + "\n-> " + (e.stderr || e.message)); }
+  const L = csv(out).filter((x) => x.length && !(x.length === 1 && x[0] === ""));
+  if (!L.length) return [];
+  const h = L[0];
+  return L.slice(1).map((x) => { const o = {}; h.forEach((k, j) => (o[k] = x[j] === "" ? null : x[j])); return o; });
+}
+const unul = (sql, p) => { const r = q(sql, p); return r[0] ? Object.values(r[0])[0] : null; };
+
+process.env.DATABASE_URL = "postgres://postgres@127.0.0.1:5433/erp";
+const orig = Module._load;
+Module._load = function (req) {
+  if (req === "pg") return { Pool: function () { return { on: () => {}, query: async () => ({ rows: [] }) }; } };
+  if (/(^|\/)mail$/.test(req)) return { configUtilizator: () => null, trimite: async () => { throw new Error("test: fără email"); } };
+  return orig.apply(this, arguments);
+};
+const db = require(path.join(RAD, "lib", "db.js"));
+db.prepare = (sql) => ({
+  all: async (...p) => q(sql, p),
+  get: async (...p) => q(sql, p)[0] || null,
+  run: async (...p) => {
+    const s = String(sql);
+    if (/^\s*(UPDATE|DELETE)/i.test(s) && !/RETURNING/i.test(s)) {
+      let i = 0;
+      const t = s.replace(/\?/g, () => lit(p[i++]));
+      const out = execFileSync("psql", ["-X", "-v", "ON_ERROR_STOP=1", "-c", t], { env: ENV, encoding: "utf8" });
+      const m = out.match(/(?:UPDATE|DELETE) (\d+)/);
+      return { changes: m ? Number(m[1]) : 0 };
+    }
+    const r = q(sql, p);
+    return { lastInsertRowid: r[0] && r[0].id ? Number(r[0].id) : undefined, changes: r.length };
+  },
+});
+
+
+
+const rute = { get: {}, post: {} };
+const router = { get: (p, h) => { if (!rute.get[p]) rute.get[p] = h; }, post: (p, h) => { if (!rute.post[p]) rute.post[p] = h; }, put: () => {}, delete: () => {} };
+for (const m of ["note-contabile", "ct-park"]) require(path.join(RAD, "modules", m + ".js")).register(router);
+
+function res() {
+  const o = { cod: 0, antet: {}, corp: "" };
+  o.writeHead = (c, h) => { o.cod = c; o.antet = h || {}; return o; };
+  o.setHeader = (k, v) => { o.antet[k] = v; };
+  o.end = (b) => { o.corp = b || ""; };
+  return o;
+}
+async function cer(metoda, cale, user, { body, query } = {}) {
+  let h = rute[metoda][cale];
+  let par = {};
+  if (!h) {
+    for (const [tipar, fn] of Object.entries(rute[metoda])) {
+      const re = new RegExp("^" + tipar.replace(/:[^/]+/g, "([^/]+)") + "$");
+      const m = re.exec(cale);
+      if (m) {
+        const nume = (tipar.match(/:[^/]+/g) || []).map((x) => x.slice(1));
+        par = Object.fromEntries(nume.map((n, i) => [n, m[i + 1]]));
+        h = fn;
+        break;
+      }
+    }
+  }
+  if (!h) throw new Error("nicio rută pentru " + metoda + " " + cale);
+  const r = res();
+  await h({ user, params: par, query: query || {}, body: body || {}, res: r, req: { url: cale, method: metoda.toUpperCase(), headers: {} } });
+  return r;
+}
+const unde = (r) => String((r.antet && r.antet.Location) || "");
+
+let esecuri = 0;
+function bine(descriere, conditie, detaliu) {
+  if (conditie) console.log("  ok     " + descriere);
+  else { console.log("  ESEC   " + descriere + (detaliu !== undefined ? "  -> " + String(detaliu).slice(0, 500) : "")); esecuri++; }
+}
+const egal = (d, a, b) => bine(d + " = " + JSON.stringify(b), JSON.stringify(a) === JSON.stringify(b), JSON.stringify(a));
+
+
+const NC = require(path.join(RAD, "lib", "note-contabile.js"));
+const FF = require(path.join(RAD, "lib", "filtru-financiar.js"));
+const FIN = { id: 98601, nume: "Nc Stefania", rol: "financiar" };
+const DEP = { id: 98602, nume: "Nc Depozit", rol: "depozit" };
+const AGENT = { id: 98603, nume: "Nc Agent", rol: "vanzari" };
+const FZ = 98611, MP = 98621, PF = 98622, CP = 98631, R1 = 98641, R2 = 98642, R3 = 98643, FACT = 98651, F1 = 98661, F2 = 98662;
+const firmeVechi = q("SELECT id FROM firme WHERE implicita = 1").map((x) => Number(x.id));
+function curata() {
+  const ids = q(`SELECT id FROM ct_paleti WHERE cod LIKE 'NCT-%' OR cod LIKE 'RT-NCT-%'`).map((x) => Number(x.id));
+  q(`DELETE FROM note_contabile WHERE (sursa_tip = 'receptie' AND sursa_id IN (${R1},${R2},${R3})) OR explicatie LIKE '%Nc %' OR document LIKE 'NC-TEST%'`);
+  if (ids.length) {
+    const L = ids.join(",");
+    q(`DELETE FROM note_contabile WHERE sursa_tip = 'iesire' AND sursa_id IN (SELECT id FROM ct_iesiri WHERE palet_id IN (${L}))`);
+    q(`DELETE FROM ct_iesiri_linii WHERE iesire_id IN (SELECT id FROM ct_iesiri WHERE palet_id IN (${L}))`);
+    q(`DELETE FROM ct_iesiri WHERE palet_id IN (${L})`);
+    q(`DELETE FROM ct_ocupari WHERE palet_id IN (${L})`);
+    q(`DELETE FROM ct_palet_linii WHERE palet_id IN (${L})`);
+    q(`DELETE FROM ct_paleti WHERE id IN (${L})`);
+  }
+  q(`DELETE FROM note_reguli WHERE modificat_de = 'Nc Stefania'`);
+  q(`DELETE FROM note_contabile WHERE firma_id IN (${F1},${F2})`);
+  q(`DELETE FROM facturi WHERE id = ${FACT}`);
+  q(`DELETE FROM receptii WHERE id IN (${R1},${R2},${R3})`);
+  q(`DELETE FROM comenzi_productie WHERE id = ${CP}`);
+  q(`DELETE FROM produse WHERE id IN (${MP},${PF})`);
+  q(`DELETE FROM parteneri WHERE id = ${FZ}`);
+  q(`DELETE FROM firme WHERE id IN (${F1},${F2})`);
+  q(`DELETE FROM utilizatori WHERE id IN (${FIN.id},${DEP.id},${AGENT.id})`);
+  if (firmeVechi.length) q(`UPDATE firme SET implicita = 1 WHERE id IN (${firmeVechi.join(",")})`);
+}
+const pal = (cod, produs, c, pret, cat, rec, um) => {
+  const id = Number(unul(`INSERT INTO ct_paleti (cod, produs_id, produs_text, cantitate, cantitate_intrare, um, data_intrare, lot, pret_unitar, categorie, receptie_id, furnizor_id) VALUES ('${cod}', ${produs}, 'Nc marfă', ${c}, ${c}, '${um || "kg"}', '2031-03-05', 'LOT-${cod}', ${pret == null ? "NULL" : pret}, '${cat}', ${rec || "NULL"}, ${FZ}) RETURNING id`));
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, produs_text, cantitate, um, lot, pret_unitar) VALUES (${id}, ${produs}, 'Nc marfă', ${c}, '${um || "kg"}', 'LOT-${cod}', ${pret == null ? "NULL" : pret})`);
+  return id;
+};
+const nota = (tip, id, rol) => q(`SELECT cont_debit, cont_credit, suma, stare, operatiune, firma_id, data FROM note_contabile WHERE sursa_tip = '${tip}' AND sursa_id = ${id} AND rol = '${rol}'`)[0];
+const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare];
+
+(async () => {
+  curata();
+  q("UPDATE firme SET implicita = 0");
+  q(`INSERT INTO firme (id, nume, cui, implicita, in_grup) VALUES (${F1}, 'Nc Cash Machine SRL', 'RO98661', 1, 1), (${F2}, 'Nc Warehouse All SRL', 'RO98662', 0, 1)`);
+  for (const u of [FIN, DEP, AGENT]) q(`INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol, activ) VALUES (${u.id}, '${u.nume}', 'nc${u.id}@test.ro', 'x', 'y', '${u.rol}', 1)`);
+  q(`INSERT INTO parteneri (id, nume, tip, cui) VALUES (${FZ}, 'Nc Furnizor SA', 'furnizor', 'RO98611')`);
+  q(`INSERT INTO produse (id, cod, denumire, unitate_masura) VALUES (${MP}, 'NC-MP', 'Nc jumbo', 'kg'), (${PF}, 'NC-PF', 'Nc folie finită', 'rola')`);
+  q(`INSERT INTO receptii (id, numar, sursa, stare, partiala, partener_id, document_extern, data, finalizata_la) VALUES (${R1}, 'REC-NC-1', 'furnizor', 'finalizata', 0, ${FZ}, 'FZ 1001', '2031-03-05', '2031-03-05 10:00:00'), (${R2}, 'REC-NC-2', 'furnizor', 'finalizata', 0, ${FZ}, 'AVZ 77', '2031-03-06', '2031-03-06 10:00:00')`);
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FACT}, 'FZ', 1001, ${FZ}, 'achizitie', '2031-03-05', 'emisa', 'FZ 1001', ${F2}, 1)`);
+  q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, status, trimisa_productie_la, materie_produs_id) VALUES (${CP}, 'NC-CP', 'Nc folie', '100', 'rola', 'in_productie', '2031-03-07 08:00:00', ${MP})`);
+  const A = pal("NCT-A", MP, 1000, 5, "materie primă", R1);
+  pal("NCT-B", MP, 200, 6, "consumabile", R1);
+  pal("NCT-C", MP, 300, 5, "materie primă", R2);
+  let r, n;
+
+  console.log("\n── Recepțiile ──────────────────────────────────────────────");
+  await NC.genereaza();
+  egal("recepție cu factura furnizorului legată: 301 = 401, la valoarea paleților, pe firma facturii", [scurt(nota("receptie", R1, "stoc:materie")), Number(nota("receptie", R1, "stoc:materie").firma_id), nota("receptie", R1, "stoc:materie").data], [["301", "401", 5000, "propusa"], F2, "2031-03-05"]);
+  egal("consumabilele aceleiași recepții au nota lor: 3028 = 401", scurt(nota("receptie", R1, "stoc:consumabile")), ["3028", "401", 1200, "propusa"]);
+  egal("recepție fără factură găsită: 301 = 408, pe firma implicită", [scurt(nota("receptie", R2, "stoc:materie")), nota("receptie", R2, "stoc:materie").operatiune, Number(nota("receptie", R2, "stoc:materie").firma_id)], [["301", "408", 1500, "propusa"], "receptie_fara_factura", F1]);
+  r = await NC.genereaza();
+  egal("a doua generare nu dublează și nu schimbă nimic", [r.noi, r.actualizate], [0, 0]);
+
+  console.log("\n── Materia dată în producție și restul întors ──────────────");
+  await cer("post", "/stocuri/ct-park/iesire", DEP, { body: { paleti: [String(A)], destinatie: "productie", comanda_productie_id: String(CP) } });
+  const ies = Number(unul(`SELECT id FROM ct_iesiri WHERE palet_id = ${A}`));
+  await NC.genereaza();
+  egal("consumul: 601 = 301, 5.000 lei; producția în curs: 331 = 711, aceeași sumă", [scurt(nota("iesire", ies, "consum")), scurt(nota("iesire", ies, "in_curs"))], [["601", "301", 5000, "propusa"], ["331", "711", 5000, "propusa"]]);
+  await require(path.join(RAD, "lib", "neconform.js")).dinProductie({ iesireId: ies, cantitate: "400", user: DEP, bun: true });
+  r = await NC.genereaza();
+  egal("400 kg întoarse: ambele note scad la 3.000 lei", [Number(nota("iesire", ies, "consum").suma), Number(nota("iesire", ies, "in_curs").suma), r.actualizate], [3000, 3000, 2]);
+
+  console.log("\n── Produsele finite din producție ──────────────────────────");
+  q(`INSERT INTO receptii (id, numar, sursa, stare, partiala, comanda_productie_id, data, finalizata_la) VALUES (${R3}, 'REC-NC-3', 'productie', 'finalizata', 0, ${CP}, '2031-03-09', '2031-03-09 15:00:00')`);
+  pal("NCT-F", PF, 100, 31.5, "produse finite", R3, "rola");
+  await NC.genereaza();
+  egal("produsele obținute: 345 = 711 la costul lotului; producția în curs se închide: 711 = 331", [scurt(nota("receptie", R3, "finite:finite")), scurt(nota("receptie", R3, "inchidere:finite"))], [["345", "711", 3150, "propusa"], ["711", "331", 3150, "propusa"]]);
+
+  console.log("\n── Consumul intern ─────────────────────────────────────────");
+  const B = Number(unul(`SELECT id FROM ct_paleti WHERE cod = 'NCT-B'`));
+  await cer("post", "/stocuri/ct-park/iesire", DEP, { body: { paleti: [String(B)], destinatie: "consum", consum_motiv: "Nc ambalare depozit", consum_solicitant: "Nc Depozit" } });
+  const ies2 = Number(unul(`SELECT COALESCE(MAX(id), 0) FROM ct_iesiri WHERE palet_id = ${B}`));
+  await NC.genereaza();
+  egal("consum intern din consumabile: 6028 = 3028", ies2 ? scurt(nota("iesire", ies2, "consum_intern")) : "ieșirea n-a avut loc", ["6028", "3028", 1200, "propusa"]);
+
+  console.log("\n── Regulile de conturi ─────────────────────────────────────");
+  r = await cer("post", "/financiar/note-contabile/reguli", AGENT, { body: { cheie: "consum_productie:materie", cont_debit: "6021", cont_credit: "301" } });
+  bine("un agent nu schimbă reguli", scurt(nota("iesire", ies, "consum"))[0] === "601");
+  r = await cer("post", "/financiar/note-contabile/reguli", FIN, { body: { cheie: "consum_productie:materie", cont_debit: "abc", cont_credit: "301" } });
+  bine("un cont care nu e cont e refuzat", /eroare=/.test(unde(r)));
+  r = await cer("post", "/financiar/note-contabile/reguli", FIN, { body: { cheie: "consum_productie:materie", cont_debit: "601.01", cont_credit: "301.02" } });
+  await NC.genereaza();
+  egal("regula schimbată de financiar, cu analitice: nota propusă o urmează", scurt(nota("iesire", ies, "consum")), ["601.01", "301.02", 3000, "propusa"]);
+
+  console.log("\n── Modificarea de către om ─────────────────────────────────");
+  n = Number(unul(`SELECT id FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R2} AND rol = 'stoc:materie'`));
+  r = await cer("post", `/financiar/note-contabile/${n}`, AGENT, { body: { cont_debit: "371", cont_credit: "401", suma: "1" } });
+  bine("un agent nu modifică note", scurt(nota("receptie", R2, "stoc:materie"))[0] === "301");
+  r = await cer("post", `/financiar/note-contabile/${n}`, FIN, { body: { cont_debit: "301", cont_credit: "401.00012", suma: "1.480,50", explicatie: "Nc corectat după factură", firma_id: String(F2), data: "2031-03-06" } });
+  egal("financiarul schimbă contul (cu analitic), suma și firma; nota devine „modificată”", [scurt(nota("receptie", R2, "stoc:materie")), Number(nota("receptie", R2, "stoc:materie").firma_id)], [["301", "401.00012", 1480.5, "modificata"], F2]);
+  q(`UPDATE ct_paleti SET pret_unitar = 9 WHERE cod = 'NCT-C'`);
+  r = await NC.genereaza();
+  egal("ERP-ul nu mai recalculează nota modificată de om", [Number(nota("receptie", R2, "stoc:materie").suma), r.neatinse >= 1], [1480.5, true]);
+  await cer("post", `/financiar/note-contabile/${n}`, FIN, { body: { cont_debit: "301", cont_credit: "401.00012", suma: "1480,50", valideaza: "1" } });
+  egal("validarea", nota("receptie", R2, "stoc:materie").stare, "validata");
+  await cer("post", `/financiar/note-contabile/${n}/propunere`, FIN, { body: {} });
+  await NC.genereaza();
+  egal("întoarsă la propunere: se recalculează (300 × 9 = 2.700, 301 = 408)", scurt(nota("receptie", R2, "stoc:materie")), ["301", "408", 2700, "propusa"]);
+
+  console.log("\n── Filtrul de firmă și perioada ────────────────────────────");
+  const f0 = await FF.citeste({}, "2031-06-15");
+  egal("din oficiu: cumulat, anul curent întreg", [f0.firma, f0.de, f0.la, f0.implicit], [0, "2031-01-01", "2031-12-31", true]);
+  egal("o firmă care nu există cade pe cumulat; perioada inversată se îndreaptă", [(await FF.citeste({ firma: "123456", de: "2031-05-01", la: "2031-02-01" })).firma, (await FF.citeste({ de: "2031-05-01", la: "2031-02-01" })).de], [0, "2031-02-01"]);
+  const toate = await NC.lista({ de: "2031-01-01", la: "2031-12-31" });
+  const peF2 = await NC.lista({ firma: F2, de: "2031-01-01", la: "2031-12-31" });
+  const peF1 = await NC.lista({ firma: F1, de: "2031-01-01", la: "2031-12-31" });
+  bine("cumulat = firma 1 + firma 2, iar fiecare firmă își vede doar notele ei", toate.length === peF1.length + peF2.length && peF2.length >= 2 && peF2.every((x) => Number(x.firma_id) === F2) && peF1.length >= 2 && peF1.every((x) => Number(x.firma_id) === F1));
+  egal("în afara perioadei nu apare nimic din test", (await NC.lista({ firma: F2, de: "2032-01-01", la: "2032-12-31" })).length, 0);
+  const AZI = new Date().toISOString().slice(0, 10);
+  const aleIesirii = (await NC.lista({ firma: F1, de: AZI, la: AZI })).filter((x) => x.sursa_tip === "iesire" && Number(x.sursa_id) === ies);
+  const c = NC.centralizator(aleIesirii).find((x) => x.debit === "331" && x.credit === "711");
+  egal("centralizatorul adună pe perechea de conturi (331 = 711: 3.000)", c && c.suma, 3000);
+
+  console.log("\n── Pagina ──────────────────────────────────────────────────");
+  r = await cer("get", "/financiar/note-contabile", AGENT, { query: {} });
+  bine("agentul nu vede notele contabile", r.cod === 302);
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F2), de: "2031-01-01", la: "2031-12-31" } });
+  bine("pagina are filtrul de firmă și perioadă, centralizatorul, notele firmei și regulile", r.cod === 200 && r.corp.includes("data-filtru-financiar") && r.corp.includes("Nc Warehouse All SRL") && r.corp.includes("Centralizator pe conturi") && r.corp.includes("data-modifica-nota") && r.corp.includes("data-reguli-note") && r.corp.includes("REC-NC-1"), r.cod);
+  bine("notele celeilalte firme nu apar acolo", !r.corp.includes("REC-NC-3"));
+  r = await cer("get", "/financiar/note-contabile/export.csv", FIN, { query: { firma: String(F1), de: "2031-01-01", la: "2031-12-31" } });
+  bine("exportul CSV dă aceleași note, cu conturile", r.cod === 200 && String(r.corp).includes("Cont debit;Cont credit") && String(r.corp).includes(";345;711;3150,00;"), String(r.corp).slice(0, 200));
+  r = await cer("post", "/financiar/note-contabile/noua", FIN, { body: { data: "2031-03-31", firma_id: String(F1), document: "NC-TEST 1", cont_debit: "6811", cont_credit: "2813", suma: "250", explicatie: "Nc amortizare" } });
+  egal("nota scrisă de mână intră ca atare și nu e atinsă de generare", [/ok=/.test(unde(r)), (await NC.genereaza(), q(`SELECT cont_debit, cont_credit, suma, stare, sursa_tip FROM note_contabile WHERE document = 'NC-TEST 1'`).map((x) => [x.cont_debit, x.cont_credit, Number(x.suma), x.stare, x.sursa_tip]))], [true, [["6811", "2813", 250, "modificata", "manual"]]]);
+
+  curata();
+  console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
+  process.exit(esecuri ? 1 : 0);
+})().catch((e) => { console.error(e); try { curata(); } catch (_) {} process.exit(1); });
