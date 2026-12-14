@@ -175,6 +175,7 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   r = await cer("get", "/financiar/note-contabile/conta/coada.json", FIN, { query: {} });
   const c = corp(r).loturi.find((x) => x.lot === LOT);
   const rFolie = c.note.find((n) => n.note_nr === 4), rJumbo = c.note.find((n) => n.suma === 33), rRec = c.note.find((n) => n.suma === 900), rMan = c.note.filter((n) => n.suma === 250);
+  bine("rândul din coadă își spune operațiunea și sursa, ca să se știe ce fel de document e în Conta", rFolie.operatiune === "productie_in_curs" && /^iesire#/.test(rFolie.sursa) && rFolie.note_ids === undefined, JSON.stringify([rFolie.operatiune, rFolie.sursa]));
   egal("coada dă notele de scris, cu tot ce trebuie pentru formularul din Conta", [c.luna, c.note.length, [rFolie.actiune, rFolie.data, rFolie.document, rFolie.cont_debit, rFolie.cont_credit, rFolie.suma, rFolie.note_nr]], [LUNA, 5, ["noua", "2031-03-06", "ERP 03.2031", "331", "711", 320.5, 4]]);
   bine("agentul nu vede coada", (await cer("get", "/financiar/note-contabile/conta/coada.json", AGENT, { query: {} })).cod === 403);
   r = await cer("post", "/financiar/note-contabile/conta/raport", FIN, { body: { lot: String(LOT), rand: String(rFolie.rand), ok: "1", ref: "NC 501" } });
