@@ -111,7 +111,7 @@ function curata() {
   q(`DELETE FROM comenzi_furnizor_linii WHERE comanda_id IN (${CF1},${CF2},${CF3})`);
   q(`DELETE FROM comenzi_furnizor WHERE id IN (${CF1},${CF2},${CF3})`);
   q(`DELETE FROM retete_componente WHERE produs_id = ${FINIT}`);
-  q(`DELETE FROM comenzi_productie WHERE id = 98951`);
+  q(`DELETE FROM comenzi_productie WHERE id IN (98950, 98951)`);
   q(`DELETE FROM aprovizionari WHERE comanda_id = ${K}`);
   q(`DELETE FROM comenzi_linii WHERE comanda_id = ${K}`);
   q(`DELETE FROM comenzi WHERE id = ${K}`);
@@ -133,16 +133,24 @@ const ro = (z) => z.split("-").reverse().join(".");
   q(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) VALUES (${K}, ${FINIT}, 1000, 12), (${K}, ${MARFA}, 50, 3)`);
   let x, r;
 
+  console.log("\n── Rețeta nu se folosește ──────────────────────────────────");
+  q(`INSERT INTO retete_componente (produs_id, componenta_id, cantitate) VALUES (${FINIT}, ${MARFA}, 3)`);
+  x = await CF.pentru([FINIT], { comandaId: K });
+  bine("produsul cu rețetă (și cu de toate în ea), fără materie aleasă în producție: doar „necomandat”, nicio materie", /data-necomandat/.test(CF.celula(x.get(FINIT), { azi: AZI })) && x.get(FINIT).materii.length === 0 && !CF.celula(x.get(FINIT), { azi: AZI }).includes("CFZ-M"), CF.celula(x.get(FINIT), { azi: AZI }));
+  q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, partener_id, status, comanda_id, produs_id, materie_produs_id) VALUES (98950, 'CFZ-CP0', 'Cfz folie finită', '1000', 'kg', ${PCL}, 'in_productie', ${K}, ${FINIT}, ${MATERIE})`);
+  x = await CF.pentru([FINIT], { comandaId: K });
+  egal("cu materia aleasă de om pe comanda de producție apare doar ea, nu și restul rețetei", x.get(FINIT).materii.map((m) => m.cod), ["CFZ-MP"]);
+
   console.log("\n── Nimic comandat ──────────────────────────────────────────");
-  x = await CF.pentru([FINIT, MARFA]);
-  bine("produs cu rețetă, materia nici comandată, nici pe stoc", /data-materie-necomandata/.test(CF.celula(x.get(FINIT), { azi: AZI })) && CF.celula(x.get(FINIT), { azi: AZI }).includes("CFZ-MP"));
+  x = await CF.pentru([FINIT, MARFA], { comandaId: K });
+  bine("materia aleasă în producție, nici comandată, nici pe stoc", /data-materie-necomandata/.test(CF.celula(x.get(FINIT), { azi: AZI })) && CF.celula(x.get(FINIT), { azi: AZI }).includes("CFZ-MP"));
   bine("marfă fără rețetă și fără comandă: „necomandat”", /data-necomandat/.test(CF.celula(x.get(MARFA), { azi: AZI })));
 
   console.log("\n── Materia primă comandată ─────────────────────────────────");
   const D1 = peste(6);
   q(`INSERT INTO comenzi_furnizor (id, numar, furnizor_id, data, data_solicitata, status, moneda) VALUES (${CF1}, 'CFZ-CF1', ${FZ}, '${AZI}', '${D1}', 'trimisa', 'RON')`);
   q(`INSERT INTO comenzi_furnizor_linii (comanda_id, produs_id, denumire, cantitate, um, pret_unitar, cantitate_primita) VALUES (${CF1}, ${MATERIE}, 'Cfz jumbo', 3000, 'kg', 7, 1000)`);
-  x = await CF.pentru([FINIT, MARFA]);
+  x = await CF.pentru([FINIT, MARFA], { comandaId: K });
   let c = CF.celula(x.get(FINIT), { azi: AZI, cuLegatura: true });
   bine("scrie cât a rămas de primit (2.000 kg), furnizorul, comanda cu legătură și data", /data-comandat-materie/.test(c) && c.includes("2.000 kg") && c.includes("Cfz Furnizor SA") && c.includes(`href="/procurement/comenzi/${CF1}"`) && c.includes(`așteptat <b>${ro(D1)}</b>`), c);
   bine("fără drept pe procurement, numărul comenzii apare fără legătură", !CF.celula(x.get(FINIT), { azi: AZI }).includes("href="));
@@ -164,12 +172,12 @@ const ro = (z) => z.split("-").reverse().join(".");
   q(`UPDATE comenzi_furnizor SET status = 'anulata' WHERE id = ${CF1}`);
   const pid = Number(unul(`INSERT INTO ct_paleti (cod, produs_id, produs_text, cantitate, cantitate_intrare, um, data_intrare) VALUES ('CFZ-P1', ${MATERIE}, 'Cfz jumbo', 640, 640, 'kg', '${AZI}') RETURNING id`));
   q(`INSERT INTO ct_palet_linii (palet_id, produs_id, produs_text, cantitate, um) VALUES (${pid}, ${MATERIE}, 'Cfz jumbo', 640, 'kg')`);
-  c = CF.celula((await CF.pentru([FINIT])).get(FINIT), { azi: AZI });
+  c = CF.celula((await CF.pentru([FINIT], { comandaId: K })).get(FINIT), { azi: AZI });
   bine("materia necomandată, dar pe raft: scrie stocul, nu „necomandată”", /data-materie-pe-stoc/.test(c) && c.includes("pe stoc 640 kg") && !/necomandat/.test(c), c);
 
   const pid2 = Number(unul(`INSERT INTO ct_paleti (cod, produs_id, produs_text, cantitate, cantitate_intrare, um, data_intrare) VALUES ('CFZ-P2', ${MATERIE}, 'Cfz jumbo', 12, 12, 'rola', '${AZI}') RETURNING id`));
   q(`INSERT INTO ct_palet_linii (palet_id, produs_id, produs_text, cantitate, um) VALUES (${pid2}, ${MATERIE}, 'Cfz jumbo', 12, 'rola')`);
-  c = CF.celula((await CF.pentru([FINIT])).get(FINIT), { azi: AZI });
+  c = CF.celula((await CF.pentru([FINIT], { comandaId: K })).get(FINIT), { azi: AZI });
   bine("paleți în unități diferite nu se adună: „640 kg + 12 rola”, nu 652", c.includes("pe stoc 640 kg + 12 rola") && !c.includes("652"), c);
   q(`DELETE FROM ct_palet_linii WHERE palet_id = ${pid2}`); q(`DELETE FROM ct_paleti WHERE id = ${pid2}`);
 
