@@ -29,7 +29,10 @@ function register(router) {
   router.get("/financiar", async (ctx) => {
     if (!poateVedea(ctx.user)) return redirect(ctx.res, "/");
     const zi = azi();
-    const anul = zi.slice(0, 4);
+    // Filtrul zonei financiare (lib/filtru-financiar.js): firma (cumulat din oficiu) și perioada, din oficiu anul curent.
+    const FF = require("../lib/filtru-financiar");
+    const filtru = await FF.citeste(ctx.query, zi);
+    const peFirma = filtru.firma ? ` AND f.firma_id = ${Number(filtru.firma)}` : "";
 
     // Cele trei cifre de sus folosesc aceeasi definitie a soldului ca toate
     // rapoartele (lib/solduri.js) si ACELASI mod de calcul: totalul cu TVA,
@@ -41,7 +44,7 @@ function register(router) {
          SELECT f.id,
                 COALESCE((SELECT SUM(fl.cantitate * fl.pret_unitar * (1 + COALESCE(fl.cota_tva,0)/100.0)) FROM facturi_linii fl WHERE fl.factura_id = f.id), 0)
                 - COALESCE((SELECT SUM(pl.suma) FROM (SELECT * FROM plati WHERE activ = 1) pl WHERE pl.factura_id = f.id), 0) AS rest
-         FROM (SELECT * FROM facturi WHERE activ = 1) f WHERE f.directie = 'vanzare' AND ${deschisa("f")} AND COALESCE(f.intercompany,0) = 0
+         FROM (SELECT * FROM facturi WHERE activ = 1) f WHERE f.directie = 'vanzare' AND ${deschisa("f")} AND COALESCE(f.intercompany,0) = 0${peFirma}
        ) x WHERE x.rest > 1`
     );
     const restante = await unuSau(
@@ -49,7 +52,7 @@ function register(router) {
          SELECT f.id, f.data_scadenta,
                 COALESCE((SELECT SUM(fl.cantitate * fl.pret_unitar * (1 + COALESCE(fl.cota_tva,0)/100.0)) FROM facturi_linii fl WHERE fl.factura_id = f.id), 0)
                 - COALESCE((SELECT SUM(pl.suma) FROM (SELECT * FROM plati WHERE activ = 1) pl WHERE pl.factura_id = f.id), 0) AS rest
-         FROM (SELECT * FROM facturi WHERE activ = 1) f WHERE f.directie = 'vanzare' AND ${deschisa("f")} AND COALESCE(f.intercompany,0) = 0
+         FROM (SELECT * FROM facturi WHERE activ = 1) f WHERE f.directie = 'vanzare' AND ${deschisa("f")} AND COALESCE(f.intercompany,0) = 0${peFirma}
        ) x WHERE x.rest > 1 AND x.data_scadenta IS NOT NULL AND x.data_scadenta < ?`,
       zi
     );
@@ -58,7 +61,7 @@ function register(router) {
          SELECT f.id,
                 COALESCE((SELECT SUM(fl.cantitate * fl.pret_unitar * (1 + COALESCE(fl.cota_tva,0)/100.0)) FROM facturi_linii fl WHERE fl.factura_id = f.id), 0)
                 - COALESCE((SELECT SUM(pl.suma) FROM (SELECT * FROM plati WHERE activ = 1) pl WHERE pl.factura_id = f.id), 0) AS rest
-         FROM (SELECT * FROM facturi WHERE activ = 1) f WHERE f.directie = 'achizitie' AND ${deschisa("f")} AND COALESCE(f.intercompany,0) = 0
+         FROM (SELECT * FROM facturi WHERE activ = 1) f WHERE f.directie = 'achizitie' AND ${deschisa("f")} AND COALESCE(f.intercompany,0) = 0${peFirma}
        ) x WHERE x.rest > 1`
     );
     const banca = await unuSau(
@@ -83,13 +86,15 @@ function register(router) {
          FROM (SELECT * FROM facturi WHERE activ = 1) f
          JOIN (SELECT factura_id, SUM(cantitate * pret_unitar) AS valoare FROM facturi_linii GROUP BY factura_id) l
            ON l.factura_id = f.id
-         WHERE f.status != 'anulata' AND SUBSTR(f.data_emiterii, 1, 4) = ?
+         WHERE f.status != 'anulata' AND SUBSTR(f.data_emiterii, 1, 10) >= ? AND SUBSTR(f.data_emiterii, 1, 10) <= ?${peFirma}
          GROUP BY SUBSTR(f.data_emiterii, 1, 7) ORDER BY luna`
       )
-      .all(anul);
+      .all(filtru.de, filtru.la);
 
     const body = `
       ${subnavFinanciar("/financiar", ctx.user)}
+      ${FF.html("/financiar", filtru)}
+      <p style="font-size:12px;color:var(--text-muted);margin:4px 0 10px" data-nota-filtru>Arată: <b>${esc(filtru.firmaNume)}</b>. Facturile (de încasat, restante, de plătit, tabelul pe luni) urmează firma aleasă; soldul bancar, salariile și costul echipei nu sunt ținute pe firme și rămân cumulate.</p>
       <div class="cards">
         <div class="card"><div class="label">De încasat</div><div class="value">${money(deIncasat.suma)}</div>
           <div style="font-size:12px;color:var(--text-muted)">${Number(deIncasat.n || 0)} facturi · <a href="/scadente">scadențar</a></div></div>
@@ -104,7 +109,7 @@ function register(router) {
         <div class="card"><div class="label">Cost company / lună</div><div class="value">${money(costAgenti.total)}</div>
           <div style="font-size:12px;color:var(--text-muted)">${Number(costAgenti.n || 0)} persoane · <a href="/costuri">detalii</a></div></div>
       </div>
-      <h2>Facturat vs. cumpărat, pe luni — ${esc(anul)}</h2>
+      <h2>Facturat vs. cumpărat, pe luni — ${esc(filtru.de.slice(8, 10) + "." + filtru.de.slice(5, 7) + "." + filtru.de.slice(0, 4))} – ${esc(filtru.la.slice(8, 10) + "." + filtru.la.slice(5, 7) + "." + filtru.la.slice(0, 4))} · ${esc(filtru.firmaNume)}</h2>
       ${table(
         ["Luna", "Vânzări", "Achiziții", "Diferență"],
         peLuni.map((r) => [
