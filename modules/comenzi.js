@@ -1467,6 +1467,28 @@ async function blocAnulareCuRetur(ctx, comanda) {
   }
 }
 
+// Restul nelivrat al unei comenzi închise (restul anulat / livrată): marfa scoasă pe comandă și
+// nefacturată se întoarce în stoc, pe un palet fără loc (lib/anulare-comanda.js, intoarceRestul).
+const poateIntoarceRest = (user, comanda) => Boolean(user) && (user.rol === "admin" || require("../lib/auth").poateAccesa(user, "/stocuri/ct-park/intrare") || stari.poateMuta(user, comanda, "anulata"));
+async function blocIntoarceRest(ctx, comanda) {
+  try {
+    if (!(comanda.rest_anulat_la || String(comanda.status) === "livrata") || !poateIntoarceRest(ctx.user, comanda)) return "";
+    const p = await require("../lib/anulare-comanda").plan(comanda.id);
+    if (!p || !p.rest.length) return "";
+    const ce = p.rest.map((r) => `${Number(r.cantitate).toLocaleString("ro-RO", { maximumFractionDigits: 3 })} ${r.um} ${r.text} (paletul ${r.iesire.palet_cod || "#" + r.iesire.palet_id}${r.plecat ? ", figurează plecat cu transportul" : ""})`.replace(/\s+/g, " ")).join(" · ");
+    return `<div class="detail-box" data-intoarce-rest style="border-left:4px solid var(--warn);margin:0 0 12px;max-width:860px">
+        <strong>Marfă scoasă din depozit pe comanda asta și nefacturată:</strong> ${esc(ce)}.
+        <div class="mic" style="margin:4px 0 8px">Dacă e încă în depozit, întoarce-o în stoc: intră pe un palet nou, fără loc, cu același lot și preț, iar depozitul îi dă loc din Intrare marfă → „Paleți cu etichetă, fără loc pe raft”. Ce s-a facturat rămâne plecat.</div>
+        <form method="post" action="/comenzi/${comanda.id}/intoarce-rest" class="inline-form" onsubmit="return confirm('Marfa asta e în depozit și se întoarce în stoc?')">
+          <button class="btn" type="submit" data-intoarce-rest-buton>Întoarce în stoc ce n-a plecat</button>
+        </form>
+      </div>`;
+  } catch (e) {
+    console.error("[comenzi] blocul de întoarcere a restului:", e.message);
+    return "";
+  }
+}
+
 // Comanda pentru stoc nu se facturează (lib/comanda-stoc.js).
 function refuzDeStoc(ctx, comanda, text, titlu) {
   return send(ctx.res, 200, layout({
@@ -2245,6 +2267,7 @@ function register(router) {
       ${ctx.query.anulare_eroare ? `<div class="flash" data-anulare-eroare style="border-color:var(--danger);color:var(--danger)">${esc(String(ctx.query.anulare_eroare))}</div>` : ""}
       ${comanda.rest_anulat_la ? `<div class="flash" data-rest-anulat>Restul comenzii a fost anulat pe ${esc(String(comanda.rest_anulat_la).slice(0, 10).split("-").reverse().join("."))}${comanda.rest_anulat_de ? " de " + esc(comanda.rest_anulat_de) : ""}${comanda.anulare_motiv ? ": " + esc(comanda.anulare_motiv) : ""}. Ce s-a livrat rămâne livrat.</div>` : ""}
       ${await blocAnulareCuRetur(ctx, comanda)}
+      ${await blocIntoarceRest(ctx, comanda)}
       ${
         CST.eDeStoc(comanda) && ctx.user && ctx.user.rol === "admin" && !["anulata", "ciorna", CST.STARE].includes(String(comanda.status))
           ? `<form method="post" action="/comenzi/${comanda.id}/pe-stoc" class="inline-form" style="margin:0 0 10px" onsubmit="return confirm('Marfa comenzii e în depozit? Comanda se închide ca intrată în stoc.')"><button class="btn secondary small" type="submit" data-inchide-pe-stoc>Marfa e în depozit — închide comanda</button></form>`
@@ -3449,6 +3472,15 @@ function register(router) {
     if (!c) return redirect(ctx.res, "/comenzi");
     if (!stari.poateMuta(ctx.user, c, "anulata")) return redirect(ctx.res, `/comenzi/${c.id}?anulare_eroare=${encodeURIComponent("Nu poți anula comanda asta.")}`);
     const r = await require("../lib/anulare-comanda").anuleaza(c.id, { user: ctx.user, motiv: ctx.body && ctx.body.motiv });
+    redirect(ctx.res, `/comenzi/${c.id}?${r.ok ? "anulare_ok" : "anulare_eroare"}=${encodeURIComponent(r.mesaj || "")}`);
+  });
+
+  router.post("/comenzi/:id/intoarce-rest", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const c = await db.prepare("SELECT * FROM comenzi WHERE id = ?").get(ctx.params.id);
+    if (!c) return redirect(ctx.res, "/comenzi");
+    if (!poateIntoarceRest(ctx.user, c) || !(c.rest_anulat_la || String(c.status) === "livrata")) return redirect(ctx.res, `/comenzi/${c.id}?anulare_eroare=${encodeURIComponent("Nu poți întoarce marfa de pe comanda asta.")}`);
+    const r = await require("../lib/anulare-comanda").intoarceRestul(c.id, { user: ctx.user });
     redirect(ctx.res, `/comenzi/${c.id}?${r.ok ? "anulare_ok" : "anulare_eroare"}=${encodeURIComponent(r.mesaj || "")}`);
   });
 
