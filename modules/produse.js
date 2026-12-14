@@ -90,6 +90,9 @@ const ADAOS_IMPLICIT = 30;
 function costBaza(p) {
   const reteta = Number((p && p.cost_reteta) || 0);
   if (reteta > 0) return { valoare: reteta, sursa: "rețetă" };
+  // Prețul cu care marfa a intrat de fapt în depozit (lib/cost.js, recalculeazaIntrari) bate ce e scris de mână pe produs.
+  const intrare = Number((p && p.pret_intrare) || 0);
+  if (intrare > 0) return { valoare: intrare, sursa: "intrare în depozit" };
   const productie = Number((p && p.pret_productie) || 0);
   if (productie > 0) return { valoare: productie, sursa: "producție" };
   const achizitie = Number((p && p.pret_achizitie) || 0);

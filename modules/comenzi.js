@@ -1575,7 +1575,7 @@ function register(router) {
     const liniiMarja = new Map();
     for (const l of await db
       .prepare(
-        `SELECT cl.comanda_id, cl.cantitate, cl.pret_unitar, cl.um, pr.unitate_masura AS produs_um, pr.cost_reteta, pr.pret_productie, pr.pret_achizitie
+        `SELECT cl.comanda_id, cl.cantitate, cl.pret_unitar, cl.um, pr.unitate_masura AS produs_um, pr.cost_reteta, pr.pret_intrare, pr.pret_productie, pr.pret_achizitie
            FROM comenzi_linii cl JOIN comenzi c ON c.id = cl.comanda_id LEFT JOIN produse pr ON pr.id = cl.produs_id
           WHERE c.data >= ? AND c.data <= ?`
       )
