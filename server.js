@@ -140,6 +140,7 @@ require("./modules/legare").register(router);
 require("./modules/inbox").register(router);
 require("./modules/backup").register(router);
 require("./modules/decont").register(router);
+require("./modules/smartbill-conta").register(router);
 require("./modules/configurari").register(router);
 // Unificarea codurilor de produs (17.11.2026): pagina ei, sub Configurări.
 require("./modules/unificare-coduri").register(router);
