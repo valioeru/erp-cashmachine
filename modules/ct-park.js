@@ -5196,6 +5196,17 @@ function register(router) {
 
 
   // ---- Paleții din depozit -----------------------------------------------
+  // Prețurile de intrare care lipsesc, completate din ce știe ERP-ul (Vali, 14.12.2026).
+  router.post("/stocuri/ct-park/paleti/completeaza-preturi", async (ctx) => {
+    if (!poateAccesa(ctx.user, "/stocuri/ct-park/intrare")) return redirect(ctx.res, "/stocuri/ct-park/paleti");
+    const r = await require("../lib/pret-completare").completeaza({}).catch((e) => ({ eroare: e.message }));
+    const lei = (v) => Number(v || 0).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const mesaj = r.eroare
+      ? "eroare=" + encodeURIComponent("Prețurile nu s-au putut completa: " + r.eroare)
+      : "ok=" + encodeURIComponent(r.scrise ? `${r.scrise} rânduri pe ${r.paleti} paleți au primit preț de intrare (valoare în stoc: ${lei(r.valoare)} lei). ${r.ramase ? r.ramase + " rămân de pus de mână — vezi mai jos de ce." : "Niciun palet nu mai e fără preț."}` : r.ramase ? `Niciun preț nou de completat: pentru cele ${r.ramase} rânduri rămase ERP-ul nu știe un preț pe unitatea lor — vezi mai jos de ce.` : "Toți paleții au deja preț.");
+    redirect(ctx.res, "/stocuri/ct-park/paleti?fara_pret=1&" + mesaj);
+  });
+
   router.get("/stocuri/ct-park/paleti", async (ctx) => {
     const toate = String(ctx.query.toate || "") === "1";
     // Căutarea după denumire (Vali, 10.11.2026, cu poza listei de 246 de
@@ -5337,6 +5348,14 @@ function register(router) {
     const faraPret = inDepozit.filter((p) => nr(p.fara_pret) === 1).length;
     const faraNume = inDepozit.filter((p) => nr(p.fara_nume) === 1).length;
 
+    // Ce nu poate completa ERP-ul singur, pe produs, cu motivul (lib/pret-completare.js).
+    let deMana = [];
+    if (faraPretDoar) {
+      const pr = await require("../lib/pret-completare").propune({ doarPeStoc: true }).catch(() => ({ ramase: [] }));
+      const h = new Map();
+      for (const l of pr.ramase) if (!h.has(Number(l.produs_id))) h.set(Number(l.produs_id), { denumire: l.denumire, motiv: l.motiv });
+      deMana = [...h.values()];
+    }
     const body = `
       ${subtabs("/stocuri/ct-park/paleti", ctx.user)}
       ${ctx.query.ok ? `<div class="flash">${esc(String(ctx.query.ok))}</div>` : ""}
@@ -5352,6 +5371,21 @@ function register(router) {
                    : "Prețul îl pune cine face intrările în depozit."
                }
                <a href="/stocuri/ct-park/paleti${cauta ? "?q=" + encodeURIComponent(cauta) : ""}">Arată toți paleții</a>
+               ${
+                 poatePret
+                   ? `<form method="post" action="/stocuri/ct-park/paleti/completeaza-preturi" class="inline-form" style="margin-top:8px;display:block" data-completeaza-preturi>
+                        <button class="btn" type="submit">Completează prețurile din ce știe ERP-ul</button>
+                        <span style="font-size:12px;color:var(--text-muted)">Ia prețul din recepție, din rețetă, de pe alt palet cu aceeași marfă, din ultima recepție sau comandă la furnizor ori de pe fișa produsului — doar pe aceeași unitate de măsură. Prețurile puse așa sunt marcate „estimat”. Ce scrie omul nu se atinge.</span>
+                      </form>`
+                   : ""
+               }
+               ${
+                 deMana.length
+                   ? `<details style="margin-top:8px" data-preturi-de-mana><summary style="cursor:pointer;font-size:13px">${deMana.length} ${deMana.length === 1 ? "produs rămâne" : "produse rămân"} de pus de mână — de ce</summary>
+                        <ul style="font-size:12.5px;margin:6px 0 0 18px">${deMana.slice(0, 60).map((x) => `<li><a href="/stocuri/ct-park/paleti?fara_pret=1&q=${encodeURIComponent(String(x.denumire || "").slice(0, 80))}">${esc(x.denumire)}</a> — ${esc(x.motiv)}</li>`).join("")}</ul>
+                      </details>`
+                   : ""
+               }
              </div>`
           : ""
       }

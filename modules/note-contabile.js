@@ -33,6 +33,7 @@ function register(router) {
     let invatare = await SC.stareInvatare().catch(() => ({ potriviri: 0 }));
     if (!invatare.potriviri && !invatare.ruleaza && (await SC.stare().catch(() => ({}))).conectat) { SC.invataInFundal(3); invatare = await SC.stareInvatare().catch(() => invatare); }
     // Propunerile se aduc la zi la fiecare deschidere; ce a modificat omul rămâne neatins.
+    await require("../lib/pret-completare").dacaETimpul(6);
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
     const f = await FF.citeste(q);
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
@@ -99,7 +100,7 @@ function register(router) {
                 (STARI[n.stare] || esc(n.stare)) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
                 `<a class="btn small secondary" href="${BAZA}/${n.id}?${coada}" data-modifica-nota="${n.id}">Modifică</a>`,
               ]),
-              { filtre: "note-contabile" }
+              { filtre: "note-contabile", cauta: true }
             )
           : ""
       }
@@ -222,6 +223,9 @@ function register(router) {
     bucati.push(aduse.length ? `plan de conturi adus pentru ${aduse.length} ${aduse.length === 1 ? "firmă" : "firme"} (${aduse.reduce((t, x) => t + (x.conturi || 0), 0)} conturi)` : "planul de conturi nu s-a putut aduce" + (planuri[0] && planuri[0].motiv ? ": " + planuri[0].motiv : ""));
     const inv = SC.invataInFundal(3);
     bucati.push(inv.pornit ? "învățarea conturilor din ultimele 3 luni a pornit în fundal (câteva minute)" : "învățarea conturilor rula deja");
+    // Prețurile care lipsesc de pe paleți se completează din ce știe ERP-ul (lib/pret-completare.js): fără ele, notele ies fără valoare.
+    const pc = await require("../lib/pret-completare").completeaza({}).catch(() => null);
+    if (pc && pc.scrise) bucati.push(`${pc.scrise} rânduri de palet au primit preț de intrare (${pc.ramase} rămân de pus de mână)`);
     try {
       const g = await NC.genereaza();
       bucati.push(`note: ${g.noi} noi, ${g.actualizate} recalculate, ${g.sterse || 0} scoase, ${g.neatinse} ținute de om`);
