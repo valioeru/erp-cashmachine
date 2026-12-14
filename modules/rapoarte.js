@@ -166,6 +166,7 @@ const CATEGORII = [
         nume: "Facturări & încasări pe agent, lunar",
         desc: "Cât a facturat și cât a încasat fiecare agent, lună de lună — pe luna curentă, luna trecută, anul curent, anul trecut sau orice perioadă, cu export CSV.",
       },
+      { href: "/rapoarte/comenzi-mici", nume: "Comenzi mici pe clienți", desc: "Comenzile sub 500 și sub 1.000 de lei (fără TVA), lună de lună, pe fiecare client, pe tot anul — cu export în Excel." },
       { href: "/rapoarte/pipeline", nume: "Pipeline oportunități", desc: "Valoarea oportunităților deschise pe fiecare stadiu din CRM." },
       { href: "/rapoarte/clienti", nume: "Clienți activi & inactivi", desc: "Cine a cumpărat recent și cine n-a mai cumpărat de mult." },
       {
@@ -4310,6 +4311,55 @@ function register(router) {
   });
 
   // ---- Comercial: clienți activi / inactivi -----------------------------
+  // ---- Comercial: comenzile mici pe clienți (lib/raport-comenzi-mici.js; Vali, 14.12.2026) ----
+  const filtruComenziMici = (ctx) => {
+    const RCM = require("../lib/raport-comenzi-mici");
+    return { RCM, an: RCM.anul(ctx.query || {}), firma: String((ctx.query || {}).firma || "").trim(), q: String((ctx.query || {}).q || "").trim().slice(0, 80) };
+  };
+  router.get("/rapoarte/comenzi-mici.xlsx", async (ctx) => {
+    const { RCM, an, firma, q } = filtruComenziMici(ctx);
+    const r = await RCM.raport({ an, firma, q });
+    const XLS = require("../lib/export-xlsx");
+    const buf = XLS.carte(RCM.foi(r, { firma, q, cine: (ctx.user && (ctx.user.nume || ctx.user.email)) || "" }));
+    send(ctx.res, 200, buf, XLS.antete(`comenzi-mici-pe-clienti-${an}`, buf.length));
+  });
+  router.get("/rapoarte/comenzi-mici", async (ctx) => {
+    const { RCM, an, firma, q } = filtruComenziMici(ctx);
+    const r = await RCM.raport({ an, firma, q });
+    const acum = Number(azi().slice(0, 4));
+    const coada = `an=${an}${firma ? "&firma=" + encodeURIComponent(firma) : ""}${q ? "&q=" + encodeURIComponent(q) : ""}`;
+    const continut = `
+      <h1>Comenzi mici pe clienți — ${an}</h1>
+      <p style="max-width:900px;color:var(--text-muted);font-size:13px">O comandă = o factură de vânzare, la valoarea ei fără TVA (comenzile de client există în ERP abia din noiembrie 2026, deci pe tot anul se numără facturile).
+        „Sub 1.000” le cuprinde și pe cele sub 500. Nu intră facturile anulate, ciornele, facturile dintre firmele grupului și ${r.scoase} stornări sau facturi fără valoare.</p>
+      <form method="get" action="/rapoarte/comenzi-mici" class="filtre" data-filtru-comenzi-mici style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center">
+        <label>Anul <select name="an">${[...new Set([an, acum, acum - 1, acum - 2])].sort((x, y) => y - x).map((a) => `<option value="${a}"${a === an ? " selected" : ""}>${a}</option>`).join("")}</select></label>
+        <label>Firma <select name="firma"><option value="">toate</option>${r.firme.map((f) => `<option value="${esc(f)}"${f === firma ? " selected" : ""}>${esc(f)}</option>`).join("")}</select></label>
+        <label>Client <input name="q" value="${esc(q)}" placeholder="nume sau CUI" style="min-width:200px"></label>
+        <button class="btn secondary" type="submit">Arată</button>
+        <a class="btn" href="/rapoarte/comenzi-mici.xlsx?${coada}" data-export-comenzi-mici>Descarcă Excel</a>
+      </form>
+      <div class="cards" data-total-comenzi-mici>
+        <div class="card"><div class="label">Comenzi în ${an}</div><div class="value">${r.total.nr}</div><div style="font-size:12px">${money(r.total.val)} fără TVA · ${r.total.clienti} clienți</div></div>
+        <div class="card"><div class="label">Sub 1.000 lei</div><div class="value">${r.total.s1000nr}</div><div style="font-size:12px">${money(r.total.s1000val)} · ${r.total.nr ? Math.round((r.total.s1000nr / r.total.nr) * 100) : 0}% din comenzi · ${r.total.clientiCuMici} clienți</div></div>
+        <div class="card"><div class="label">Sub 500 lei</div><div class="value">${r.total.s500nr}</div><div style="font-size:12px">${money(r.total.s500val)} · ${r.total.nr ? Math.round((r.total.s500nr / r.total.nr) * 100) : 0}% din comenzi</div></div>
+      </div>
+      <h2>Pe luni</h2>
+      ${table(
+        ["Luna", "Comenzi", "Valoare", "Sub 500: comenzi", "Sub 500: valoare", "Sub 1.000: comenzi", "Sub 1.000: valoare", "Clienți cu comenzi sub 1.000"],
+        r.luni.map((l) => [esc(l.nume), l.nr, money(l.val), l.s500nr, money(l.s500val), l.s1000nr, money(l.s1000val), l.clienti]),
+        { total: ["Total", r.total.nr, money(r.total.val), r.total.s500nr, money(r.total.s500val), r.total.s1000nr, money(r.total.s1000val), r.total.clientiCuMici] }
+      )}
+      <h2 style="margin-top:22px">Pe clienți — cei cu cele mai multe comenzi mici întâi</h2>
+      ${table(
+        ["Client", "Agent", "Comenzi în an", "Valoare în an", "Sub 500", "500–1.000", "Sub 1.000", "Valoare sub 1.000", "% sub 1.000"],
+        r.clienti.filter((c) => c.s1000nr > 0).map((c) => [`<a href="/parteneri/${c.partener_id}">${esc(c.client)}</a>`, esc(c.agent || "—"), c.nr, money(c.val), c.s500nr, c.s5001000nr, c.s1000nr, money(c.s1000val), String(c.procent).replace(".", ",") + "%"]),
+        { filtre: "raport-comenzi-mici", cauta: true }
+      )}
+      <p style="font-size:13px;color:var(--text-muted)">În Excel sunt și clienții fără comenzi mici, fiecare client pe luni și lista tuturor comenzilor sub 1.000 de lei.</p>`;
+    send(ctx.res, 200, pagina(ctx, "Comenzi mici pe clienți", "/rapoarte/comenzi-mici", continut));
+  });
+
   // ---- Producție: ce am produs, pe zile și pe produse (lib/raport-productie.js; Vali, 14.12.2026) ----
   router.get("/rapoarte/productie", async (ctx) => {
     const RP = require("../lib/raport-productie");
