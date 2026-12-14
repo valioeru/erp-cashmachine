@@ -140,16 +140,20 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   console.log("\n── Ce pleacă: totaluri, nu paleți ──────────────────────────");
   p = await CT.deTrimis({ firma: F, luna: LUNA });
   const dupaSuma = (x) => scurt(x).sort((a, b) => a[4] - b[4]);
-  egal("același produs, pe toată luna, pe aceleași conturi = O notă cu suma paleților și data ultimei mișcări; alt produs, recepția și notele scrise de mână, separat", dupaSuma(p), [["noua", "2031-03-05", "331", "711", 33, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-06", "331", "711", 320.5, 4], ["noua", "2031-03-07", "301", "408", 900, 1]]);
+  egal("același produs, pe toată luna, pe aceleași conturi = O notă cu suma paleților și data ultimei mișcări; alt produs, recepția și notele scrise de mână, separat", dupaSuma(p), [["noua", "2031-03-05", "331", "711", 33, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-06", "331", "711", 320.5, 4], ["noua", "2031-03-07", "301", "408", 900, 1], ["noua", "2031-03-12", "4111.1", "707", 1000, 1]]);
   const gFolie = p.deTrimis.find((g) => g.note === 4);
   egal("nota strânsă spune produsul, câte mișcări are și luna", [gFolie.explicatie, gFolie.document], ["Producție în curs: Ct folie, 4 mișcări în 03.2031", "ERP 03.2031"]);
-  egal("rămân de rezolvat: cea fără valoare și cea cu cont de lămurit (473); facturile nu se trimit (ajung singure în Conta)", p.sarite, { fara_valoare: 1, de_lamurit: 1, operatiune_nebifata: 1, trimise_neschimbate: 0 });
+  egal("rămân de rezolvat: cea fără valoare și cea cu cont de lămurit (473); factura pleacă și ea", p.sarite, { fara_valoare: 1, de_lamurit: 1, operatiune_nebifata: 0, trimise_neschimbate: 0 });
+  const gFact = p.deTrimis.find((g) => g.operatiune === "factura_emisa");
+  egal("factura pleacă singură, pe documentul ei, nu strânsă cu altele", [gFact.note, gFact.document, gFact.cheie.split("|")[0]], [1, "CT-F", "nota"]);
+  // Factura a fost verificată; restul testului urmărește lotul celorlalte cinci note.
+  q(`DELETE FROM note_contabile WHERE firma_id = ${F} AND document = 'CT-F'`);
   q(`UPDATE note_contabile SET stare = 'propusa' WHERE id = ${M2}`);
   bine("nota nu trebuie validată de om ca să plece: și o propunere în regulă se trimite", (await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === M2)));
   q(`UPDATE note_contabile SET stare = 'validata' WHERE id = ${M2}`);
   bine("fără firmă sau cu o lună dinainte de noiembrie 2026 nu se face nimic", Boolean((await CT.deTrimis({ firma: 0, luna: LUNA })).eroare) && Boolean((await CT.deTrimis({ firma: F, luna: "2026-10" })).eroare));
   egal("lunile din care se alege: din noiembrie 2026 până în luna curentă, cea mai nouă întâi", CT.luni("2027-01-15"), ["2027-01", "2026-12", "2026-11"]);
-  egal("facturile emise și cele de la furnizori nu se trimit din oficiu", CT.operatiuniDinOficiu().filter((o) => /^factura_/.test(o)), []);
+  egal("facturile emise și cele de la furnizori se trimit din oficiu, cu TVA-ul lor", CT.operatiuniDinOficiu().filter((o) => /^factura_/.test(o)).sort(), ["factura_emisa", "factura_emisa_tva", "factura_furnizor", "factura_furnizor_tva"]);
 
   console.log("\n── Pagina și pornirea ──────────────────────────────────────");
   r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: "2031-03-01", la: "2031-03-31" } });
