@@ -35,7 +35,7 @@ function register(router) {
     // Propunerile se aduc la zi la fiecare deschidere; ce a modificat omul rămâne neatins.
     await require("../lib/pret-completare").dacaETimpul(6);
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
-    const f = await FF.citeste(q);
+    const f = await FF.citeste(q, null, { implicit: "luna" });
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
     const AFISATE = 3000;
@@ -148,7 +148,7 @@ function register(router) {
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const XLS = require("../lib/export-xlsx");
     const q = ctx.query || {};
-    const f = await FF.citeste(q);
+    const f = await FF.citeste(q, null, { implicit: "luna" });
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
     const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
@@ -191,7 +191,7 @@ function register(router) {
   router.get(BAZA + "/export.csv", async (ctx) => {
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const q = ctx.query || {};
-    const f = await FF.citeste(q);
+    const f = await FF.citeste(q, null, { implicit: "luna" });
     const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune: q.operatiune, stare: q.stare });
     const c = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const linii = [["Data", "Document", "Operatiune", "Explicatie", "Cont debit", "Cont credit", "Suma", "Firma", "Stare"].join(";")].concat(
