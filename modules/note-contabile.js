@@ -27,16 +27,22 @@ function register(router) {
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const q = ctx.query || {};
     // Planul de conturi din SmartBill Conta (analiticele furnizorilor) se reîmprospătează cel mult o dată pe zi.
-    await require("../lib/smartbill-conta").aducePlanurile(24).catch((e) => console.error("[note-contabile] planul din Conta:", e.message));
+    const SC = require("../lib/smartbill-conta");
+    await SC.aducePlanurile(24).catch((e) => console.error("[note-contabile] planul din Conta:", e.message));
+    // Modelul de conturi (ce folosește contabilitatea în lunile trecute) se învață o dată, în fundal; durează câteva minute.
+    let invatare = await SC.stareInvatare().catch(() => ({ potriviri: 0 }));
+    if (!invatare.potriviri && !invatare.ruleaza && (await SC.stare().catch(() => ({}))).conectat) { SC.invataInFundal(3); invatare = await SC.stareInvatare().catch(() => invatare); }
     // Propunerile se aduc la zi la fiecare deschidere; ce a modificat omul rămâne neatins.
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
     const f = await FF.citeste(q);
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
-    const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
-    const total = note.reduce((s, n) => s + Number(n.suma || 0), 0);
-    const centr = NC.centralizator(note);
-    const faraValoare = note.filter((n) => !(Number(n.suma) > 0)).length;
+    const AFISATE = 400;
+    const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE });
+    const rez = await NC.rezumat({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
+    const total = rez.suma;
+    const centr = rez.centralizator;
+    const faraValoare = rez.fara;
     const reguli = await NC.reguli();
     const coada = `${FF.coada(f)}${operatiune ? "&operatiune=" + operatiune : ""}${stare ? "&stare=" + stare : ""}`;
 
@@ -50,14 +56,18 @@ function register(router) {
       ${q.eroare ? `<div class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</div>` : ""}
       ${gen.eroare ? `<div class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">Notele n-au putut fi aduse la zi: ${esc(gen.eroare)}</div>` : ""}
       <div class="detail-box" style="max-width:980px">
-        <strong>Note contabile propuse de ERP</strong> pentru operațiunile din depozit și producție: recepții de la furnizori, materie dată în producție
-        (consum și producție în curs), produse finite intrate în depozit, consum intern. Valoarea e costul de pe paleți (loturi, FIFO).
-        Conturile vin din regulile de mai jos și se pot schimba; orice notă se poate modifica și valida. Notele rămân în ERP — în SmartBill Conta nu se scrie nimic.
-        <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Sunt propuneri: conturile trebuie văzute de contabilă. TVA-ul și factura furnizorului nu sunt aici (le ține balanța, din facturi).</div>
+        <strong>Note contabile propuse de ERP</strong>, începând cu ${dataRo(NC.START)}: facturile emise și cele de la furnizori (cu TVA), recepțiile, materia dată în producție
+        (consum și producție în curs), produsele finite intrate în depozit, consumul intern. Analiticele clienților și furnizorilor și conturile de venit și de cheltuială
+        sunt cele folosite în SmartBill Conta; ce nu se poate deduce stă pe 473 „în curs de clarificare”. Orice notă se poate modifica și valida.
+        <div style="font-size:12px;color:var(--text-muted);margin-top:4px" data-model-conta>Sunt propuneri: conturile trebuie văzute de contabilă.
+          Modelul din SmartBill Conta: ${invatare.ruleaza ? '<span class="badge galben">se învață acum, durează câteva minute — reîncarcă pagina mai târziu</span>' : invatare.potriviri ? `învățat la ${esc(String(invatare.la || "").slice(0, 16))}, ${invatare.potriviri} potriviri de conturi` : '<span class="badge rosu">neînvățat</span>'}
+          ${invatare.ultima && invatare.ultima.stare === "eroare" ? ` · ultima încercare a dat eroare: ${esc(invatare.ultima.mesaj)}` : ""}
+          <form method="post" action="${BAZA}/invata" class="inline-form"><button class="link-btn" type="submit"${invatare.ruleaza ? " disabled" : ""}>Învață din nou din SmartBill Conta</button></form>
+        </div>
       </div>
       ${FF.html(BAZA, f, {}, inPlus)}
       <div class="cards">
-        <div class="card"><div class="label">Note în perioadă · ${esc(f.firmaNume)}</div><div class="value" data-cate-note>${note.length}</div><div style="font-size:12px">${dataRo(f.de)} – ${dataRo(f.la)}</div></div>
+        <div class="card"><div class="label">Note în perioadă · ${esc(f.firmaNume)}</div><div class="value" data-cate-note>${rez.note}</div><div style="font-size:12px">${dataRo(f.de)} – ${dataRo(f.la)}</div></div>
         <div class="card"><div class="label">Valoare totală</div><div class="value">${money(total)}</div></div>
         <div class="card"><div class="label">Fără valoare</div><div class="value"${faraValoare ? ' style="color:#b3261e"' : ""}>${faraValoare}</div><div style="font-size:12px">paleți fără preț de intrare sau cost necalculat</div></div>
         <div class="card"><div class="label">Aduse la zi acum</div><div class="value">${gen.eroare ? "—" : (gen.noi || 0) + (gen.actualizate || 0)}</div><div style="font-size:12px">${gen.eroare ? "" : `${gen.noi || 0} noi, ${gen.actualizate || 0} recalculate, ${gen.neatinse || 0} ținute de om`}</div></div>
@@ -67,6 +77,7 @@ function register(router) {
       ${centr.length ? table(["Debit", "Credit", "Note", "Sumă"], centr.map((c) => [`<b>${esc(c.debit)}</b>`, `<b>${esc(c.credit)}</b>`, c.note, money(c.suma)])) : '<p style="color:var(--text-muted)">Nicio notă în perioada aleasă.</p>'}
 
       <h2 style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap">Notele <a class="btn small secondary" href="${BAZA}/export.csv?${coada}">Descarcă CSV</a> <a class="btn small secondary" href="${BAZA}/noua?${FF.coada(f)}">+ Notă scrisă de mână</a></h2>
+      ${rez.note > note.length ? `<p style="font-size:13px;color:var(--text-muted)" data-doar-primele>Se văd cele mai noi ${note.length} din ${rez.note} note; totalurile și centralizatorul le cuprind pe toate. Îngustează filtrul sau descarcă CSV-ul pentru restul.</p>` : ""}
       ${
         note.length
           ? table(
@@ -78,7 +89,7 @@ function register(router) {
                 `<span style="font-size:12.5px">${esc(n.explicatie || "")}</span>`,
                 `<b>${esc(n.cont_debit)}</b>`,
                 `<b>${esc(n.cont_credit)}</b>`,
-                Number(n.suma) > 0 ? money(n.suma) : '<span class="badge rosu">fără valoare</span>',
+                Math.abs(Number(n.suma)) >= 0.005 ? (Number(n.suma) < 0 ? `<span style="color:#b3261e">${money(n.suma)}</span>` : money(n.suma)) : '<span class="badge rosu">fără valoare</span>',
                 esc(n.firma || "—"),
                 (STARI[n.stare] || esc(n.stare)) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
                 `<a class="btn small secondary" href="${BAZA}/${n.id}?${coada}" data-modifica-nota="${n.id}">Modifică</a>`,
@@ -169,6 +180,13 @@ function register(router) {
       .prepare("INSERT INTO note_contabile (firma_id, data, operatiune, sursa_tip, sursa_id, rol, document, cont_debit, cont_credit, suma, explicatie, stare, generat_la, modificat_de, modificat_la) VALUES (?, ?, 'manual', 'manual', 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(Number(b.firma_id) || null, b.data, String(b.document || "").trim().slice(0, 120) || null, String(b.cont_debit).trim(), String(b.cont_credit).trim(), Math.round(suma * 100) / 100, String(b.explicatie || "").trim().slice(0, 500) || null, b.valideaza === "1" ? "validata" : "modificata", new Date().toISOString().slice(0, 19).replace("T", " "), ctx.user.nume, new Date().toISOString().slice(0, 19).replace("T", " "));
     redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent("Nota a fost adăugată.")}`);
+  });
+
+  router.post(BAZA + "/invata", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const r = require("../lib/smartbill-conta").invataInFundal(3);
+    redirect(ctx.res, `${BAZA}?ok=${encodeURIComponent(r.pornit ? "Am pornit citirea notelor din SmartBill Conta (ultimele 3 luni). Durează câteva minute; reîncarcă pagina după aceea." : "Citirea rulează deja.")}`);
   });
 
   router.post(BAZA + "/reguli", async (ctx) => {
