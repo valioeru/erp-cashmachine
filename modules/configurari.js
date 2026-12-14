@@ -37,6 +37,7 @@ function subnav(activ) {
     ["/configurari/cod-produs", "Codul produsului"],
     ["/configurari/unificare-coduri", "Unificare coduri"],
     ["/configurari/unificare-clienti", "Unificare clienți"],
+    ["/configurari/smartbill-conta", "SmartBill Conta (API)"],
   ];
   return `<div class="subnav">${linkuri
     .map(([h, t]) => `<a href="${h}" class="subnav-link${activ === h ? " activ" : ""}">${esc(t)}</a>`)
