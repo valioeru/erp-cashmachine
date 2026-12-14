@@ -39,7 +39,7 @@ function register(router) {
 
     // Balanța se citește doar la cerere (butonul „Citește balanța"), nu la fiecare deschidere a paginii.
     let previzualizare = "";
-    if (q.citeste === "1" && s.conectat && s.firma) {
+    if (q.citeste === "1" && s.conectat) {
       try {
         const b = await SC.balanta({ de: per.de, la: per.la, analitica: q.analitica === "1" });
         const dif = Math.abs(b.totalSfD - b.totalSfC);
@@ -99,13 +99,14 @@ function register(router) {
                  ${s.firme.map((f) => `<option value="${esc(f.custCompanyId)}"${s.firma && s.firma.custCompanyId === f.custCompanyId ? " selected" : ""}>${esc(f.nume)}${f.cif ? " · " + esc(f.cif) : ""}</option>`).join("")}
                </select>
                <button class="btn secondary" type="submit">Folosește firma asta</button>
-               ${s.firma ? `<span style="font-size:13px">Acum: <b>${esc(s.firma.nume)}</b></span>` : '<span class="badge galben">nicio firmă aleasă</span>'}
+               ${s.firma ? `<span style="font-size:13px">Din oficiu: <b>${esc(s.firma.nume)}</b></span>` : '<span style="font-size:13px">Din oficiu: firma implicită din ERP, găsită după CUI</span>'}
+               <div style="font-size:12px;color:var(--text-muted);flex-basis:100%">Nu trebuie aleasă de fiecare dată: citirile își iau singure firma (după CUI-ul firmei din ERP). Aici e doar firma folosită când o citire nu spune pe care e.</div>
              </form>`
           : ""
       }
 
       ${
-        s.conectat && s.firma
+        s.conectat
           ? `<h2>Balanța de verificare</h2>
              <form method="get" action="/configurari/smartbill-conta" class="filtre">
                <input type="hidden" name="citeste" value="1">
@@ -128,6 +129,24 @@ function register(router) {
     return true;
   };
   const inapoi = (ctx, k, text, rest) => redirect(ctx.res, `/configurari/smartbill-conta?${k}=${encodeURIComponent(text)}${rest || ""}`);
+
+  // CITIRI BRUTE, ca JSON, pentru administrator: planul de conturi, notele contabile, fișa unui cont
+  // și balanța oricărei firme la care are acces utilizatorul. Doar citire; nimic nu se ține minte.
+  const json = (ctx, cod, date) => { ctx.res.writeHead(cod, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); ctx.res.end(JSON.stringify(date)); };
+  const citire = (cale, f) =>
+    router.get(cale, async (ctx) => {
+      if (!eAdmin(ctx.user)) return json(ctx, 403, { eroare: "Doar administratorul." });
+      try { json(ctx, 200, await f(ctx.query || {})); } catch (e) { json(ctx, e.cod === 400 || e.cod === 401 ? e.cod : 502, { eroare: e.message }); }
+    });
+  citire("/configurari/smartbill-conta/firme.json", async () => ({ firme: await SC.firmeLegate() }));
+  citire("/configurari/smartbill-conta/conturi.json", async (q) => ({ conturi: await SC.conturi(String(q.q || ""), q.firma) }));
+  citire("/configurari/smartbill-conta/balanta.json", async (q) => SC.balanta({ de: zi(q.de), la: zi(q.la), analitica: q.analitica === "1", firma: q.firma }));
+  citire("/configurari/smartbill-conta/fisa.json", async (q) => SC.fisaCont({ simbol: String(q.cont || ""), de: zi(q.de), la: zi(q.la), firma: q.firma }));
+  citire("/configurari/smartbill-conta/tranzactii.json", async (q) => {
+    let filtre = [];
+    try { filtre = q.filtre ? JSON.parse(String(q.filtre)) : []; } catch (e) { filtre = []; }
+    return SC.tranzactii({ de: zi(q.de), la: zi(q.la), firma: q.firma, maxim: Math.min(20000, parseInt(q.maxim, 10) || 2000), filtre, coloane: q.coloane ? String(q.coloane).split(",").map((x) => x.trim()).filter(Boolean) : null, tintaData: q.tinta, cuCiorne: q.ciorne === "1" });
+  });
 
   router.post("/configurari/smartbill-conta/cont", async (ctx) => {
     if (!doarAdmin(ctx)) return;
