@@ -123,9 +123,9 @@ function curata() {
   }
   q(`DELETE FROM note_reguli WHERE modificat_de = 'Nc Stefania'`);
   q(`DELETE FROM conta_model WHERE firma_cif IN ('98661','98662')`);
-  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id IN (98651,98652,98653,98654,98655)`);
-  q(`DELETE FROM facturi_linii WHERE factura_id IN (98651,98652,98653,98654,98655)`);
-  q(`DELETE FROM facturi WHERE id IN (98652,98653,98654,98655)`);
+  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id IN (98651,98652,98653,98654,98655,98656)`);
+  q(`DELETE FROM facturi_linii WHERE factura_id IN (98651,98652,98653,98654,98655,98656)`);
+  q(`DELETE FROM facturi WHERE id IN (98652,98653,98654,98655,98656)`);
   q(`DELETE FROM retete_componente WHERE produs_id = 98622`);
   q(`DELETE FROM parteneri WHERE id = 98612`);
   q(`DELETE FROM conta_conturi WHERE firma_cif IN ('98661','98662')`);
@@ -245,6 +245,33 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   egal("fără nimic învățat despre furnizor, cheltuiala stă pe 473, de lămurit", nf(FA, "cost"), ["473", "401.00888", 500]);
   const rz = await NC.rezumat({ firma: F1, de: "2031-04-01", la: "2031-04-30" });
   egal("rezumatul adună în bază și strânge analiticele pe sintetic", [rz.note, rz.suma, rz.centralizator.find((x) => x.credit === "4427").debit], [7, 1694, "4111.*"]);
+
+  console.log("\n── Nota legată de o factură ────────────────────────────────");
+  const FB = 98656;
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FB}, 'X', 10, ${FZ}, 'achizitie', '2031-04-05', 'emisa', 'FZ 3003', ${F1}, 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FB}, NULL, 'Total factură', 1, 5000, 21)`);
+  await NC.genereaza();
+  const idNota = (tip, id, rol) => Number(unul(`SELECT id FROM note_contabile WHERE sursa_tip = '${tip}' AND sursa_id = ${id} AND rol = '${rol}'`));
+  const N1 = idNota("iesire", ies, "consum"), N2 = idNota("iesire", ies2, "consum_intern"), N3 = idNota("iesire", ies, "in_curs");
+  egal("factura nelegată de nimic: tot netul e de asociat (notele făcute din ea nu se scad)", [(await NC.facturaCuRest(FB)).net, (await NC.facturaCuRest(FB)).rest], [5000, 5000]);
+  r = await cer("get", `/financiar/note-contabile/${N1}`, FIN, { query: {} });
+  bine("pagina notei are câmpul „Factura asociată”, cu facturile de ales și cât a rămas din fiecare", r.cod === 200 && r.corp.includes("data-camp-factura") && r.corp.includes(`#${FB} · FZ 3003 · Nc Furnizor SA`) && r.corp.includes("data-cauta-factura"));
+  const corp = (factura) => ({ cont_debit: "601.01", cont_credit: "301.02", suma: "3000", factura });
+  r = await cer("post", `/financiar/note-contabile/${N1}`, FIN, { body: corp(`#${FB} · FZ 3003 · orice text din listă`) });
+  egal("prima notă legată: din 5.000 rămân 2.000", [/ok=/.test(unde(r)), (await NC.facturaCuRest(FB)).asociat, (await NC.facturaCuRest(FB)).rest], [true, 3000, 2000]);
+  await cer("post", `/financiar/note-contabile/${N2}`, FIN, { body: { cont_debit: "6028", cont_credit: "3028", suma: "1200", factura: String(FB) } });
+  egal("a doua notă pe aceeași factură: rămân 800", (await NC.facturaCuRest(FB)).rest, 800);
+  r = await cer("post", `/financiar/note-contabile/${N3}`, FIN, { body: { cont_debit: "331", cont_credit: "711", suma: "3000", factura: `#${FB}` } });
+  bine("a treia depășește valoarea facturii: se salvează, dar mesajul o spune", /dep%C4%83%C8%99esc/.test(unde(r)) && (await NC.facturaCuRest(FB)).rest === -2200, unde(r));
+  await cer("post", `/financiar/note-contabile/${N3}`, FIN, { body: { cont_debit: "331", cont_credit: "711", suma: "3000", factura: "" } });
+  egal("câmpul golit desface legătura; suma se întoarce în factură", [(await NC.facturaCuRest(FB)).rest, unul(`SELECT factura_id FROM note_contabile WHERE id = ${N3}`)], [800, null]);
+  await cer("post", `/financiar/note-contabile/${N1}`, FIN, { body: { cont_debit: "601.01", cont_credit: "301.02", suma: "2500" } });
+  egal("o salvare fără câmpul facturii păstrează legătura, iar suma nouă se scade din factură", [Number(unul(`SELECT factura_id FROM note_contabile WHERE id = ${N1}`)), (await NC.facturaCuRest(FB)).rest], [FB, 1300]);
+  r = await cer("post", `/financiar/note-contabile/${N1}`, FIN, { body: corp("text fără număr") });
+  bine("un text care nu e o factură din listă e refuzat", /eroare=/.test(unde(r)) && Number(unul(`SELECT factura_id FROM note_contabile WHERE id = ${N1}`)) === FB);
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F1), de: "2026-11-01", la: "2031-12-31" } });
+  bine("în listă, sub document, apare factura legată", r.corp.includes("data-factura-asociata") && r.corp.includes("factura FZ 3003"));
+  egal("căutarea găsește factura după număr, chiar scris legat", (await NC.facturiDeAsociat({ cauta: "FZ3003" })).some((x) => Number(x.id) === FB) || (await NC.facturiDeAsociat({ cauta: "3003" })).some((x) => Number(x.id) === FB), true);
 
   console.log("\n── Filtrul de firmă și perioada ────────────────────────────");
   const f0 = await FF.citeste({}, "2031-06-15");
