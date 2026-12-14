@@ -343,6 +343,24 @@ function palet(produs, cant, um, categorie, furnizorId, furnizorText, iesit) {
   await cer("post", `/productie/${CP}/materie/p/scoate`, MIHAI, { body: {} });
   egal("scoase toate: comanda rămâne fără materie primă", [await materii(), unul(`SELECT materie_produs_id FROM comenzi_productie WHERE id = ${CP}`), unul(`SELECT materie_cantitate FROM comenzi_productie WHERE id = ${CP}`)], [[], null, null]);
 
+  console.log("\n5c. Suplimentarea cantității cerute (Vali, 14.12.2026)");
+  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: `${PREFIX} Carton ondulat CO3`, cantitate: "500 kg" } });
+  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie: "tmc-co5" } });
+  r = await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie_produs_id: String(M1), cantitate: "+ 300,5 kg" } });
+  egal("aceeași materie, cu o cantitate: se adună la cea cerută, nu se mai refuză", [await materii(), /ok_materie=/.test(unde(r))], [[["p", M1, `${PREFIX} Carton ondulat CO3`, "800,5 kg"], ["r", M2, `${PREFIX} Carton ondulat CO5`, ""]], true]);
+  egal("depozitul citește totalul ca pe o cantitate de dat", require("./lib/de-dat-productie").cantitateCeruta((await materii())[0][3]), { numar: 800.5, um: "kg" });
+  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie_produs_id: String(M2), cantitate: "200 kg" } });
+  await cer("post", `/productie/${CP}/materie`, MIHAI, { body: { materie_produs_id: String(M2), cantitate: "10%" } });
+  egal("materia fără cantitate o primește pe cea scrisă; unități diferite se scriu una lângă alta", (await materii())[1][3], "200 kg + 10%");
+  r = await cer("post", `/productie/${CP}/materie`, AGENT, { body: { materie_produs_id: String(M1), cantitate: "100 kg" } });
+  egal("agentul nu poate suplimenta", (await materii())[0][3], "800,5 kg");
+  cas = caseta((await cer("get", `/productie/${CP}`, MIHAI, { query: { ok_materie: "a crescut" } })).corp);
+  bine("caseta are „Suplimentează” pe fiecare materie și spune ce s-a schimbat", (cas.match(/data-suplimenteaza-materie=/g) || []).length === 2 && cas.includes("data-ok-materie") && cas.includes(">800,5 kg<"), cas.slice(0, 400));
+  bine("agentul nu vede „Suplimentează”", !caseta((await cer("get", `/productie/${CP}`, AGENT, { query: {} })).corp).includes("data-suplimenteaza-materie"));
+  await cer("post", `/productie/${CP}/materie/p/scoate`, MIHAI, { body: {} });
+  await cer("post", `/productie/${CP}/materie/p/scoate`, MIHAI, { body: {} });
+  egal("curat după suplimentare", (await materii()).length, 0);
+
   // ------------------------------------------------------------------------
   console.log("\n6. Socoteala din spate");
   const stoc = await FC.materiiPeStoc();

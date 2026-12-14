@@ -422,6 +422,22 @@ const ziPlus = (n) => new Date(Date.parse(azi() + "T00:00:00Z") + n * 86400000).
   bine("„Renunță” desface paletul de fulfillment", /s-a desfăcut/.test(parametri(r).gata_ok || "") && !unul(`SELECT id FROM ct_paleti WHERE id = ${gF.id}`), unde(r));
   egal("…iar cantitatea lui e din nou de alocat", await ramasS(), 50);
   const palRaft = Number(unul(`SELECT id FROM ct_paleti WHERE receptie_linie_id = ${lS} AND iesire_plan IS NULL`));
+  r = await cer("post", `/stocuri/ct-park/gata/palet/${palRaft}/pe-stoc`, DEP);
+  bine("paletul care nu e pregătit pentru ieșire nu are ce întoarce pe stoc", /nu e unul pregătit/.test(parametri(r).gata_eroare || ""), unde(r));
+  {
+    // „Întoarce pe stoc" (Vali, 14.12.2026): paletul rămâne, doar nu mai pleacă.
+    const inainte = await ramasS();
+    await aloca({ q_fulfillment: "4" });
+    const pF = (await GP.pregatite()).find((g) => g.destinatie === "fulfillment" && g.cantitate === 4) || {};
+    bine("pe pagină, paletul pregătit are și „Întoarce pe stoc”", (await cer("get", "/stocuri/ct-park/intrare", DEP)).corp.includes(`action="/stocuri/ct-park/gata/palet/${pF.id}/pe-stoc"`));
+    r = await cer("post", `/stocuri/ct-park/gata/palet/${pF.id}/pe-stoc`, DEP);
+    const dupa = q(`SELECT iesire_plan, iesire_comanda_id, cantitate, data_iesire FROM ct_paleti WHERE id = ${pF.id}`)[0] || {};
+    egal("„Întoarce pe stoc”: paletul rămâne întreg, fără ieșire aleasă", [/rămâne pe stoc/.test(parametri(r).gata_ok || ""), dupa.iesire_plan, dupa.iesire_comanda_id, Number(dupa.cantitate), dupa.data_iesire], [true, null, null, 4, null]);
+    bine("…nu mai e la „Pregătite”, ci la paleții fără loc pe raft", !(await GP.pregatite()).some((g) => g.id === pF.id) && (await require("./lib/ct-scaner").faraLoc("toate")).some((x) => Number(x.id) === pF.id));
+    egal("…iar cantitatea lui NU se întoarce în lista de alocat (marfa e pe palet)", await ramasS(), inainte - 4);
+    q(`DELETE FROM ct_palet_linii WHERE palet_id = ${pF.id}`); q(`DELETE FROM ct_paleti WHERE id = ${pF.id}`);
+    egal("curat: cantitatea e iar de alocat", await ramasS(), inainte);
+  }
   r = await cer("post", `/stocuri/ct-park/gata/palet/${palRaft}/renunta`, DEP);
   bine("paletul pus pe raft nu se desface de aici", /nu e unul pregătit/.test(parametri(r).gata_eroare || ""), unde(r));
   r = await aloca({ q_fulfillment: "50" });
