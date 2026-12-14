@@ -45,6 +45,7 @@ function register(router) {
     const centr = rez.centralizator;
     const faraValoare = rez.fara;
     const reguli = await NC.reguli();
+    const sterse = await NC.reguliSterse();
     const coada = `${FF.coada(f)}${operatiune ? "&operatiune=" + operatiune : ""}${stare ? "&stare=" + stare : ""}`;
 
     const inPlus = `
@@ -82,7 +83,7 @@ function register(router) {
       <h2>Centralizator pe conturi</h2>
       ${centr.length ? table(["Debit", "Credit", "Note", "Sumă"], centr.map((c) => [`<b>${esc(c.debit)}</b>`, `<b>${esc(c.credit)}</b>`, c.note, money(c.suma)])) : '<p style="color:var(--text-muted)">Nicio notă în perioada aleasă.</p>'}
 
-      <h2 style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap">Notele <a class="btn small secondary" href="${BAZA}/export.csv?${coada}">Descarcă CSV</a> <a class="btn small secondary" href="${BAZA}/noua?${FF.coada(f)}">+ Notă scrisă de mână</a></h2>
+      <h2 style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap">Notele <a class="btn small secondary" href="${BAZA}/export.xlsx?${coada}" data-export-xlsx>Descarcă Excel</a> <a class="btn small secondary" href="${BAZA}/export.csv?${coada}">Descarcă CSV</a> <a class="btn small secondary" href="${BAZA}/noua?${FF.coada(f)}">+ Notă scrisă de mână</a></h2>
       ${rez.note > note.length ? `<p style="font-size:13px;color:var(--text-muted)" data-doar-primele>Se văd cele mai noi ${note.length} din ${rez.note} note; totalurile și centralizatorul le cuprind pe toate. Îngustează filtrul sau descarcă CSV-ul pentru restul.</p>` : ""}
       ${
         note.length
@@ -116,12 +117,75 @@ function register(router) {
             esc(NC.FELURI[r.fel] || r.fel),
             `<input form="regula-${esc(r.cheie)}" name="cont_debit" value="${esc(r.debit)}" list="conturi-plan" style="width:120px" required>`,
             `<input form="regula-${esc(r.cheie)}" name="cont_credit" value="${esc(r.credit)}" list="conturi-plan" style="width:120px" required>`,
-            `<form id="regula-${esc(r.cheie)}" method="post" action="${BAZA}/reguli" class="inline-form"><input type="hidden" name="cheie" value="${esc(r.cheie)}"><button class="btn small secondary" type="submit">Salvează</button></form>${r.schimbat ? ` <span class="badge galben" title="din oficiu: ${esc(r.implicit.join(" = "))}">schimbată${r.de ? " de " + esc(r.de) : ""}</span>` : ""}`,
+            `<form id="regula-${esc(r.cheie)}" method="post" action="${BAZA}/reguli" class="inline-form"><input type="hidden" name="cheie" value="${esc(r.cheie)}"><button class="btn small secondary" type="submit">Salvează</button></form>
+             <form method="post" action="${BAZA}/reguli/sterge" class="inline-form" onsubmit="return confirm('Ștergi regula „${esc(NC.OPERATIUNI[r.operatiune] || r.operatiune)} / ${esc(NC.FELURI[r.fel] || r.fel)}”? Operațiunea nu va mai face note pe felul ăsta de marfă; notele ei propuse dispar. O poți pune înapoi.')"><input type="hidden" name="cheie" value="${esc(r.cheie)}"><button class="btn small secondary" type="submit" data-sterge-regula="${esc(r.cheie)}" style="color:var(--danger)">Șterge</button></form>${r.adaugata ? ' <span class="badge albastru">adăugată' + (r.de ? " de " + esc(r.de) : "") + "</span>" : ""}${r.schimbat ? ` <span class="badge galben" title="din oficiu: ${esc(r.implicit.join(" = "))}">schimbată${r.de ? " de " + esc(r.de) : ""}</span>` : ""}`,
           ])
         )}
+        <form method="post" action="${BAZA}/reguli/adauga" class="detail-box" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end" data-adauga-regula>
+          <strong style="width:100%">+ Regulă nouă</strong>
+          <label>Operațiune <select name="operatiune" required>${NC.OPERATIUNI_CU_REGULI.map((o) => `<option value="${o}">${esc(NC.OPERATIUNI[o] || o)}</option>`).join("")}</select></label>
+          <label>Fel de marfă <select name="fel" required>${Object.entries(NC.FELURI).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join("")}</select></label>
+          <label>Debit <input name="cont_debit" list="conturi-plan" style="width:120px" required></label>
+          <label>Credit <input name="cont_credit" list="conturi-plan" style="width:120px" required></label>
+          <button class="btn small" type="submit">Adaugă regula</button>
+          <span style="font-size:12px;color:var(--text-muted);width:100%">O regulă e o pereche operațiune + fel de marfă. Dacă perechea nu e în tabel (a fost ștearsă sau n-a existat), o adaugi de aici, cu conturile ei.</span>
+        </form>
+        ${
+          sterse.length
+            ? `<div style="margin-top:10px;font-size:13px" data-reguli-sterse><strong>Reguli șterse</strong> (nu mai fac note):
+                 ${sterse.map((r) => `<form method="post" action="${BAZA}/reguli/repune" class="inline-form" style="margin:2px 8px 2px 0"><input type="hidden" name="cheie" value="${esc(r.cheie)}">${esc(NC.OPERATIUNI[r.operatiune] || r.operatiune)} / ${esc(NC.FELURI[r.fel] || r.fel)} (${esc(r.implicit.join(" = "))})${r.de ? `, ștearsă de ${esc(r.de)}` : ""} <button class="link-btn" type="submit">pune înapoi</button></form>`).join("")}
+               </div>`
+            : ""
+        }
       </details>
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Note contabile", active: "/financiar", body }));
+  });
+
+  // Notele în Excel (Vali, 14.12.2026: „să poți exporta notele în xls"): foaia cu notele filtrului,
+  // una cu centralizatorul pe conturi și una care spune ce filtru s-a folosit. Sumele sunt numere.
+  router.get(BAZA + "/export.xlsx", async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const XLS = require("../lib/export-xlsx");
+    const q = ctx.query || {};
+    const f = await FF.citeste(q);
+    const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
+    const stare = STARI[q.stare] ? String(q.stare) : "";
+    const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
+    const rez = await NC.rezumat({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
+    const numeStare = { propusa: "propusă", modificata: "modificată", validata: "validată" };
+    const foi = [
+      {
+        nume: "Note contabile",
+        coloane: [
+          { titlu: "Data", cheie: "data", tip: "data", latime: 12 }, { titlu: "Document", cheie: "document", latime: 22 }, { titlu: "Operațiune", cheie: "operatiune", latime: 30 },
+          { titlu: "Explicație", cheie: "explicatie", latime: 60 }, { titlu: "Cont debit", cheie: "debit", latime: 14 }, { titlu: "Cont credit", cheie: "credit", latime: 14 },
+          { titlu: "Sumă", cheie: "suma", tip: "bani", latime: 16 }, { titlu: "Partener", cheie: "partener", latime: 30 }, { titlu: "Factura asociată", cheie: "factura", latime: 18 },
+          { titlu: "Firma", cheie: "firma", latime: 22 }, { titlu: "Stare", cheie: "stare", latime: 12 }, { titlu: "Modificată de", cheie: "de", latime: 18 },
+        ],
+        randuri: note.map((n) => ({ data: n.data, document: n.document || "", operatiune: NC.OPERATIUNI[n.operatiune] || n.operatiune, explicatie: n.explicatie || "", debit: n.cont_debit, credit: n.cont_credit, suma: Number(n.suma) || 0, partener: n.partener || "", factura: n.factura_id ? n.factura_asociata || "#" + n.factura_id : "", firma: n.firma || "", stare: numeStare[n.stare] || n.stare, de: n.modificat_de || "" })),
+      },
+      {
+        nume: "Centralizator",
+        coloane: [{ titlu: "Cont debit", cheie: "debit", latime: 14 }, { titlu: "Cont credit", cheie: "credit", latime: 14 }, { titlu: "Note", cheie: "note", tip: "numar", latime: 10 }, { titlu: "Sumă", cheie: "suma", tip: "bani", latime: 18 }],
+        randuri: rez.centralizator.map((c) => ({ debit: c.debit, credit: c.credit, note: c.note, suma: c.suma })),
+      },
+      {
+        nume: "Filtru",
+        coloane: [{ titlu: "Ce", cheie: "ce", latime: 26 }, { titlu: "Valoare", cheie: "val", latime: 60 }],
+        randuri: [
+          { ce: "Scos din", val: "ERP Cash Machine, Financiar → Note contabile" },
+          { ce: "Data și ora", val: new Date().toLocaleString("sv-SE", { timeZone: "Europe/Bucharest" }).slice(0, 16) },
+          { ce: "Scos de", val: (ctx.user && (ctx.user.nume || ctx.user.email)) || "" },
+          { ce: "Firma", val: f.firmaNume }, { ce: "Perioada", val: `${dataRo(f.de)} – ${dataRo(f.la)}` },
+          { ce: "Operațiune", val: operatiune ? NC.OPERATIUNI[operatiune] : "toate" }, { ce: "Stare", val: stare ? numeStare[stare] : "toate" },
+          { ce: "Note în fișier", val: String(note.length) }, { ce: "Valoare totală", val: String(rez.suma.toFixed(2)).replace(".", ",") + " lei" },
+          { ce: "De știut", val: "Notele sunt propuneri ale ERP-ului; conturile trebuie văzute de contabilă." },
+        ],
+      },
+    ];
+    const buf = XLS.carte(foi);
+    send(ctx.res, 200, buf, XLS.antete(`note-contabile-${f.de}-${f.la}`, buf.length));
   });
 
   router.get(BAZA + "/export.csv", async (ctx) => {
@@ -248,6 +312,28 @@ function register(router) {
     const b = ctx.body || {};
     const r = await NC.schimbaRegula(String(b.cheie || ""), b.cont_debit, b.cont_credit, ctx.user);
     redirect(ctx.res, `${BAZA}?reguli=1&${r.ok ? "ok=" + encodeURIComponent("Regula a fost salvată; notele propuse o urmează de acum.") : "eroare=" + encodeURIComponent(r.eroare)}`);
+  });
+
+  // Reguli adăugate, șterse și puse înapoi (Vali, 14.12.2026). După fiecare, notele propuse se refac pe loc.
+  const dupaRegula = async (ctx, r, mesaj) => {
+    if (r.ok) await NC.genereaza().catch((e) => console.error("[note-contabile] generarea după regulă:", e.message));
+    redirect(ctx.res, `${BAZA}?reguli=1&${r.ok ? "ok=" + encodeURIComponent(mesaj) : "eroare=" + encodeURIComponent(r.eroare)}`);
+  };
+  router.post(BAZA + "/reguli/adauga", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    await dupaRegula(ctx, await NC.adaugaRegula(b.operatiune, b.fel, b.cont_debit, b.cont_credit, ctx.user), "Regula a fost adăugată; notele propuse o urmează de acum.");
+  });
+  router.post(BAZA + "/reguli/sterge", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    await dupaRegula(ctx, await NC.stergeRegula(String((ctx.body || {}).cheie || ""), ctx.user), "Regula a fost ștearsă: operațiunea nu mai face note pe felul ăsta de marfă. O găsești jos, la „Reguli șterse”, dacă vrei s-o pui înapoi.");
+  });
+  router.post(BAZA + "/reguli/repune", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    await dupaRegula(ctx, await NC.repuneRegula(String((ctx.body || {}).cheie || "")), "Regula e din nou în tabel, cu conturile din oficiu.");
   });
 
   router.get(BAZA + "/:id", async (ctx) => {
