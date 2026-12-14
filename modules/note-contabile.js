@@ -12,6 +12,7 @@ const poate = (u) => !!(u && ["admin", "financiar"].includes(u.rol));
 const dataRo = (s) => (/^\d{4}-\d{2}-\d{2}/.test(String(s || "")) ? String(s).slice(0, 10).split("-").reverse().join(".") : "");
 const STARI = { propusa: '<span class="badge gri">propusă</span>', modificata: '<span class="badge galben">modificată</span>', validata: '<span class="badge verde">validată</span>' };
 const BAZA = "/financiar/note-contabile";
+const CT = require("../lib/conta-trimitere");
 
 async function conturiCunoscute() {
   // Întâi conturile din SmartBill Conta (fără analiticele pe parteneri, care sunt mii), apoi planul general.
@@ -46,7 +47,9 @@ function register(router) {
     const faraValoare = rez.fara;
     const reguli = await NC.reguli();
     const sterse = await NC.reguliSterse();
+
     const coada = `${FF.coada(f)}${operatiune ? "&operatiune=" + operatiune : ""}${stare ? "&stare=" + stare : ""}`;
+    const blocConta = await blocTrimitereConta(ctx, f, coada);
 
     const inPlus = `
       <label>Operațiune <select name="operatiune"><option value="">toate</option>${Object.entries(NC.OPERATIUNI).map(([k, t]) => `<option value="${k}"${operatiune === k ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
@@ -73,6 +76,7 @@ function register(router) {
         <button class="btn" type="submit" data-actualizeaza-note>⟳ Actualizează tot</button>
         <span style="font-size:12px;color:var(--text-muted)">Aduce din SmartBill Conta planul de conturi la zi, reia învățarea conturilor și reface notele propuse din tot ce e nou în ERP (facturi, recepții, producție, consum). Notele modificate sau validate rămân neatinse.</span>
       </form>
+      ${blocConta}
       <div class="cards">
         <div class="card"><div class="label">Note în perioadă · ${esc(f.firmaNume)}</div><div class="value" data-cate-note>${rez.note}</div><div style="font-size:12px">${dataRo(f.de)} – ${dataRo(f.la)}</div></div>
         <div class="card"><div class="label">Valoare totală</div><div class="value">${money(total)}</div></div>
@@ -140,6 +144,130 @@ function register(router) {
       </details>
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Note contabile", active: "/financiar", body }));
+  });
+
+  // ---- Trimiterea în SmartBill Conta (lib/conta-trimitere.js) -----------------------------
+  const lunaRo = (l) => String(l || "").split("-").reverse().join(".");
+  const json = (ctx, cod, obiect) => send(ctx.res, cod, JSON.stringify(obiect), { "Content-Type": "application/json; charset=utf-8" });
+  async function blocTrimitereConta(ctx, f, coada) {
+    try {
+      const q = ctx.query || {};
+      const luni = CT.luni();
+      // Din oficiu: luna filtrului, dacă filtrul e pe o singură lună; altfel luna curentă.
+      const dinFiltru = String(f.de || "").slice(0, 7) === String(f.la || "").slice(0, 7) ? String(f.de).slice(0, 7) : "";
+      if (/^\d{4}-\d{2}$/.test(dinFiltru) && dinFiltru >= CT.LUNA_START && !luni.includes(dinFiltru)) luni.unshift(dinFiltru);
+      const luna = luni.includes(String(q.conta_luna || "")) ? String(q.conta_luna) : luni.includes(dinFiltru) ? dinFiltru : luni[0];
+      const firma = f.firma || (await NC.firmaImplicita());
+      const numeFirma = (f.firme.find((x) => Number(x.id) === Number(firma)) || {}).nume || "";
+      const p = await CT.deTrimis({ firma, luna });
+      const fost = await CT.aFostTrimis(firma, luna);
+      const lot = await CT.ultimulLot(firma, luna);
+      const st = await CT.lunaInConta(firma, luna);
+      const inLucru = lot && ["in_asteptare", "ruleaza"].includes(lot.stare);
+      const s = p.sarite || {};
+      const stareLuna = !st
+        ? '<span class="badge gri">starea lunii în Conta: neverificată încă — se verifică înainte de prima notă</span>'
+        : Number(st.deschisa)
+          ? `<span class="badge verde">luna e deschisă în Conta</span> <span class="mic">(văzut la ${esc(String(st.vazuta_la || "").slice(0, 16))})</span>`
+          : `<span class="badge rosu">luna e ÎNCHISĂ în Conta — nu se scrie nimic în ea</span> <span class="mic">(văzut la ${esc(String(st.vazuta_la || "").slice(0, 16))})</span>`;
+      const bara = lot
+        ? `<div data-lot-conta="${lot.lot}" data-stare="${esc(lot.stare)}" style="margin-top:10px">
+             <div style="display:flex;justify-content:space-between;font-size:13px"><span>${inLucru ? "Trimitere în lucru" : "Ultima trimitere"} — lotul #${lot.lot}, pornit de ${esc(lot.pornit_de || "?")} la ${esc(String(lot.pornit_la || "").slice(0, 16))}</span><strong data-procent>${lot.procent}%</strong></div>
+             <div style="height:12px;background:var(--bg-subtle,#eef0f4);border-radius:6px;overflow:hidden;margin:4px 0"><div data-bara style="height:100%;width:${lot.procent}%;background:${lot.erori ? "var(--warn,#b5760b)" : "var(--ok,#1a7f4b)"};transition:width .4s"></div></div>
+             <div class="mic" data-text-lot>${lot.facute} din ${lot.total} note scrise${lot.erori ? `, ${lot.erori} cu eroare` : ""}${lot.stare === "in_asteptare" ? " — așteaptă să fie preluat de cel care scrie în SmartBill Conta" : ""}${lot.mesaj ? " · " + esc(lot.mesaj) : ""}</div>
+             ${inLucru ? `<form method="post" action="${BAZA}/conta/opreste" class="inline-form" style="margin-top:6px" onsubmit="return confirm('Oprești trimiterea? Ce nu s-a scris rămâne nescris și intră în următoarea trimitere.')"><input type="hidden" name="lot" value="${lot.lot}"><input type="hidden" name="inapoi" value="${esc(coada)}"><button class="btn small secondary" type="submit">Oprește trimiterea</button></form>` : ""}
+           </div>`
+        : "";
+      return `<details class="detail-box" data-trimite-conta style="max-width:980px;margin:6px 0 12px"${q.conta || inLucru ? " open" : ""}>
+        <summary style="cursor:pointer;font-weight:600">${fost ? "Update în SmartBill Conta" : "Trimite în SmartBill Conta"} — ${esc(numeFirma)}, ${esc(lunaRo(luna))}${inLucru ? ` · <span class="badge galben">în lucru ${lot.procent}%</span>` : ""}</summary>
+        <form method="get" action="${BAZA}" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 6px">
+          <input type="hidden" name="firma" value="${esc(f.firma || "")}"><input type="hidden" name="de" value="${esc(f.de)}"><input type="hidden" name="la" value="${esc(f.la)}"><input type="hidden" name="conta" value="1">
+          <label>Luna în care se varsă notele <select name="conta_luna" onchange="this.form.submit()">${luni.map((l) => `<option value="${l}"${l === luna ? " selected" : ""}>${lunaRo(l)}</option>`).join("")}</select></label>
+          ${stareLuna}
+        </form>
+        ${
+          p.eroare
+            ? `<p class="badge rosu" style="white-space:normal">${esc(p.eroare)}</p>`
+            : `<p style="margin:6px 0"><strong data-de-trimis>${p.deTrimis.length}</strong> ${p.deTrimis.length === 1 ? "notă de scris" : "note de scris"} în Conta
+                 (${p.deTrimis.filter((x) => x.actiune === "noua").length} noi, ${p.deTrimis.filter((x) => x.actiune === "corecteaza").length} de corectat${p.deTrimis.some((x) => x.actiune === "scoate") ? `, ${p.deTrimis.filter((x) => x.actiune === "scoate").length} de scos` : ""}),
+                 strânse din ${p.deTrimis.reduce((t, x) => t + x.note, 0)} note ale ERP-ului; luna are ${p.total} note.
+                 <span class="mic">În Conta pleacă totalul pe zi, operațiune și pereche de conturi — o singură notă pentru toți paleții, nu câte una pe palet.</span></p>
+               <ul class="mic" style="margin:0 0 8px 18px">
+                 <li>${s.nevalidate || 0} nevalidate — se trimit doar notele validate de un om${s.nevalidate ? `: <form method="post" action="${BAZA}/conta/valideaza-luna" class="inline-form" onsubmit="return confirm('Validezi toate notele cu valoare ale lunii ${lunaRo(luna)} pe ${esc(numeFirma)}? Înseamnă că cineva le-a văzut și sunt bune de trimis.')"><input type="hidden" name="firma" value="${firma}"><input type="hidden" name="luna" value="${luna}"><input type="hidden" name="inapoi" value="${esc(coada)}"><button class="link-btn" type="submit" data-valideaza-luna>validează-le pe toate cele cu valoare</button></form>` : ""}</li>
+                 <li>${s.fara_valoare || 0} fără valoare — nu se trimit niciodată</li>
+                 <li>${s.trimise_neschimbate || 0} trimise deja și neschimbate — se ignoră</li>
+                 <li>${s.operatiune_nebifata || 0} din operațiuni care nu se trimit (facturile emise și cele de la furnizori ajung singure în Conta din SmartBill Facturare)</li>
+               </ul>
+               <form method="post" action="${BAZA}/conta/porneste" class="inline-form" onsubmit="return confirm('${fost ? "Trimiți modificările" : "Trimiți notele"} în SmartBill Conta, pe ${esc(numeFirma)}, luna ${lunaRo(luna)}? Se scrie doar în luna asta și doar dacă e deschisă în Conta.')">
+                 <input type="hidden" name="firma" value="${firma}"><input type="hidden" name="luna" value="${luna}"><input type="hidden" name="inapoi" value="${esc(coada)}">
+                 <button class="btn" type="submit" data-trimite-conta-buton${inLucru || !p.deTrimis.length ? " disabled" : ""}>${fost ? "Update în Conta" : "Trimite în Conta"}</button>
+                 <span class="mic">Scrie ce lipsește și corectează ce s-a modificat. Notele se scriu în SmartBill Conta din browserul conectat acolo (API-ul public al Conta e doar de citire); progresul se vede aici.</span>
+               </form>`
+        }
+        ${bara}
+        <script>(function(){var el=document.querySelector('[data-lot-conta]');if(!el)return;var st=el.getAttribute('data-stare');if(st!=='in_asteptare'&&st!=='ruleaza')return;
+          function ia(){fetch('${BAZA}/conta/stare.json?lot='+el.getAttribute('data-lot-conta'),{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(s){if(!s||!s.lot)return;
+            el.querySelector('[data-procent]').textContent=s.procent+'%';el.querySelector('[data-bara]').style.width=s.procent+'%';
+            el.querySelector('[data-text-lot]').textContent=s.facute+' din '+s.total+' note scrise'+(s.erori?', '+s.erori+' cu eroare':'')+(s.stare==='in_asteptare'?' — așteaptă să fie preluat de cel care scrie în SmartBill Conta':'')+(s.mesaj?' · '+s.mesaj:'');
+            if(s.stare==='in_asteptare'||s.stare==='ruleaza')setTimeout(ia,4000);else location.reload();}).catch(function(){setTimeout(ia,8000)});}
+          setTimeout(ia,4000);})();</script>
+      </details>`;
+    } catch (e) {
+      console.error("[note-contabile] blocul de trimitere în Conta:", e.message);
+      return "";
+    }
+  }
+  const inapoiConta = (ctx, cheie, mesaj) => {
+    const cerut = String((ctx.body || {}).inapoi || "");
+    const coada = /^[a-z_]+=[^<>"']*$/i.test(cerut) ? cerut : "";
+    redirect(ctx.res, `${BAZA}?${coada}&conta=1&${cheie}=${encodeURIComponent(mesaj)}`);
+  };
+  router.post(BAZA + "/conta/porneste", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    const r = await CT.porneste({ firma: b.firma, luna: String(b.luna || ""), user: ctx.user });
+    inapoiConta(ctx, r.ok ? "ok" : "eroare", r.ok ? `Trimiterea a pornit: ${r.total} note la rând (lotul #${r.lot}). Progresul se vede mai jos.` : r.eroare);
+  });
+  router.post(BAZA + "/conta/opreste", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const r = await CT.opreste((ctx.body || {}).lot, "", ctx.user);
+    inapoiConta(ctx, r.ok ? "ok" : "eroare", r.ok ? "Trimiterea a fost oprită. Ce nu s-a scris rămâne nescris." : r.eroare);
+  });
+  // Toate notele cu valoare ale lunii devin „validate": cineva le-a văzut și sunt bune de trimis.
+  router.post(BAZA + "/conta/valideaza-luna", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    const luna = String(b.luna || "");
+    if (!/^\d{4}-\d{2}$/.test(luna) || luna < CT.LUNA_START || !(Number(b.firma) > 0)) return inapoiConta(ctx, "eroare", "Alege firma și luna.");
+    const r = await db
+      .prepare("UPDATE note_contabile SET stare = 'validata', modificat_de = ?, modificat_la = ? WHERE firma_id = ? AND SUBSTR(data, 1, 7) = ? AND stare <> 'validata' AND ABS(suma) >= 0.005")
+      .run(ctx.user.nume || null, new Date().toISOString().slice(0, 19).replace("T", " "), Number(b.firma), luna);
+    inapoiConta(ctx, "ok", `${r.changes || 0} note validate pe luna ${lunaRo(luna)}. Notele validate nu mai sunt schimbate de generarea automată.`);
+  });
+  router.get(BAZA + "/conta/stare.json", async (ctx) => {
+    if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
+    const s = await CT.stare((ctx.query || {}).lot);
+    json(ctx, s ? 200 : 404, s || { eroare: "Lotul nu există." });
+  });
+  // Pentru cine scrie în SmartBill Conta: ce e la rând, starea lunii văzută acolo, rezultatul fiecărei note.
+  router.get(BAZA + "/conta/coada.json", async (ctx) => {
+    if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
+    json(ctx, 200, { loturi: await CT.coada((ctx.query || {}).lot) });
+  });
+  router.post(BAZA + "/conta/luna", async (ctx) => {
+    if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
+    const b = ctx.body || {};
+    const r = await CT.scrieLuna(b.firma, String(b.luna || ""), String(b.deschisa) === "1" || b.deschisa === true, ctx.user);
+    json(ctx, r.ok ? 200 : 400, r);
+  });
+  router.post(BAZA + "/conta/raport", async (ctx) => {
+    if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
+    const b = ctx.body || {};
+    const r = await CT.raporteaza({ lot: b.lot, rand: b.rand, ok: String(b.ok) === "1" || b.ok === true, ref: b.ref, mesaj: b.mesaj, user: ctx.user });
+    json(ctx, r.ok ? 200 : 400, r);
   });
 
   // Notele în Excel (Vali, 14.12.2026: „să poți exporta notele în xls"): foaia cu notele filtrului,
