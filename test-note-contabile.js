@@ -122,6 +122,12 @@ function curata() {
     q(`DELETE FROM ct_paleti WHERE id IN (${L})`);
   }
   q(`DELETE FROM note_reguli WHERE modificat_de = 'Nc Stefania'`);
+  q(`DELETE FROM conta_model WHERE firma_cif IN ('98661','98662')`);
+  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id IN (98651,98652,98653,98654,98655)`);
+  q(`DELETE FROM facturi_linii WHERE factura_id IN (98651,98652,98653,98654,98655)`);
+  q(`DELETE FROM facturi WHERE id IN (98652,98653,98654,98655)`);
+  q(`DELETE FROM retete_componente WHERE produs_id = 98622`);
+  q(`DELETE FROM parteneri WHERE id = 98612`);
   q(`DELETE FROM conta_conturi WHERE firma_cif IN ('98661','98662')`);
   q(`DELETE FROM note_contabile WHERE firma_id IN (${F1},${F2})`);
   q(`DELETE FROM facturi WHERE id = ${FACT}`);
@@ -216,6 +222,29 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   await cer("post", `/financiar/note-contabile/${n}/propunere`, FIN, { body: {} });
   await NC.genereaza();
   egal("întoarsă la propunere: se recalculează (300 × 9 = 2.700, 301 = 408)", scurt(nota("receptie", R2, "stoc:materie")), ["301", "408", 2700, "propusa"]);
+
+  console.log("\n── Facturile emise și cele de la furnizori ─────────────────");
+  const CL = 98612, FV = 98652, FS = 98653, FA = 98654, FVECHE = 98655;
+  q(`INSERT INTO parteneri (id, nume, tip, cui) VALUES (${CL}, 'Nc Client SRL', 'client', 'RO98612')`);
+  q(`INSERT INTO retete_componente (produs_id, componenta_id, cantitate) VALUES (${PF}, ${MP}, 1.05)`);
+  q(`INSERT INTO conta_conturi (firma_cif, simbol, denumire, sintetic, partener_cif, adus_la) VALUES ('98661', '4111.00044', 'Nc Client SRL', 0, '98612', '2031-03-01 00:00:00'), ('98661', '401.00888', 'Nc Furnizor SA', 0, '98611', '2031-03-01 00:00:00')`);
+  q(`INSERT INTO conta_model (firma_cif, fel, cheie, cont, n, suma, invatat_la) VALUES ('98661', 'venit_produs', 'nc-mp', '707', 9, 100, '2031-03-01'), ('98661', 'venit_produs', 'nc-mp', '708', 2, 10, '2031-03-01'), ('98661', 'cheltuiala_furnizor', '401.00888', '3028', 5, 100, '2031-03-01'), ('98661', 'cheltuiala_furnizor', '401.00888', '628', 1, 10, '2031-03-01')`);
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, firma_id, activ) VALUES (${FV}, 'NCF', 1, ${CL}, 'vanzare', '2031-04-02', 'emisa', ${F1}, 1), (${FS}, 'NCF', 2, ${CL}, 'vanzare', '2031-04-03', 'emisa', ${F1}, 1), (${FVECHE}, 'NCF', 3, ${CL}, 'vanzare', '2026-10-31', 'emisa', ${F1}, 1)`);
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FA}, 'X', 9, ${FZ}, 'achizitie', '2031-04-04', 'emisa', 'FZ 2002', ${F1}, 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FV}, ${PF}, 'Nc folie finită', 10, 100, 21), (${FV}, ${MP}, 'Nc jumbo', 5, 20, 21), (${FS}, ${PF}, 'storno', -2, 100, 21), (${FVECHE}, ${PF}, 'veche', 1, 100, 21), (${FA}, NULL, 'Total factură', 1, 500, 21), (${FACT}, NULL, 'Total factură', 1, 6200, 21)`);
+  await NC.genereaza();
+  const nf = (id, rol) => { const x = q(`SELECT cont_debit, cont_credit, suma FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${id} AND rol = '${rol}'`)[0]; return x ? [x.cont_debit, x.cont_credit, Number(x.suma)] : null; };
+  egal("factură emisă: produsul făcut aici pe 701, cel învățat din Conta pe 707 (contul cel mai folosit), clientul pe analiticul lui", [nf(FV, "venit:701"), nf(FV, "venit:707")], [["4111.00044", "701", 1000], ["4111.00044", "707", 100]]);
+  egal("TVA-ul facturii: 4111 = 4427", nf(FV, "tva"), ["4111.00044", "4427", 231]);
+  egal("stornarea iese cu minus, pe aceleași conturi", [nf(FS, "venit:701"), nf(FS, "tva")], [["4111.00044", "701", -200], ["4111.00044", "4427", -42]]);
+  egal("factura dinainte de 01.11.2026 nu primește note", q(`SELECT COUNT(*) AS n FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FVECHE}`)[0].n, "0");
+  egal("factură de furnizor: contul învățat din Conta pentru furnizorul ăsta (3028), pe analiticul lui; TVA pe 4426", [nf(FA, "cost"), nf(FA, "tva")], [["3028", "401.00888", 500], ["4426", "401.00888", 105]]);
+  egal("factura legată de o recepție: stocul e în nota recepției, aici rămâne doar TVA-ul", [nf(FACT, "cost"), nf(FACT, "tva")], [null, ["4426", "401.00777", 1302]]);
+  q(`DELETE FROM conta_model WHERE firma_cif = '98661' AND fel = 'cheltuiala_furnizor'`);
+  await NC.genereaza();
+  egal("fără nimic învățat despre furnizor, cheltuiala stă pe 473, de lămurit", nf(FA, "cost"), ["473", "401.00888", 500]);
+  const rz = await NC.rezumat({ firma: F1, de: "2031-04-01", la: "2031-04-30" });
+  egal("rezumatul adună în bază și strânge analiticele pe sintetic", [rz.note, rz.suma, rz.centralizator.find((x) => x.credit === "4427").debit], [7, 1694, "4111.*"]);
 
   console.log("\n── Filtrul de firmă și perioada ────────────────────────────");
   const f0 = await FF.citeste({}, "2031-06-15");
