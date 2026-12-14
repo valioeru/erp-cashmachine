@@ -167,6 +167,11 @@ async function ingestStoc(randuri) {
 // produs finit, cât intră din fiecare componentă. O reconstruim ca medie pe
 // toate rapoartele în care apare produsul — mai stabilă decât un singur raport.
 async function ingestProductie(randuri) {
+  // Rețetele se țin doar în ERP din decembrie 2026 (lib/retete.js, SMARTBILL_OPRIT):
+  // rapoartele de producție din SmartBill nu mai scriu rețete și nu mai fac produse noi.
+  if (require("../lib/retete").SMARTBILL_OPRIT) {
+    return { documente: (randuri || []).length, liniiFinite: 0, liniiConsum: 0, retete: 0, reteteDeMana: 0, oprit: "Rețetele nu se mai iau din SmartBill; se țin în ERP." };
+  }
   let documente = 0, liniiFinite = 0, liniiConsum = 0, retete = 0, reteteDeMana = 0;
   const produse = new Map();
   for (const p of await db.prepare("SELECT COALESCE(fuzionat_in, id) AS id, cod, denumire FROM produse").all()) {

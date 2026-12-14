@@ -383,10 +383,14 @@ function register(router) {
         Number(p.reteta_de_mana) === 1
           ? `<div class="detail-box" style="border-left:4px solid var(--accent,#2f5d9c)" data-reteta-de-mana>
                <strong>Rețetă ținută de mână.</strong> A fost schimbată de ${esc(p.reteta_de_mana_de || "un om")}${p.reteta_de_mana_la ? " la " + esc(String(p.reteta_de_mana_la).slice(0, 16)) : ""},
-               deci importul din SmartBill n-o mai rescrie. Dacă vrei să o refacă din nou din bonurile de producție:
+               ${
+                 RT.SMARTBILL_OPRIT
+                   ? ""
+                   : `deci importul din SmartBill n-o mai rescrie. Dacă vrei să o refacă din nou din bonurile de producție:
                <form method="post" action="/productie/retete/${p.id}/dezleaga" class="inline-form" onsubmit="return confirm('Lași importul din SmartBill să rescrie rețeta? Cantitățile scrise de mână se pot schimba la următoarea sincronizare.')">
                  <button class="link-btn" type="submit">lasă SmartBill s-o refacă</button>
-               </form>
+               </form>`
+               }
              </div>`
           : ""
       }
@@ -453,7 +457,13 @@ function register(router) {
           : ""
       }
 
-      <h2>Producția din SmartBill</h2>
+      ${
+        RT.SMARTBILL_OPRIT
+          ? `<div class="detail-box" data-retete-doar-erp style="border-left:4px solid var(--accent,#2f5d9c);max-width:760px">
+               <strong>Rețeta se ține doar aici.</strong> Din decembrie 2026 bonurile de producție din SmartBill nu mai schimbă nicio rețetă:
+               ce scrii pe pagina asta rămâne până o schimbă un om. Ce a venit din SmartBill până acum se vede în istoric.
+             </div>`
+          : `      <h2>Producția din SmartBill</h2>
       <p class="explic">
         Rețeta se reface din bonurile de producție din SmartBill. Dacă acolo produsul se scrie pe mai multe bucăți
         odată (plicurile, de exemplu, la mia: 1 pe bon = 1.000 de plicuri), scrie aici pe câte bucăți e un bon.
@@ -469,6 +479,9 @@ function register(router) {
         </label>
         <div class="form-actions"><button class="btn" type="submit">Salvează</button></div>
       </form>
+
+`
+      }
 
       <h2>Adaugă o componentă</h2>
       <form class="form" method="post" action="/productie/retete/${p.id}/adauga" style="max-width:640px">
