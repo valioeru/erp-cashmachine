@@ -304,7 +304,7 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   egal("o salvare fără câmpul facturii păstrează legătura, iar suma nouă se scade din factură", [Number(unul(`SELECT factura_id FROM note_contabile WHERE id = ${N1}`)), (await NC.facturaCuRest(FB)).rest], [FB, 1300]);
   r = await cer("post", `/financiar/note-contabile/${N1}`, FIN, { body: corp("text fără număr") });
   bine("un text care nu e o factură din listă e refuzat", /eroare=/.test(unde(r)) && Number(unul(`SELECT factura_id FROM note_contabile WHERE id = ${N1}`)) === FB);
-  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F1), de: "2026-11-01", la: "2031-12-31" } });
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F1), de: "2026-11-01", la: "2031-12-31", vedere: "paleti" } });
   bine("în listă, sub document, apare factura legată", r.corp.includes("data-factura-asociata") && r.corp.includes("factura FZ 3003"));
   egal("căutarea găsește factura după număr, chiar scris legat", (await NC.facturiDeAsociat({ cauta: "FZ3003" })).some((x) => Number(x.id) === FB) || (await NC.facturiDeAsociat({ cauta: "3003" })).some((x) => Number(x.id) === FB), true);
 
@@ -351,7 +351,12 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   console.log("\n── Pagina ──────────────────────────────────────────────────");
   r = await cer("get", "/financiar/note-contabile", AGENT, { query: {} });
   bine("agentul nu vede notele contabile", r.cod === 302);
-  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F2), de: "2031-01-01", la: "2031-12-31" } });
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F1), de: "2031-01-01", la: "2031-12-31" } });
+  const stranse = await NC.peProdus({ firma: F1, de: "2026-11-01", la: "2031-12-31" });
+  bine("din oficiu notele se văd strânse pe produs: o linie pe operațiune, produs și conturi, cu legătura spre „pe paleți”", r.cod === 200 && r.corp.includes("data-vedere") && r.corp.includes("strânse pe produs") && r.corp.includes("vedere=paleti") && r.corp.includes('data-filtre="note-contabile-produs"') && !r.corp.includes('data-filtre="note-contabile"'), r.cod);
+  bine("nota ieșirii spre producție își știe produsul; cea de recepție de la furnizor rămâne singură, pe documentul ei", stranse.some((g) => g.operatiune === "productie_in_curs" && g.produs && g.note >= 1) && stranse.filter((g) => g.operatiune === "receptie" || g.operatiune === "receptie_fara_factura").every((g) => g.produs === "" && g.note === 1), JSON.stringify(stranse.slice(0, 4)));
+  egal("suma liniilor strânse e suma notelor", Math.round(stranse.reduce((t, g) => t + g.suma, 0) * 100) / 100, (await NC.rezumat({ firma: F1, de: "2026-11-01", la: "2031-12-31" })).suma);
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F2), de: "2031-01-01", la: "2031-12-31", vedere: "paleti" } });
   bine("pagina are filtrul de firmă și perioadă, centralizatorul, notele firmei și regulile", r.cod === 200 && r.corp.includes("data-filtru-financiar") && r.corp.includes("Nc Warehouse All SRL") && r.corp.includes("Centralizator pe conturi") && r.corp.includes("data-modifica-nota") && r.corp.includes("data-reguli-note") && r.corp.includes("REC-NC-1"), r.cod);
   bine("întâi notele, apoi centralizatorul pe conturi, apoi regulile", r.corp.indexOf("data-modifica-nota") > 0 && r.corp.indexOf("data-modifica-nota") < r.corp.indexOf("data-centralizator-dupa-note") && r.corp.indexOf("data-centralizator-dupa-note") < r.corp.indexOf("data-reguli-note"));
   bine("notele celeilalte firme nu apar acolo", !r.corp.includes("REC-NC-3"));
