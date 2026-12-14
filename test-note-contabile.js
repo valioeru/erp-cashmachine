@@ -336,6 +336,7 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   console.log("\n── Filtrul de firmă și perioada ────────────────────────────");
   const f0 = await FF.citeste({}, "2031-06-15");
   egal("din oficiu: cumulat, anul curent întreg", [f0.firma, f0.de, f0.la, f0.implicit], [0, "2031-01-01", "2031-12-31", true]);
+  egal("la Note contabile, din oficiu e luna în curs (și februarie are 28 de zile)", [(await FF.citeste({}, "2031-06-15", { implicit: "luna" })).de, (await FF.citeste({}, "2031-06-15", { implicit: "luna" })).la, (await FF.citeste({}, "2031-02-03", { implicit: "luna" })).la, (await FF.citeste({ de: "2031-01-01", la: "2031-12-31" }, "2031-06-15", { implicit: "luna" })).de], ["2031-06-01", "2031-06-30", "2031-02-28", "2031-01-01"]);
   egal("o firmă care nu există cade pe cumulat; perioada inversată se îndreaptă", [(await FF.citeste({ firma: "123456", de: "2031-05-01", la: "2031-02-01" })).firma, (await FF.citeste({ de: "2031-05-01", la: "2031-02-01" })).de], [0, "2031-02-01"]);
   const toate = await NC.lista({ de: "2031-01-01", la: "2031-12-31" });
   const peF2 = await NC.lista({ firma: F2, de: "2031-01-01", la: "2031-12-31" });
