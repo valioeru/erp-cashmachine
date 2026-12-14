@@ -18,7 +18,8 @@ function register(router) {
     const admin = IN.eAdmin(ctx.user);
     const deIndrumat = admin ? await IN.deIndrumat() : [];
     const q = ctx.query || {};
-    const mesaj = q.ok ? `<div class="flash" role="status">${esc(String(q.ok))}</div>` : "";
+    const etichete = /^\d+(,\d+)*$/.test(String(q.etichete || "")) ? ` <a class="btn small secondary" href="/stocuri/ct-park/etichete?paleti=${q.etichete}" target="_blank" data-etichete-iesire>Tipărește etichetele</a>` : "";
+    const mesaj = q.ok ? `<div class="flash" role="status">${esc(String(q.ok))}${etichete}</div>` : "";
     const eroare = q.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</div>` : "";
     const LM = require("../lib/livrare-mod");
 
@@ -80,7 +81,7 @@ function register(router) {
           paletiLink(m.paleti, cp.id),
         ]);
         const dateTabel = date.length
-          ? `<details style="margin-top:8px"${deDat ? "" : " open"}><summary style="cursor:pointer;font-size:13px">Dat până acum: ${date.length} ${date.length === 1 ? "ieșire" : "ieșiri"} — întoarce restul nefolosit</summary>
+          ? `<details style="margin-top:8px" open><summary style="cursor:pointer;font-size:13px">Dat până acum: ${date.length} ${date.length === 1 ? "ieșire" : "ieșiri"} — întoarce restul nefolosit</summary>
               ${table(["Palet", "Marfă", "Dat (fără ce s-a întors)", "Întoarce restul"], date.map((d) => [
                 `<a href="/stocuri/ct-park/palet/${d.palet_id}">${esc(d.palet || "#" + d.palet_id)}</a><div style="font-size:12px;color:var(--text-muted)">lot ${esc(d.lot || "—")} · ${dataRo(d.data)}</div>`,
                 esc(d.denumire),
@@ -93,6 +94,16 @@ function register(router) {
                   : "",
               ]))}</details>`
           : "";
+        // Ce scoate butonul, scris înainte de apăsare: paleții întregi, cei mai vechi (lib/de-dat-productie.js, recomanda).
+        const deScos = [];
+        for (const m of materii) for (const p of (m.recomandare && m.recomandare.paleti) || []) if (!deScos.some((y) => y.palet_id === p.palet_id)) deScos.push(p);
+        const motive = materii.map((m) => m.recomandare && m.recomandare.motiv).filter(Boolean);
+        const recomandare = deDat && (deScos.length || motive.length)
+          ? `<div data-recomandare-fifo style="margin-top:8px;font-size:13px;padding:6px 10px;background:#fff;border:1px dashed ${ORANJ};border-radius:6px">
+               ${deScos.length ? `<b>Recomandat pe FIFO, paleți întregi:</b> ${deScos.map((p) => `${esc(p.cod)} · ${p.loc ? esc(p.loc) : "fără loc"} · ${IN.cant(p.cantitate)} ${esc(p.um || "")}`).join("; ")}. Ce nu se folosește se întoarce mai jos, la „Întoarce”.` : ""}
+               ${motive.length ? `<div style="color:var(--danger)">${esc(motive.join("; "))}</div>` : ""}
+             </div>`
+          : "";
         return `<div class="detail-box" data-de-dat-productie="${cp.id}" style="margin-bottom:14px;background:#fdf3e6;border-left:5px solid ${ORANJ}">
           <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between">
             <div><strong style="font-size:17px">${esc(cp.numar || "#" + cp.id)}</strong> · ${esc(cp.client || "")}
@@ -102,7 +113,14 @@ function register(router) {
           </div>
           ${randuri.length ? `<div style="overflow-x:auto;margin-top:8px">${table(["Materie cerută", "Cantitate cerută", "Dat", "De dat", "De pe paleții (cei mai vechi întâi)"], randuri)}</div>` : '<p style="margin:8px 0 0;font-size:13px">Pe comandă nu e scrisă materia primă.</p>'}
           ${dateTabel}
-          <div class="form-actions" style="margin-top:8px">${poateDepozit(ctx.user) ? `<a class="btn small" style="background:${ORANJ};border-color:${ORANJ}" href="/stocuri/ct-park/iesire?destinatie=productie&comanda_productie_id=${cp.id}">Scoate materie pentru comanda asta</a> ` : ""}<a class="btn secondary small" href="/productie/${cp.id}">Comanda de producție</a></div>
+          ${recomandare}
+          <div class="form-actions" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">${
+            poateDepozit(ctx.user)
+              ? (deScos.length
+                  ? `<form method="post" action="/depozit/de-livrat/scoate-productie" class="inline-form"><input type="hidden" name="comanda_productie_id" value="${cp.id}"><button class="btn small" style="background:${ORANJ};border-color:${ORANJ}" type="submit" data-scoate-fifo>Scoate acum ${deScos.length === 1 ? "paletul recomandat" : "cei " + deScos.length + " paleți recomandați"}</button></form> `
+                  : "") + `<a class="btn small secondary" href="/stocuri/ct-park/iesire?destinatie=productie&comanda_productie_id=${cp.id}">${deScos.length ? "Alege alți paleți" : "Scoate materie pentru comanda asta"}</a> `
+              : ""
+          }<a class="btn secondary small" href="/productie/${cp.id}">Comanda de producție</a></div>
         </div>`;
       })
       .join("");
@@ -155,6 +173,16 @@ function register(router) {
       ${sectiuneProductie}
       ${sectiuneAdmin}`;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Depozit — de livrat", active: "/depozit", body }));
+  });
+
+  // O apăsare scoate spre producție paleții recomandați pe FIFO (Vali, 14.12.2026).
+  router.post("/depozit/de-livrat/scoate-productie", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poateDepozit(ctx.user)) return redirect(ctx.res, "/depozit/de-livrat?eroare=" + encodeURIComponent("Marfa o scoate depozitul."));
+    const r = await require("../lib/de-dat-productie").scoate((ctx.body || {}).comanda_productie_id, ctx.user, require("./ct-park").iesireIntreaga);
+    if (!r.ok) return redirect(ctx.res, "/depozit/de-livrat?eroare=" + encodeURIComponent(r.eroare) + "#de-dat-productie");
+    const text = `Au ieșit spre producție, pentru ${r.numar}: ${r.paleti.map((p) => `${p.cod} (${p.loc || "fără loc"}, ${IN.cant(p.cantitate)} ${p.um || ""})`).join("; ")}. Restul nefolosit se întoarce de la „Întoarce”.`;
+    redirect(ctx.res, `/depozit/de-livrat?ok=${encodeURIComponent(text)}&etichete=${r.scoase.join(",")}#de-dat-productie`);
   });
 
   // Restul nefolosit de producție se întoarce în depozit (lib/neconform.js, dinProductie cu bun: true).

@@ -1863,7 +1863,10 @@ function register(router) {
     // Materia primă aleasă pe comandă și furnizorul ei, ca omul de la post să
     // știe ce material ia din depozit.
     const materiePdf = { nume: await FC.materiileText(c), cod: "" };
-    const furnizorPdf = materiePdf.nume ? await FC.furnizorulComenzii(c) : "";
+    // Ce știe deja ERP-ul se scrie pe fișă, nu se copiază de mână (14.12.2026):
+    // lotul și documentul materiei, destinatarul, ambalarea. Vezi lib/fisa-lot-completari.js.
+    const auto = await require("../lib/fisa-lot-completari").completari(c, await FC.materiileComenzii(c)).catch(() => ({ completari: [], furnizor: "" }));
+    const furnizorPdf = materiePdf.nume ? (await FC.furnizorulComenzii(c)) || auto.furnizor : "";
 
     const html = FL.fisa({
       comanda: c,
@@ -1872,6 +1875,7 @@ function register(router) {
         : "",
       linii: liniiPdf,
       caracteristici: caracPdf,
+      completari: auto.completari,
       operatii,
       alocari,
       lot: FL.codLot(c),
