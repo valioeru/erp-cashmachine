@@ -352,6 +352,7 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   bine("agentul nu vede notele contabile", r.cod === 302);
   r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F2), de: "2031-01-01", la: "2031-12-31" } });
   bine("pagina are filtrul de firmă și perioadă, centralizatorul, notele firmei și regulile", r.cod === 200 && r.corp.includes("data-filtru-financiar") && r.corp.includes("Nc Warehouse All SRL") && r.corp.includes("Centralizator pe conturi") && r.corp.includes("data-modifica-nota") && r.corp.includes("data-reguli-note") && r.corp.includes("REC-NC-1"), r.cod);
+  bine("întâi notele, apoi centralizatorul pe conturi, apoi regulile", r.corp.indexOf("data-modifica-nota") > 0 && r.corp.indexOf("data-modifica-nota") < r.corp.indexOf("data-centralizator-dupa-note") && r.corp.indexOf("data-centralizator-dupa-note") < r.corp.indexOf("data-reguli-note"));
   bine("notele celeilalte firme nu apar acolo", !r.corp.includes("REC-NC-3"));
   r = await cer("get", "/financiar/note-contabile/export.csv", FIN, { query: { firma: String(F1), de: "2031-01-01", la: "2031-12-31" } });
   bine("exportul CSV dă aceleași note, cu conturile", r.cod === 200 && String(r.corp).includes("Cont debit;Cont credit") && String(r.corp).includes(";345;711;3150,00;"), String(r.corp).slice(0, 200));
