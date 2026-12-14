@@ -167,6 +167,12 @@ const ro = (z) => z.split("-").reverse().join(".");
   c = CF.celula((await CF.pentru([FINIT])).get(FINIT), { azi: AZI });
   bine("materia necomandată, dar pe raft: scrie stocul, nu „necomandată”", /data-materie-pe-stoc/.test(c) && c.includes("pe stoc 640 kg") && !/necomandat/.test(c), c);
 
+  const pid2 = Number(unul(`INSERT INTO ct_paleti (cod, produs_id, produs_text, cantitate, cantitate_intrare, um, data_intrare) VALUES ('CFZ-P2', ${MATERIE}, 'Cfz jumbo', 12, 12, 'rola', '${AZI}') RETURNING id`));
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, produs_text, cantitate, um) VALUES (${pid2}, ${MATERIE}, 'Cfz jumbo', 12, 'rola')`);
+  c = CF.celula((await CF.pentru([FINIT])).get(FINIT), { azi: AZI });
+  bine("paleți în unități diferite nu se adună: „640 kg + 12 rola”, nu 652", c.includes("pe stoc 640 kg + 12 rola") && !c.includes("652"), c);
+  q(`DELETE FROM ct_palet_linii WHERE palet_id = ${pid2}`); q(`DELETE FROM ct_paleti WHERE id = ${pid2}`);
+
   console.log("\n── Fără rețetă, dar cu materie aleasă în producție ─────────");
   q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, partener_id, status, comanda_id, produs_id, materie_produs_id) VALUES (98951, 'CFZ-CP', 'Cfz marfă', '50', 'buc', ${PCL}, 'in_productie', ${K}, ${MARFA}, ${MATERIE})`);
   c = CF.celula((await CF.pentru([MARFA], { comandaId: K })).get(MARFA), { azi: AZI });
