@@ -164,6 +164,16 @@ function register(router) {
       for (const n of await db.prepare(`SELECT id, sursa_id, cont_debit, cont_credit FROM note_contabile WHERE sursa_tip = 'banca' AND sursa_id IN (${tranzactii.map((t) => Number(t.id)).join(",")})`).all().catch(() => []))
         noteBanca.set(Number(n.sursa_id), n);
     const CB = await BN.context();
+    // Conturile din extrase pentru care ERP-ul nu știe analiticul de bancă din Conta: omul îl alege o dată.
+    const nelamurite = await BN.conturiNelamurite(CB);
+    const scurt = (iban) => `${String(iban).slice(0, 8)}…${String(iban).slice(-4)}`;
+    const blocConturi = nelamurite.length
+      ? `<div class="detail-box" data-cont-conta style="border-color:#e2b93b"><h2 style="margin-top:0">Ce cont din SmartBill Conta e fiecare cont de bancă?</h2>
+          <p style="font-size:13px;color:var(--text-muted)">În Conta sunt mai multe conturi 5121 / 5124 și ERP-ul nu ghicește care e al cărei bănci. Alege o dată; de aici înainte toate notele de pe contul ăsta îl folosesc.</p>
+          ${nelamurite.map((x) => `<form method="post" action="/banca/cont-conta" class="filtre"><input type="hidden" name="iban" value="${esc(x.cont)}"><strong>${esc(scurt(x.cont))}</strong> <span style="font-size:12px;color:var(--text-muted)">(${x.tranzactii} tranzacții)</span>
+            <select name="simbol" required><option value="">— alege contul —</option>${x.alegeri.map((c) => `<option value="${esc(c.simbol)}">${esc(c.simbol)} — ${esc(String(c.denumire || "").slice(0, 70))}</option>`).join("")}</select>
+            <button class="btn small" type="submit">Ține minte</button></form>`).join("")}</div>`
+      : "";
     const sigure = Number((await db.prepare("SELECT COUNT(*) AS n FROM tranzactii_banca t LEFT JOIN note_contabile n ON n.sursa_tip = 'banca' AND n.sursa_id = t.id WHERE n.id IS NULL AND t.status IN ('nepotrivita', 'confirmata')").get().catch(() => ({ n: 0 }))).n);
     const contoare = await db.prepare("SELECT status, COUNT(*) AS n, COALESCE(SUM(suma),0) AS s FROM tranzactii_banca GROUP BY status").all();
     const cnt = Object.fromEntries(contoare.map((r) => [r.status, r]));
@@ -283,6 +293,7 @@ function register(router) {
           : ""
       }
 
+      ${blocConturi}
       <div class="filtre" data-actiuni-banca style="gap:10px;align-items:center">
         <form method="post" action="/banca/potriveste-din-nou" class="inline-form"><button class="btn secondary" type="submit">⟳ Potrivește din nou cu facturile</button></form>
         ${sigure ? `<form method="post" action="/banca/note-sigure" class="inline-form"><button class="btn" type="submit" data-note-sigure>Generează notele sigure</button></form>` : ""}
@@ -545,6 +556,11 @@ function register(router) {
     redirect(ctx.res, `/banca?potrivite=${potrivite}`);
   });
 
+  router.post("/banca/cont-conta", async (ctx) => {
+    const r = await BN.tineMinte(ctx.body.iban, ctx.body.simbol, ctx.user);
+    redirect(ctx.res, r.ok ? "/banca" : `/banca?eroare=${encodeURIComponent(r.eroare)}`);
+  });
+
   router.post("/banca/note-sigure", async (ctx) => {
     const r = await BN.genereazaSigure(ctx.user);
     redirect(ctx.res, `/banca?note=${r.facute}&ramase=${r.ramase}`);
@@ -557,7 +573,12 @@ function register(router) {
     const C = await BN.context();
     const p = BN.propune(t, C, await BN.facturaTranzactiei(t));
     const v = nota ? { debit: nota.cont_debit, credit: nota.cont_credit, explicatie: nota.explicatie } : p;
-    const conta = await db.prepare("SELECT DISTINCT simbol, denumire FROM conta_conturi ORDER BY simbol LIMIT 6000").all().catch(() => []);
+    // Întâi conturile de bancă ale firmei, apoi conturile fără partener, apoi analiticele de clienți și furnizori.
+    const firmaT = C.firme.get(Number(t.firma_id || C.implicita));
+    const cifT = firmaT ? String(firmaT.cui || "").replace(/\D/g, "") : "";
+    const conta = BN.conturiBanca(C, t.firma_id)
+      .concat(await db.prepare("SELECT DISTINCT simbol, denumire FROM conta_conturi WHERE partener_cif IS NULL AND firma_cif = ? AND simbol NOT LIKE '512%' ORDER BY simbol LIMIT 3000").all(cifT).catch(() => []))
+      .concat(await db.prepare("SELECT DISTINCT simbol, denumire FROM conta_conturi WHERE partener_cif IS NOT NULL AND firma_cif = ? AND (simbol LIKE '401.%' OR simbol LIKE '4111.%') ORDER BY simbol LIMIT 6000").all(cifT).catch(() => []));
     const plan = await db.prepare("SELECT simbol, denumire FROM plan_conturi WHERE COALESCE(activ, 1) = 1 ORDER BY simbol").all().catch(() => []);
     const vazute = new Set(conta.map((c) => c.simbol));
     const lista = conta.concat(plan.filter((c) => !vazute.has(c.simbol)));

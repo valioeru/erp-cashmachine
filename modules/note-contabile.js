@@ -15,12 +15,20 @@ const STARI = { propusa: '<span class="badge gri">propusă</span>', modificata: 
 // scrisă în SmartBill Conta verde. „De verificat" = nota nu poate pleca așa: n-are valoare ori are un cont de lămurit (473).
 const deLamurit = (d, c) => /^473(\.|$)/.test(String(d || "")) || /^473(\.|$)/.test(String(c || "")) || !String(d || "").trim() || !String(c || "").trim();
 const DE_VERIFICAT = '<span class="badge rosu" data-stare-nota="de-verificat">de verificat</span>';
-function stareaNotei(n, scrise) {
+const LA_RAND = '<span class="badge galben" data-stare-nota="la-rand" title="Așteaptă să fie scrisă în SmartBill Conta; devine «scrisă» doar după ce chiar e scrisă.">la rând pentru Conta</span>';
+const nescrisa = (x) => `<div style="font-size:11px;color:#b3261e" data-nescrisa>nescrisă în Conta${x.mesaj ? ": " + esc(x.mesaj) : ""}</div>`;
+function stareaNotei(n, scrise, lucru) {
+  const l = lucru && lucru.get(Number(n.id));
+  if (l && l.stare === "la_rand") return LA_RAND;
+  if (l && l.stare === "eroare" && !scrise.has(Number(n.id))) return stareaNotei(n, scrise, null) + nescrisa(l);
   if (scrise.has(Number(n.id))) return `<span class="badge verde" data-stare-nota="scrisa" title="Documentul din Conta: ${esc(scrise.get(Number(n.id)) || "")}">scrisă în Conta</span>`;
   if (!(Math.abs(Number(n.suma)) >= 0.005) || deLamurit(n.cont_debit, n.cont_credit)) return DE_VERIFICAT;
   return STARI[n.stare] || esc(n.stare);
 }
-function stareaGrupei(g, scrise) {
+function stareaGrupei(g, scrise, lucru) {
+  const inLucru = lucru ? (g.ids || []).map((id) => lucru.get(id)).filter(Boolean) : [];
+  if (inLucru.some((x) => x.stare === "la_rand")) return LA_RAND;
+  if (inLucru.some((x) => x.stare === "eroare") && !(g.ids || []).every((id) => scrise.has(id))) return stareaGrupei(g, scrise, null) + nescrisa(inLucru.find((x) => x.stare === "eroare"));
   const cate = (g.ids || []).filter((id) => scrise.has(id)).length;
   if (cate && cate === g.note) return '<span class="badge verde" data-stare-nota="scrisa">scrise în Conta</span>';
   if (!(Math.abs(g.suma) >= 0.005) || deLamurit(g.cont_debit, g.cont_credit)) return DE_VERIFICAT;
@@ -29,13 +37,21 @@ function stareaGrupei(g, scrise) {
   if (g.validate || g.modificate) return `<span class="badge galben">${g.validate} validate${g.modificate ? ", " + g.modificate + " modificate" : ""} din ${g.note}</span>`;
   return '<span class="badge gri">propuse</span>';
 }
-// Ordinea listei (Vali, 15.12.2026): sus ce e de modificat (roșu, „de verificat"), apoi pe categorii (felul operațiunii,
+// Ordinea listei (Vali, 15.12.2026): sus ce e de modificat (roșu, „de verificat"), apoi propusele, apoi validatele,
+// apoi cele la rând pentru Conta și la urmă cele scrise în Conta; în fiecare treaptă pe categorii (felul operațiunii,
 // în ordinea din NC.OPERATIUNI), iar în categorie zilele descrescător, cea mai recentă notă prima.
+function treapta(html) {
+  if (html.includes('data-stare-nota="de-verificat"')) return 0;
+  if (html.includes('data-stare-nota="scrisa"')) return 4;
+  if (html.includes('data-stare-nota="la-rand"')) return 3;
+  if (html.includes('class="badge albastru"')) return 2;
+  return 1;
+}
 function inOrdine(randuri, stareHtml, ziua) {
   const categorii = Object.keys(NC.OPERATIUNI);
   const loc = (op) => { const i = categorii.indexOf(op); return i < 0 ? categorii.length : i; };
   return randuri
-    .map((r, i) => ({ r, i, rosu: stareHtml(r).includes('data-stare-nota="de-verificat"') ? 0 : 1, cat: loc(r.operatiune), zi: String(ziua(r) || "") }))
+    .map((r, i) => ({ r, i, rosu: treapta(stareHtml(r)), cat: loc(r.operatiune), zi: String(ziua(r) || "") }))
     .sort((a, b) => a.rosu - b.rosu || a.cat - b.cat || (a.zi < b.zi ? 1 : a.zi > b.zi ? -1 : 0) || a.i - b.i)
     .map((x) => x.r);
 }
@@ -71,8 +87,17 @@ function register(router) {
     // Din oficiu notele se văd STRÂNSE PE PRODUS (Vali, 14.12.2026); „pe paleți" arată fiecare mișcare.
     const pePaleti = String(q.vedere || "") === "paleti";
     const scrise = await CT.noteScrise().catch(() => new Map());
-    const note = inOrdine(pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [], (n) => stareaNotei(n, scrise), (n) => n.data);
-    const stranse = inOrdine(pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare }), (g) => stareaGrupei(g, scrise), (g) => g.la);
+    const lucru = await CT.noteInLucru().catch(() => new Map());
+    const note = inOrdine(pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [], (n) => stareaNotei(n, scrise, lucru), (n) => n.data);
+    const stranse = inOrdine(pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare }), (g) => stareaGrupei(g, scrise, lucru), (g) => g.la);
+    // Butoanele rândului: „Validează" la ce e propus și în regulă, „Trimite în Conta" la ce e validat și nescris.
+    const butoane = (id, ids, html, toateValidate) => {
+      const t = treapta(html);
+      const forma = (cale, eticheta, atribut) => `<form method="post" action="${BAZA}/${id}/${cale}" class="inline-form"><input type="hidden" name="inapoi" value="${esc(coada + (pePaleti ? "&vedere=paleti" : ""))}">${ids ? `<input type="hidden" name="ids" value="${ids.join(",")}">` : ""}<button class="btn small" type="submit" ${atribut}>${eticheta}</button></form>`;
+      if (t === 1) return forma("valideaza", "Validează", `data-valideaza-rand="${id}"`);
+      if (t === 2 && toateValidate) return forma("trimite", "Trimite în Conta", `data-trimite-rand="${id}"`);
+      return "";
+    };
     const rez = await NC.rezumat({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
     const total = rez.suma;
     const centr = rez.centralizator;
@@ -121,7 +146,7 @@ function register(router) {
         <a class="btn small secondary" href="${BAZA}/export.xlsx?${coada}" data-export-xlsx>Descarcă Excel</a> <a class="btn small secondary" href="${BAZA}/export.csv?${coada}">Descarcă CSV</a> <a class="btn small secondary" href="${BAZA}/noua?${FF.coada(f)}">+ Notă scrisă de mână</a></h2>
       ${
         !pePaleti && stranse.length
-          ? `<p style="font-size:13px;color:var(--text-muted);margin:0 0 6px"><span data-ordine-note>Sus e ce e de verificat (roșu), apoi pe categorii, cu cea mai recentă zi prima.</span> O linie pe operațiune, produs și pereche de conturi, cu suma tuturor paleților din perioadă. Așa pleacă și în SmartBill Conta. Conturile se schimbă la „pe paleți” sau din regulile de mai jos.</p>` +
+          ? `<p style="font-size:13px;color:var(--text-muted);margin:0 0 6px"><span data-ordine-note>Sus e ce e de verificat (roșu), apoi propusele, validatele, cele la rând pentru Conta și la urmă cele scrise în Conta; în fiecare treaptă pe categorii, cu cea mai recentă zi prima. „Trimite în Conta” pune nota la rând: devine „scrisă” doar după ce chiar e scrisă acolo, iar dacă nu se poate scrie, rămâne validată cu motivul sub ea.</span> O linie pe operațiune, produs și pereche de conturi, cu suma tuturor paleților din perioadă. Așa pleacă și în SmartBill Conta. Conturile se schimbă la „pe paleți” sau din regulile de mai jos.</p>` +
             table(
               ["Perioada", "Operațiune", "Produs", "Debit", "Credit", "Note", "Sumă", "Stare", ""],
               stranse.map((g) => [
@@ -132,8 +157,8 @@ function register(router) {
                 `<b>${esc(g.cont_credit)}</b>`,
                 g.note,
                 Math.abs(g.suma) >= 0.005 ? money(g.suma) + (g.fara ? `<div style="font-size:11px;color:#b3261e">${g.fara} fără valoare</div>` : "") : '<span class="badge rosu">fără valoare</span>',
-                stareaGrupei(g, scrise),
-                g.note === 1 ? `<a class="btn small secondary" href="${BAZA}/${g.prima}?${coada}">Modifică</a>` : `<a class="btn small secondary" href="${BAZA}?${coada}&vedere=paleti" title="Vezi fiecare mișcare">Paleții</a>`,
+                stareaGrupei(g, scrise, lucru),
+                (g.note === 1 ? `<a class="btn small secondary" href="${BAZA}/${g.prima}?${coada}">Modifică</a>` : `<a class="btn small secondary" href="${BAZA}?${coada}&vedere=paleti" title="Vezi fiecare mișcare">Paleții</a>`) + " " + butoane(g.prima, g.ids, stareaGrupei(g, scrise, lucru), g.validate === g.note),
               ]),
               { filtre: "note-contabile-produs", cauta: true }
             )
@@ -154,8 +179,8 @@ function register(router) {
                 `<b>${esc(n.cont_credit)}</b>`,
                 Math.abs(Number(n.suma)) >= 0.005 ? (Number(n.suma) < 0 ? `<span style="color:#b3261e">${money(n.suma)}</span>` : money(n.suma)) : '<span class="badge rosu">fără valoare</span>',
                 esc(n.firma || "—"),
-                stareaNotei(n, scrise) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
-                `<a class="btn small secondary" href="${BAZA}/${n.id}?${coada}" data-modifica-nota="${n.id}">Modifică</a>`,
+                stareaNotei(n, scrise, lucru) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
+                `<a class="btn small secondary" href="${BAZA}/${n.id}?${coada}" data-modifica-nota="${n.id}">Modifică</a> ` + butoane(n.id, null, stareaNotei(n, scrise, lucru), n.stare === "validata"),
               ]),
               { filtre: "note-contabile", cauta: true }
             )
@@ -388,8 +413,60 @@ function register(router) {
     ctx.res.end("﻿" + linii.join("\r\n"));
   });
 
+  // DOCUMENTUL NOTEI, LÂNGĂ FORMULAR (Vali, 15.12.2026: „când dai Modifică să se deschidă în dreapta și informațiile
+  // documentului, ce s-a facturat, suma, data, tot, ca să poți valida ușor tot acolo, nu să mergi în altă parte").
+  const panouDocument = async (n) => {
+    if (!n.id) return "";
+    const rand = (k, v) => (v ? `<div><div class="k">${k}</div>${v}</div>` : "");
+    const tabel = (cap, randuri) => (randuri.length ? table(cap, randuri) : "");
+    let corp = "";
+    // Factura: a notei (sursa) sau cea asociată.
+    const facturaId = n.sursa_tip === "factura" ? Number(n.sursa_id) : Number(n.factura_id) || 0;
+    if (facturaId) {
+      const f = await db.prepare("SELECT f.*, p.nume AS partener, p.cui FROM facturi f LEFT JOIN parteneri p ON p.id = f.partener_id WHERE f.id = ?").get(facturaId).catch(() => null);
+      if (f) {
+        const linii = await db.prepare("SELECT denumire, cantitate, pret_unitar, cota_tva FROM facturi_linii WHERE factura_id = ? ORDER BY id LIMIT 60").all(facturaId).catch(() => []);
+        const net = linii.reduce((t, l) => t + Number(l.cantitate) * Number(l.pret_unitar), 0);
+        const tva = linii.reduce((t, l) => t + (Number(l.cantitate) * Number(l.pret_unitar) * Number(l.cota_tva || 0)) / 100, 0);
+        corp += `<h3 style="margin:0 0 6px">${f.directie === "achizitie" ? "Factură de la furnizor" : "Factură emisă"} <a href="/facturi/${f.id}" target="_blank" rel="noopener">${esc(String(f.document_extern || "").trim() || `${f.serie || ""}-${f.numar || ""}`)}</a></h3>
+          <div class="detail-grid" data-doc-factura>${rand("Partener", esc(f.partener || "—") + (f.cui ? ` · CUI ${esc(f.cui)}` : ""))}${rand("Data", dataRo(String(f.data_emiterii || "").slice(0, 10)))}${rand("Scadența", f.data_scadenta ? dataRo(String(f.data_scadenta).slice(0, 10)) : "—")}${rand("Stare", esc(f.status || ""))}
+            ${rand("Fără TVA", `<strong>${money(net)}</strong>`)}${rand("TVA", money(tva))}${rand("Total", `<strong>${money(net + tva)}</strong>`)}</div>
+          ${tabel(["Ce s-a facturat", "Cant.", "Preț", "TVA", "Valoare"], linii.map((l) => [esc(l.denumire || ""), Number(l.cantitate).toLocaleString("ro-RO"), money(l.pret_unitar), `${Number(l.cota_tva || 0)}%`, money(Number(l.cantitate) * Number(l.pret_unitar))]))}`;
+      }
+    }
+    if (n.sursa_tip === "receptie") {
+      const r = await db.prepare("SELECT r.*, p.nume AS partener, p.cui FROM receptii r LEFT JOIN parteneri p ON p.id = r.partener_id WHERE r.id = ?").get(Number(n.sursa_id)).catch(() => null);
+      if (r) {
+        const linii = await db.prepare("SELECT COALESCE(NULLIF(TRIM(l.produs_text), ''), pr.denumire) AS produs, l.cantitate_primita, l.cantitate_asteptata, l.um, l.pret_unitar FROM receptii_linii l LEFT JOIN produse pr ON pr.id = l.produs_id WHERE l.receptie_id = ? ORDER BY l.id LIMIT 60").all(r.id).catch(() => []);
+        // Recepția fără rânduri (marfa intrată direct pe paleți): arătăm paleții ei, strânși pe produs și preț.
+        if (!linii.length)
+          for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate_primita, c.um, c.pret_unitar FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1, c.um, c.pret_unitar ORDER BY 1 LIMIT 60").all(r.id).catch(() => []))
+            linii.push(x);
+        const cant = (l) => Number(l.cantitate_primita != null ? l.cantitate_primita : l.cantitate_asteptata) || 0;
+        const total = linii.reduce((t, l) => t + cant(l) * (Number(l.pret_unitar) || 0), 0);
+        corp += `<h3 style="margin:${corp ? "14px" : "0"} 0 6px">Recepția ${esc(r.numar || "#" + r.id)}</h3>
+          <div class="detail-grid" data-doc-receptie>${rand("Furnizor", esc(r.partener || "—") + (r.cui ? ` · CUI ${esc(r.cui)}` : ""))}${rand("Data", dataRo(String(r.data || r.finalizata_la || r.creata_la || "").slice(0, 10)))}${rand("Documentul furnizorului", esc(r.document_extern || "—"))}${rand("Valoare recepție", `<strong>${money(total)}</strong>`)}</div>
+          ${tabel(["Ce a intrat", "Cant.", "UM", "Preț", "Valoare"], linii.map((l) => [esc(l.produs || ""), cant(l).toLocaleString("ro-RO"), esc(l.um || ""), l.pret_unitar != null ? money(l.pret_unitar) : '<span class="badge rosu">fără preț</span>', money(cant(l) * (Number(l.pret_unitar) || 0))]))}`;
+      }
+    }
+    if (n.sursa_tip === "banca") {
+      const t = await db.prepare("SELECT * FROM tranzactii_banca WHERE id = ?").get(Number(n.sursa_id)).catch(() => null);
+      if (t)
+        corp += `<h3 style="margin:${corp ? "14px" : "0"} 0 6px">Tranzacția din extras</h3>
+          <div class="detail-grid" data-doc-banca>${rand("Data", dataRo(String(t.data).slice(0, 10)))}${rand("Suma", `<strong>${money(t.suma)}</strong>`)}${rand("Fel", esc(t.tip || (t.suma >= 0 ? "Încasare" : "Plată")))}${rand("Partener în extras", esc(t.partener_nume || "—") + (t.partener_cui ? ` · CUI ${esc(t.partener_cui)}` : ""))}</div>
+          <p style="font-size:13px;white-space:pre-wrap">${esc(t.descriere || "")}</p><a href="/banca/${t.id}/nota">deschide în Bancă</a>`;
+    }
+    // Celelalte note ale aceluiași document: se vede dintr-o privire cum arată toată înregistrarea.
+    const surori = n.sursa_tip !== "manual" ? await db.prepare("SELECT id, operatiune, cont_debit, cont_credit, suma, stare FROM note_contabile WHERE sursa_tip = ? AND sursa_id = ? AND id <> ? ORDER BY id LIMIT 30").all(n.sursa_tip, n.sursa_id, n.id).catch(() => []) : [];
+    if (surori.length)
+      corp += `<h3 style="margin:14px 0 6px">Celelalte note ale documentului</h3>${table(["Operațiune", "Debit", "Credit", "Sumă", "Stare", ""], surori.map((x) => [esc(NC.OPERATIUNI[x.operatiune] || x.operatiune), `<b>${esc(x.cont_debit)}</b>`, `<b>${esc(x.cont_credit)}</b>`, money(x.suma), esc(x.stare), `<a href="${BAZA}/${x.id}">deschide</a>`]))}`;
+    if (!corp) return "";
+    return `<div class="detail-box" data-panou-document style="flex:1 1 420px;min-width:320px;max-width:760px;margin:0">${corp}</div>`;
+  };
+
   const formular = async (ctx, n, titlu, actiune, inapoi) => {
     const firme = await FF.firme();
+    const panou = await panouDocument(n).catch((e) => { console.error("[note-contabile] panoul documentului:", e.message); return ""; });
     // Factura asociată (Vali, 14.12.2026): o factură poate ține mai multe note; din valoarea ei se scade ce s-a asociat.
     const optF = (x) => `#${x.id} · ${x.document} · ${x.partener} · ${x.directie === "achizitie" ? "furnizor" : "emisă"} ${dataRo(x.data)} · fără TVA ${money(x.net)} · rămas ${money(x.rest)}`;
     const asociata = n.id && n.factura_id ? await NC.facturaCuRest(n.factura_id) : null;
@@ -416,6 +493,8 @@ function register(router) {
       ${n.id ? `<div class="detail-box" style="max-width:720px"><strong>${esc(NC.OPERATIUNI[n.operatiune] || n.operatiune)}</strong> · ${esc(n.document || "")}<div style="font-size:13px">${esc(n.explicatie || "")}</div>
         <div style="font-size:12px;color:var(--text-muted)">Stare: ${n.stare}${n.modificat_de ? ` · ${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}` : ""}. O notă modificată sau validată nu mai e recalculată de ERP.</div></div>` : ""}
       ${await conturiCunoscute()}
+      <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start" data-nota-cu-document>
+      <div style="flex:1 1 480px;min-width:300px;max-width:720px">
       <form class="form" method="post" action="${actiune}" style="max-width:720px">
         <input type="hidden" name="inapoi" value="${esc(inapoi)}">
         <label class="field"><span>Data</span><input type="date" name="data" value="${esc(n.data || new Date().toISOString().slice(0, 10))}" required></label>
@@ -437,6 +516,9 @@ function register(router) {
         <input name="cauta_factura" value="${esc(cauta)}" placeholder="caută o factură: număr sau partener" style="min-width:280px">
         <button class="btn secondary small" type="submit">Caută facturi</button>
       </form>` : ""}
+      </div>
+      ${panou}
+      </div>
       ${n.id && n.sursa_tip !== "manual" && n.stare !== "propusa" ? `<form method="post" action="${BAZA}/${n.id}/propunere" class="inline-form" style="margin-top:10px"><input type="hidden" name="inapoi" value="${esc(inapoi)}"><button class="link-btn" type="submit">Întoarce nota la propunerea ERP-ului</button></form>` : ""}`,
     });
   };
@@ -530,6 +612,29 @@ function register(router) {
     const n = await db.prepare("SELECT * FROM note_contabile WHERE id = ?").get(parseInt(ctx.params.id, 10) || 0);
     if (!n) return send(ctx.res, 404, layout({ user: ctx.user, title: "Negăsită", active: "/financiar", body: "<p>Nota nu există.</p>" }));
     send(ctx.res, 200, await formular(ctx, n, "Modifică nota contabilă", `${BAZA}/${n.id}`, coadaDin(ctx.query)));
+  });
+
+  // Validarea și trimiterea unui singur rând din listă.
+  router.post(BAZA + "/:id/valideaza", async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    const ids = [...new Set(String(b.ids || ctx.params.id).split(/[^0-9]+/).filter(Boolean).map(Number))].slice(0, 2000);
+    if (!ids.length) return redirect(ctx.res, `${BAZA}?${inapoiBun(b.inapoi)}`);
+    const r = await db
+      .prepare(`UPDATE note_contabile SET stare = 'validata', modificat_de = ?, modificat_la = ? WHERE id IN (${ids.join(",")}) AND stare <> 'validata' AND ABS(suma) >= 0.005 AND cont_debit NOT LIKE '473%' AND cont_credit NOT LIKE '473%' AND TRIM(cont_debit) <> '' AND TRIM(cont_credit) <> ''`)
+      .run(ctx.user.nume || null, new Date().toISOString().slice(0, 19).replace("T", " "));
+    const cate = r.changes || 0;
+    redirect(ctx.res, `${BAZA}?${inapoiBun(b.inapoi)}&${cate ? "ok" : "eroare"}=${encodeURIComponent(cate ? `${cate === 1 ? "Nota a fost validată" : cate + " note au fost validate"}. De aici se poate trimite în Conta.` : "Nota nu se poate valida așa: n-are valoare sau are un cont de lămurit. Deschide „Modifică”, pune conturile și apasă „Salvează și validează”.")}`);
+  });
+  router.post(BAZA + "/:id/trimite", async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    const r = await CT.trimiteUna(ctx.params.id, ctx.user);
+    redirect(ctx.res, `${BAZA}?${inapoiBun(b.inapoi)}&${r.ok ? "ok" : "eroare"}=${encodeURIComponent(r.ok ? (r.deja ? "Nota e deja la rând pentru Conta." : `${r.note > 1 ? "Cele " + r.note + " note ale produsului sunt" : "Nota e"} la rând pentru SmartBill Conta. Starea devine „scrisă în Conta” doar după ce chiar e scrisă acolo; dacă nu se poate scrie, motivul apare sub stare.`) : "Nu s-a trimis: " + r.eroare)}`);
+  });
+  router.post(BAZA + "/:id/nu-e-in-conta", async (ctx) => {
+    if (!ctx.user || ctx.user.rol !== "admin") return json(ctx, 403, { eroare: "Doar administratorul." });
+    json(ctx, 200, await CT.nuMaiEInConta(ctx.params.id, ctx.user));
   });
 
   router.post(BAZA + "/:id", async (ctx) => {
