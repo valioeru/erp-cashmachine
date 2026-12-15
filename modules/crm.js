@@ -1063,6 +1063,9 @@ function register(router) {
     // plată lunar, din factura mașinii și din alimentările OMV pe cardul lui.
     // Doar administratorul are butoanele de editare.
     let blocCost = "";
+    // Costul total al agentului pe perioadă; calculul de sub el se completează mai jos, după ce se știe marja lui netă.
+    let costTotalAgent = 0;
+    const LOC_CALCUL = "<!--calcul-agent-->";
     {
       const costuri = require("./costuri");
       // Costurile sunt lunare: le însumăm pe toate lunile din perioada aleasă.
@@ -1077,7 +1080,7 @@ function register(router) {
         const s = costuri.totalCost(cl);
         for (const k of Object.keys(sume)) sume[k] += s[k] || 0;
       }
-      const marja = incasatMeu - sume.total - comisionMeu;
+      costTotalAgent = sume.total;
       blocCost = `
         <div class="detail-box">
           <h2 style="margin-top:0">Cost company — ${esc(agent.nume)}, ${esc(etichetaPer)}</h2>
@@ -1094,15 +1097,7 @@ function register(router) {
                    <div><div class="k">Alte</div>${money(sume.alte)}</div>
                    <div><div class="k">COST TOTAL</div><strong>${money(sume.total)}</strong></div>
                  </div>
-                 ${esteAdmin ? `<div class="detail-grid" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
-                   <div><div class="k">Încasări aduse</div>${money(incasatMeu)}</div>
-                   <div><div class="k">Comision</div>−${money(comisionMeu)}</div>
-                   <div><div class="k">Cost</div>−${money(sume.total)}</div>
-                   <div><div class="k">Rămâne</div><strong style="color:${marja >= 0 ? "var(--success)" : "var(--danger)"}">${money(marja)}</strong></div>
-                 </div>
-                 <p style="font-size:12px;color:var(--text-muted);margin-top:10px">
-                   „Rămâne" e brut: nu scade costul mărfii vândute, deci nu e profit — e cât rămâne din încasările lui după ce plătești omul.
-                 </p>` : ""}`
+                 ${LOC_CALCUL}`
               : `<p style="color:var(--text-muted)">Costul nu e definit încă pentru ${esc(agent.nume)} în ${esc(etichetaPer)}.</p>`
           }
           <p style="font-size:12px;color:var(--text-muted);margin-top:10px">
@@ -1217,6 +1212,34 @@ function register(router) {
     const venitMeu = randMeu ? Number(randMeu.venit) : 0;
     const costMeu = randMeu ? Number(randMeu.cost) : 0;
     const marjaMea = venitMeu - costMeu;
+    // CALCULUL AGENTULUI (Vali, 15.12.2026): „lași încasări aduse, dar apoi pui marja netă și din aia scazi costurile
+    // totale. De asemenea le treci și o simulare cu comision 10% din marja netă, adică după ce scad toate costurile
+    // lui (fără comisionul calculat inițial), și îi scrii cu roșu comisionul real de încasat începând cu ianuarie 2027."
+    // Îl vede și agentul, pe pagina lui: e regula după care va fi plătit.
+    {
+      const PROCENT_2027 = 10;
+      const ramane = marjaMea - costTotalAgent;
+      const comision2027 = ramane > 0 ? Math.round(ramane * PROCENT_2027) / 100 : 0;
+      blocCost = blocCost.replace(
+        LOC_CALCUL,
+        `<div class="detail-grid" data-calcul-agent style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+           <div><div class="k">Încasări aduse</div>${money(incasatMeu)}</div>
+           <div><div class="k">Marjă netă (vânzări − cost marfă)</div><strong>${money(marjaMea)}</strong></div>
+           <div><div class="k">Costuri totale</div>−${money(costTotalAgent)}</div>
+           <div><div class="k">Rămâne din marjă</div><strong data-ramane-din-marja style="color:${ramane >= 0 ? "var(--success)" : "var(--danger)"}">${money(ramane)}</strong></div>
+         </div>
+         <div data-simulare-2027 style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+           <div class="k">Simulare — comision ${PROCENT_2027}% din ce rămâne din marja netă după toate costurile</div>
+           <div style="font-size:20px;font-weight:700;color:var(--danger)" data-comision-2027>${money(comision2027)}</div>
+           <div style="font-size:13px;color:var(--danger);font-weight:600">Comisionul real de încasat începând cu ianuarie 2027.</div>
+           <p style="font-size:12px;color:var(--text-muted);margin:8px 0 0">
+             Socoteala: marja netă ${money(marjaMea)} − costurile totale ${money(costTotalAgent)} = ${money(ramane)}; ${PROCENT_2027}% din asta${ramane > 0 ? "" : " — cât timp nu rămâne nimic din marjă, comisionul e zero"}.
+             Comisionul calculat acum (${pctMeu.toFixed(1)}% din încasări: ${money(comisionMeu)}) nu intră în socoteala asta.
+             Marja netă e pe vânzările facturate în perioadă; unde costul mărfii nu e măsurat, e estimat cu rata de cost a firmei (vezi „Marja mea” mai jos).
+           </p>
+         </div>`
+      );
+    }
     const acoperire = (() => {
       const linii = marjaFacturi.reduce((s2, f) => s2 + Number(f.linii), 0);
       const fara = marjaFacturi.reduce((s2, f) => s2 + Number(f.linii_fara_cost), 0);

@@ -94,7 +94,7 @@ function register(router) {
     // Propunerile se aduc la zi la fiecare deschidere; ce a modificat omul rămâne neatins.
     await require("../lib/pret-completare").dacaETimpul(6);
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
-    const f = await FF.citeste(q, null, { implicit: "luna" });
+    const f = await FF.citeste(q, null, { implicit: "luna", faraCumulat: true });
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
     const AFISATE = 3000;
@@ -177,7 +177,7 @@ function register(router) {
                 g.note,
                 Math.abs(g.suma) >= 0.005 ? money(g.suma) + (g.fara ? `<div style="font-size:11px;color:#b3261e">${g.fara} fără valoare</div>` : "") : '<span class="badge rosu">fără valoare</span>',
                 stareaGrupei(g, scrise, lucru),
-                (g.note === 1 ? `<a class="btn small secondary" href="${BAZA}/${g.prima}?${coada}">Modifică</a>` : `<a class="btn small secondary" href="${BAZA}?${coada}&vedere=paleti" title="Vezi fiecare mișcare">Paleții</a>`) + " " + butoane(g.prima, g.ids, stareaGrupei(g, scrise, lucru), g.validate === g.note),
+                (g.note === 1 ? `<a class="btn small secondary" href="${BAZA}/${g.prima}?${coada}">Modifică</a>` : `<a class="btn small secondary" href="${BAZA}/${g.prima}?${coada}&grup=${g.ids.slice(0, 400).join(".")}" data-modifica-grup="${g.prima}" title="Schimbă conturile tuturor celor ${g.note} mișcări ale produsului">Modifică</a> <a class="link-btn" href="${BAZA}?${coada}&vedere=paleti" title="Vezi fiecare mișcare">paleții</a>`) + " " + butoane(g.prima, g.ids, stareaGrupei(g, scrise, lucru), g.validate === g.note),
               ]),
               { filtre: "note-contabile-produs", cauta: true }
             )
@@ -381,7 +381,7 @@ function register(router) {
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const XLS = require("../lib/export-xlsx");
     const q = ctx.query || {};
-    const f = await FF.citeste(q, null, { implicit: "luna" });
+    const f = await FF.citeste(q, null, { implicit: "luna", faraCumulat: true });
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
     const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
@@ -424,7 +424,7 @@ function register(router) {
   router.get(BAZA + "/export.csv", async (ctx) => {
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const q = ctx.query || {};
-    const f = await FF.citeste(q, null, { implicit: "luna" });
+    const f = await FF.citeste(q, null, { implicit: "luna", faraCumulat: true });
     const note = await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune: q.operatiune, stare: q.stare });
     const c = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const linii = [["Data", "Document", "Operatiune", "Explicatie", "Cont debit", "Cont credit", "Suma", "Firma", "Stare"].join(";")].concat(
@@ -518,6 +518,8 @@ function register(router) {
       <div style="flex:1 1 480px;min-width:300px;max-width:720px">
       <form class="form" method="post" action="${actiune}" style="max-width:720px">
         <input type="hidden" name="inapoi" value="${esc(inapoi)}">
+        ${/^\d+(\.\d+)+$/.test(String((ctx.query && ctx.query.grup) || "")) ? `<input type="hidden" name="grup" value="${esc(String(ctx.query.grup))}">
+          <p class="flash" data-modificare-de-grup style="margin:0 0 10px">Modifici o grupă de <strong>${String(ctx.query.grup).split(".").length} mișcări</strong> ale aceluiași produs. <strong>Conturile</strong> (și validarea) se aplică tuturor; data, suma și explicația de mai jos sunt ale primei mișcări și se schimbă doar pe ea.</p>` : ""}
         <label class="field"><span>Data</span><input type="date" name="data" value="${esc(n.data || new Date().toISOString().slice(0, 10))}" required></label>
         <label class="field"><span>Firma</span><select name="firma_id">${firme.map((x) => `<option value="${x.id}"${Number(n.firma_id) === Number(x.id) ? " selected" : ""}>${esc(x.nume)}</option>`).join("")}</select></label>
         ${n.id ? "" : `<label class="field"><span>Document</span><input name="document" maxlength="120" placeholder="ex. NC 12 / 14.12.2026"></label>`}
@@ -673,11 +675,25 @@ function register(router) {
     const inapoi = inapoiBun(b.inapoi);
     const r = await NC.modifica(ctx.params.id, b, ctx.user);
     if (!r.ok) return redirect(ctx.res, `${BAZA}/${parseInt(ctx.params.id, 10) || 0}?${inapoi}&eroare=${encodeURIComponent(r.eroare)}`);
+    // Modificare de grupă (rândul strâns pe produs): conturile primei mișcări trec pe toate celelalte ale grupei.
+    let peGrup = 0;
+    if (/^\d+(\.\d+)+$/.test(String(b.grup || ""))) {
+      const prima = parseInt(ctx.params.id, 10) || 0;
+      const ids = [...new Set(String(b.grup).split(".").map(Number))].filter((x) => x && x !== prima).slice(0, 400);
+      const eu = await db.prepare("SELECT cont_debit, cont_credit, operatiune, COALESCE(produs, '') AS produs FROM note_contabile WHERE id = ?").get(prima);
+      if (eu && ids.length) {
+        // Doar mișcările aceleiași operațiuni și ale aceluiași produs: lista vine din adresă, nu se ia pe încredere.
+        const u = await db
+          .prepare(`UPDATE note_contabile SET cont_debit = ?, cont_credit = ?, stare = ?, modificat_de = ?, modificat_la = ?${b.valideaza === "1" ? ", mare_verificata_de = ?" : ""} WHERE id IN (${ids.join(",")}) AND operatiune = ? AND COALESCE(produs, '') = ?`)
+          .run(...[eu.cont_debit, eu.cont_credit, b.valideaza === "1" ? "validata" : "modificata", ctx.user.nume || null, new Date().toISOString().slice(0, 19).replace("T", " ")].concat(b.valideaza === "1" ? [ctx.user.nume || "om"] : []), eu.operatiune, eu.produs);
+        peGrup = u.changes || 0;
+      }
+    }
     // „Salvează și validează" din pagina notei e verificarea omului și pentru o sumă mare.
     if (b.valideaza === "1") await db.prepare("UPDATE note_contabile SET mare_verificata_de = ? WHERE id = ? AND stare = 'validata'").run(ctx.user.nume || "om", parseInt(ctx.params.id, 10) || 0).catch(() => null);
     const despreSchimbare = r.schimbata ? ` Nota s-a schimbat: ${r.schimbata}.` : "";
     const despreFactura = despreSchimbare + (r.factura ? ` Legată de factura ${r.factura.document}: rămas de asociat ${money(r.factura.rest)}${r.depasit ? " — ATENȚIE, notele legate depășesc valoarea facturii cu " + money(r.depasit) : ""}.` : "");
-    redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent((b.valideaza === "1" ? "Nota a fost validată." : "Nota a fost modificată.") + despreFactura)}`);
+    redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent((b.valideaza === "1" ? "Nota a fost validată." : "Nota a fost modificată.") + (peGrup ? ` Conturile au trecut și pe celelalte ${peGrup} mișcări ale produsului.` : "") + despreFactura)}`);
   });
 
   router.post(BAZA + "/:id/propunere", async (ctx) => {
