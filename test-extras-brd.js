@@ -106,6 +106,7 @@ const zlib = require("zlib");
 const PDF = require("./lib/pdf-text");
 const EB = require("./lib/extras-brd");
 const EI = require("./lib/extrase-istoric");
+const EBC = require("./lib/extras-bcr");
 const F = 98751;
 const FIN = { id: 98752, nume: "Eb Stefania", rol: "financiar" };
 const FISIER = "eb-extras-test.pdf";
@@ -273,6 +274,31 @@ function extrasul({ sumaA = "1.139,82", soldFinal = "5.739,31", titlu = "Extras 
   r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-extras.csv", data: Buffer.from("Data,Descriere,Suma\n2031-12-02,Eb proba unu,10.00\n2031-12-04,Eb proba doi,-3.50\n") }] } } });
   egal("și un extras CSV rămâne în istoric, cu zilele lui", [/importate=2/.test(unde(r)), q("SELECT de_la, pana_la, tranzactii, cont FROM extrase_banca WHERE fisier = 'eb-extras.csv'").map((e) => [e.de_la, e.pana_la, Number(e.tranzactii), e.cont])], [true, [["2031-12-02", "2031-12-04", 2, null]]]);
   q("DELETE FROM tranzactii_banca WHERE fisier = 'eb-extras.csv'");
+
+  console.log("\n── Extrasul BCR, din CSV ───────────────────────────────────");
+  const CAP = "Issuing date of the statement,Issuing time of the statement,Starting date,End date,Currency ,BNR exchange rate,Statement issued for account ,Product type,Account owner,First opening accounting balance,Transaction completion date,Transaction completion hour,Transaction's details,Operation's reference,Debit (amount),Credit (amount),Total debit (amount),Total credit (amount),Final accounting balance,Blocked amounts,Available balance,Credit lines available limit";
+  const inc = (zi, desch, det, ref, d, c, fin) => `15.12.2031,06:56,01.12.2031,15.12.2031,RON,,${IBAN},Cont curent,EB FIRMA SRL,"${desch}",${zi},13:12,"${det}",${ref},"${d}","${c}",0.00,0.00,"${fin}",0.00,0.00,0.00`;
+  const bcr = (final) => Buffer.from([CAP,
+    inc("01.12.2031", "1,000.00", `Canal George Business Referinta 1, data valutei 01-12-2031, Plata Instant -Platitor: EB FIRMA SRL; ${IBAN}; CODFISC 98751; BCR-Beneficiar: Eb Furnizor Bcr srl; ${IBAN}-Detalii: Fact 77`, "20311201001 Ordin de plata", "1,200.50", "0.00", "0.00"),
+    inc("01.12.2031", "0.00", "Comision Transfer credit interbancar instant pentru tranzactia cu voucherul 20311201001", "20311201001 Ordin de plata", "6.00", "0.00", "0.00"),
+    inc("02.12.2031", "0.00", `Referinta 2, data valutei 02-12-2031, Plata Instant -Platitor: EB CLIENT BCR SA; ${IBAN}; CODFISC 363367-Beneficiar: EB FIRMA SRL; ${IBAN}-Detalii: FACT 12`, "20311202002 Ordin de plata", "0.00", "5,000.00", final),
+    inc("02.12.2031", "0.00", "M4M, Tranzactie comerciant - Tranz: Nr card 1234XXXX, Ref 9, Suma platita 50 RON. Comision: 0 RON. Locatie: 064362ER RO Eb Magazin Bucuresti. Data_Ora: 02-12-2031 18:31:18", "20311202003 Nota contabila", "50.00", "0.00", "0.00"),
+    inc("02.12.2031", "0.00", `Referinta 3 -Platitor: EB FIRMA SRL; ${IBAN}-Beneficiar: Eb Persoana; ${IBAN}; CODFISC 1850101123456-Detalii: Avans`, "20311202004 Ordin de plata", "10.00", "0.00", "0.00"),
+    ",,,,,,,,,,15.12.2031,,,,,,,,,,4733.50,", ""].join("\n"));
+  const xb = EBC.citeste(bcr("4,733.50"));
+  egal("antetul BCR: titular, cont, valută, perioadă, solduri", [xb.banca, xb.titular, xb.cont, xb.valuta, xb.de, xb.la, xb.sold_initial, xb.sold_final], ["BCR", "EB FIRMA SRL", IBAN, "RON", "2031-12-01", "2031-12-15", 1000, 4733.5]);
+  egal("fiecare mișcare are semnul, felul și partenerul ei: la plată beneficiarul, la încasare plătitorul, la card comerciantul", xb.tranzactii.map((t) => [t.data, t.suma, t.tip, t.partener, t.cui]), [["2031-12-01", -1200.5, "Plata", "Eb Furnizor Bcr srl", ""], ["2031-12-01", -6, "Comision", "", ""], ["2031-12-02", 5000, "Incasare", "EB CLIENT BCR SA", "363367"], ["2031-12-02", -50, "Card", "Eb Magazin Bucuresti", ""], ["2031-12-02", -10, "Plata", "Eb Persoana", ""]]);
+  bine("codul fiscal de 13 cifre al unei persoane nu se păstrează", !JSON.stringify(xb).includes("1850101123456") && !JSON.stringify(EBC.caRanduri(xb)).includes("1850101123456") && !JSON.stringify(EBC.citeste(Buffer.from(bcr("4,733.50").toString().replace("-Detalii: Avans", "")))).includes("1850101123456"), "");
+  err = "";
+  try { EBC.citeste(bcr("4,733.51")); } catch (e) { err = e.message; }
+  bine("un extras BCR care nu iese la sold nu se importă și spune socoteala", /nu se verifică la ban/.test(err) && /4733\.5\b/.test(err) && /4733\.51/.test(err), err);
+  egal("un extras fără mișcări e recunoscut ca gol", EBC.citeste(Buffer.from(CAP + "\n,,,,,,,,,,15.12.2031,,,,,,,,,,9.46,\n")).gol, true);
+  r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-bcr.csv", data: bcr("4,733.50") }] } } });
+  bine("CSV-ul BCR urcat intră cu toate mișcările și e verificat", r.cod === 302 && /importate=5/.test(unde(r)) && /Extras BCR/.test(decodeURIComponent(unde(r))), r.cod + " " + unde(r).slice(0, 200));
+  egal("tranzacțiile BCR își țin partenerul și codul fiscal, iar extrasul apare în istoric", [q("SELECT partener_nume, partener_cui, tip FROM tranzactii_banca WHERE fisier = 'eb-bcr.csv' AND suma = 5000").map((t) => [t.partener_nume, t.partener_cui, t.tip]), q("SELECT banca, de_la, pana_la, tranzactii FROM extrase_banca WHERE fisier = 'eb-bcr.csv'").map((e) => [e.banca, e.de_la, e.pana_la, Number(e.tranzactii)])], [[["EB CLIENT BCR SA", "363367", "Incasare"]], [["BCR", "2031-12-01", "2031-12-15", 5]]]);
+  r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-bcr-gol.csv", data: Buffer.from(CAP + "\n,,,,,,,,,,15.12.2031,,,,,,,,,,9.46,\n") }] } } });
+  bine("extrasul BCR fără mișcări spune că nu e nimic de importat", r.cod === 200 && r.corp.includes("data-extras-gol"), r.cod);
+  q("DELETE FROM tranzactii_banca WHERE fisier = 'eb-bcr.csv'");
 
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
