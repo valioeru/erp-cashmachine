@@ -30,6 +30,8 @@ const { parseFisier, normalizeHeader, parseNumar, parseData } = require("../lib/
 const EB = require("../lib/extras-brd");
 const EI = require("../lib/extrase-istoric");
 const EBC = require("../lib/extras-bcr");
+const BN = require("../lib/banca-note");
+const { subnavFinanciar } = require("../lib/render");
 
 const SUB_TOTAL =
   "(SELECT factura_id, SUM(cantitate * pret_unitar * (1 + COALESCE(cota_tva,0) / 100.0)) AS total FROM facturi_linii GROUP BY factura_id)";
@@ -63,7 +65,7 @@ async function facturiDeschise() {
   const randuri = await db
     .prepare(
       `SELECT f.id, f.directie, f.serie, f.numar, f.document_extern, f.data_emiterii,
-              p.id AS partener_id, p.nume AS partener_nume,
+              p.id AS partener_id, p.nume AS partener_nume, p.cui AS partener_cui,
               COALESCE(l.total,0) AS total, COALESCE(pl.platit,0) AS platit,
               COALESCE(l.total,0) - COALESCE(pl.platit,0) AS rest
        FROM (SELECT * FROM facturi WHERE activ = 1) f
@@ -78,6 +80,7 @@ async function facturiDeschise() {
     f.cuvinte = cuvinteCheie(f.partener_nume);
     f.docNorm = normalizeazaText(f.document_extern || `${f.serie}${f.numar}`).replace(/ /g, "");
     f.numarText = String(f.numar);
+    f.cuiCifre = String(f.partener_cui || "").replace(/\D/g, "");
   }
   return randuri;
 }
@@ -86,8 +89,10 @@ async function facturiDeschise() {
 function candidatiPentru(tranzactie, facturi) {
   const directieCautata = tranzactie.suma >= 0 ? "vanzare" : "achizitie";
   const sumaAbs = Math.abs(tranzactie.suma);
-  const descNorm = normalizeazaText(tranzactie.descriere);
+  // Descrierea, plus numele partenerului așa cum îl dă extrasul (BRD și BCR îl dau separat).
+  const descNorm = normalizeazaText(`${tranzactie.descriere || ""} ${tranzactie.partener_nume || ""}`);
   const descFaraSpatii = descNorm.replace(/ /g, "");
+  const cuiTranz = String(tranzactie.partener_cui || "").replace(/\D/g, "");
 
   const precise = [];
   const aproximative = [];
@@ -96,8 +101,11 @@ function candidatiPentru(tranzactie, facturi) {
     const sumaOk = Math.abs(Number(f.rest) - sumaAbs) <= 0.01;
     const numeOk = f.cuvinte.length > 0 && f.cuvinte.some((w) => descNorm.includes(w));
     const docOk = (f.docNorm.length >= 4 && descFaraSpatii.includes(f.docNorm)) || (f.numarText.length >= 3 && descNorm.includes(f.numarText));
-    if (sumaOk && (numeOk || docOk)) precise.push({ f, motiv: `sumă exactă + ${numeOk ? "nume partener" : "număr document"} în descriere` });
-    else if (sumaOk || (numeOk && docOk)) aproximative.push({ f, motiv: sumaOk ? "doar suma se potrivește" : "nume + document în descriere, sumă diferită" });
+    // CUI-ul din extras e cel mai tare semn: e chiar partenerul facturii, nu o asemănare de nume.
+    const cuiOk = cuiTranz.length >= 4 && cuiTranz === f.cuiCifre;
+    if (sumaOk && (cuiOk || numeOk || docOk)) precise.push({ f, motiv: `sumă exactă + ${cuiOk ? "CUI-ul partenerului din extras" : numeOk ? "nume partener" : "număr document"}${cuiOk && docOk ? " + număr document" : ""}` });
+    else if (sumaOk || (numeOk && docOk) || (cuiOk && docOk)) aproximative.push({ f, motiv: sumaOk ? "doar suma se potrivește" : "partener + document în descriere, sumă diferită" });
+    else if (cuiOk) aproximative.push({ f, motiv: "același partener (CUI), altă sumă" });
   }
   return { precise, aproximative };
 }
@@ -112,7 +120,7 @@ function register(router) {
     const conditii = [];
     if (filtru === "de_lucrat") conditii.push("t.status IN ('nepotrivita', 'potrivita')");
     else if (filtru !== "toate")
-      conditii.push(`t.status = '${["nepotrivita", "potrivita", "confirmata", "ignorata"].includes(filtru) ? filtru : "nepotrivita"}'`);
+      conditii.push(`t.status = '${["nepotrivita", "potrivita", "confirmata", "ignorata", "nota"].includes(filtru) ? filtru : "nepotrivita"}'`);
     conditii.push("t.data >= ?", "t.data <= ?");
     const argePer = [per.de, per.la + " 23:59:59"];
     const where = "WHERE " + conditii.join(" AND ");
@@ -150,6 +158,13 @@ function register(router) {
       { camp: "net", eticheta: "Net", tip: "bani" },
     ];
     const tPer = aduna(peZile, COLOANE_ZILE);
+    // Nota de bancă a fiecărei tranzacții (dacă are) și propunerea de conturi pentru cele fără.
+    const noteBanca = new Map();
+    if (tranzactii.length)
+      for (const n of await db.prepare(`SELECT id, sursa_id, cont_debit, cont_credit FROM note_contabile WHERE sursa_tip = 'banca' AND sursa_id IN (${tranzactii.map((t) => Number(t.id)).join(",")})`).all().catch(() => []))
+        noteBanca.set(Number(n.sursa_id), n);
+    const CB = await BN.context();
+    const sigure = Number((await db.prepare("SELECT COUNT(*) AS n FROM tranzactii_banca t LEFT JOIN note_contabile n ON n.sursa_tip = 'banca' AND n.sursa_id = t.id WHERE n.id IS NULL AND t.status IN ('nepotrivita', 'confirmata')").get().catch(() => ({ n: 0 }))).n);
     const contoare = await db.prepare("SELECT status, COUNT(*) AS n, COALESCE(SUM(suma),0) AS s FROM tranzactii_banca GROUP BY status").all();
     const cnt = Object.fromEntries(contoare.map((r) => [r.status, r]));
     const v = (st, camp) => Number((cnt[st] || {})[camp] || 0);
@@ -159,12 +174,28 @@ function register(router) {
       potrivita: '<span class="badge galben">potrivire propusă</span>',
       confirmata: '<span class="badge verde">confirmată</span>',
       ignorata: '<span class="badge gri">ignorată</span>',
+      nota: '<span class="badge albastru">notă validată</span>',
+    };
+    const celulaNota = (t) => {
+      const n = noteBanca.get(Number(t.id));
+      if (n) return `<a href="/financiar/note-contabile/${n.id}" data-nota-banca="${n.id}"><b>${esc(n.cont_debit)}</b> = <b>${esc(n.cont_credit)}</b></a>`;
+      if (t.status === "ignorata") return "—";
+      const p = BN.propune(t, CB, null);
+      return `<span style="font-size:12px;color:var(--text-muted)" data-nota-propusa>${esc(p.debit || "?")} = ${esc(p.credit || "?")}</span>`;
     };
 
     // Istoricul extraselor, pe conturi: ce e urcat, ce lipsește, unde e fișierul în Drive.
     const ro = (d) => String(d || "").slice(0, 10).split("-").reverse().join(".");
     const perioada = (g) => (g.de_la === g.pana_la ? ro(g.de_la) : `${ro(g.de_la)} – ${ro(g.pana_la)}`);
     const conturi = await EI.peConturi();
+    const stareNote = await BN.stareaPeConturi();
+    const notePeCont = (g) => {
+      const s = stareNote.get(g.cont || "");
+      if (!s || !s.tranzactii) return "";
+      return s.fara_nota
+        ? `<p data-note-ramase style="margin:6px 0"><span class="badge galben">note de generat</span> ${s.fara_nota} din ${s.tranzactii} tranzacții n-au încă notă contabilă, prima din ${ro(s.prima_fara)}${s.ultima_cu ? "" : " — nicio notă generată încă"}.</p>`
+        : `<p data-note-la-zi style="margin:6px 0"><span class="badge verde">note la zi</span> toate cele ${s.tranzactii} tranzacții au notă contabilă, până la ${ro(s.ultima_cu)} inclusiv.</p>`;
+    };
     const istoric = conturi.length
       ? conturi
           .map((g) => {
@@ -176,7 +207,7 @@ function register(router) {
                   g.rupturi.length ? `${g.goluri.length ? "; " : ""}soldurile nu se leagă între ${g.rupturi.map((x) => `${ro(x.dupa)} și ${ro(x.inainte)}`).join(", ")} — lipsesc tranzacții` : ""
                 }</p>`
               : `<p data-extrase-la-zi style="margin:6px 0"><span class="badge verde">la zi</span> urcat până la ${ro(g.pana_la)} inclusiv, sold ${money(g.sold)}</p>`;
-            return `<div data-extrase-cont style="margin-top:14px"><h3 style="margin:0 0 4px">${titlu}</h3>${lipsa}${table(
+            return `<div data-extrase-cont style="margin-top:14px"><h3 style="margin:0 0 4px">${titlu}</h3>${lipsa}${notePeCont(g)}${table(
               ["Perioada", "Sold inițial", "Sold final", "Tranzacții", "Urcat", "Fișier"],
               g.extrase.map((e) => [
                 esc(perioada(e)),
@@ -199,6 +230,7 @@ function register(router) {
         ? `<p class="flash" role="status" data-mesaj-import>${q.extras ? esc(String(q.extras)) + " " : ""}Import terminat: <strong>${Number(q.importate) || 0}</strong> tranzacții noi, din care ${Number(q.propuse) || 0} potrivite singure cu o factură; ${Number(q.sarite) || 0} existau deja și au fost sărite.${q.drive === "1" ? " Fișierul e salvat în Drive." : q.drive === "0" ? " <strong>Fișierul nu a ajuns în Drive</strong> — vezi motivul în istoricul de mai jos." : ""}</p>`
         : "";
     const body = `
+      ${subnavFinanciar("/banca", ctx.user)}
       ${mesajImport}
       <div class="cards">
         <div class="card"><div class="label">Potriviri propuse (de confirmat)</div><div class="value">${v("potrivita", "n")}</div></div>
@@ -237,6 +269,7 @@ function register(router) {
           <option value="de_lucrat"${filtru === "de_lucrat" ? " selected" : ""}>De lucrat (propuse + nepotrivite)</option>
           <option value="toate"${filtru === "toate" ? " selected" : ""}>Toate</option>
           <option value="confirmata"${filtru === "confirmata" ? " selected" : ""}>Confirmate</option>
+          <option value="nota"${filtru === "nota" ? " selected" : ""}>Cu notă validată</option>
           <option value="ignorata"${filtru === "ignorata" ? " selected" : ""}>Ignorate</option>
         </select>
       </form>
@@ -250,6 +283,15 @@ function register(router) {
           : ""
       }
 
+      <div class="filtre" data-actiuni-banca style="gap:10px;align-items:center">
+        <form method="post" action="/banca/potriveste-din-nou" class="inline-form"><button class="btn secondary" type="submit">⟳ Potrivește din nou cu facturile</button></form>
+        ${sigure ? `<form method="post" action="/banca/note-sigure" class="inline-form"><button class="btn" type="submit" data-note-sigure>Generează notele sigure</button></form>` : ""}
+        <span style="font-size:12px;color:var(--text-muted)">Notele sigure = comisioanele băncii (627 = 5121) și încasările / plățile confirmate pe o factură, când partenerul are analitic în SmartBill Conta. Restul se validează una câte una, din „Generează nota contabilă”. Nota validată aici apare în Note contabile gata validată și pleacă în Conta la următoarea trimitere.</span>
+      </div>
+      ${q.note !== undefined ? `<p class="flash" role="status" data-mesaj-note>${Number(q.note) || 0} note de bancă generate și validate${q.ramase !== undefined ? `; ${Number(q.ramase) || 0} tranzacții au rămas de validat de mână` : ""}.</p>` : ""}
+      ${q.potrivite !== undefined ? `<p class="flash" role="status" data-mesaj-potrivite>${Number(q.potrivite) || 0} tranzacții potrivite acum cu o factură — verifică-le și confirmă-le.</p>` : ""}
+      ${q.eroare ? `<p class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</p>` : ""}
+
       <div class="cards">
         <div class="card"><div class="label">Încasări — ${esc(per.eticheta)}</div><div class="value" style="color:var(--success)">${money(tPer.intrari)}</div></div>
         <div class="card"><div class="label">Plăți — ${esc(per.eticheta)}</div><div class="value" style="color:var(--danger)">${money(tPer.iesiri)}</div></div>
@@ -257,21 +299,24 @@ function register(router) {
         <div class="card"><div class="label">Tranzacții</div><div class="value">${Number(tPer.tranzactii || 0).toLocaleString("ro-RO")}</div></div>
       </div>
       ${table(
-        ["Data", "Suma", "Descriere", "Factura potrivită", "Motiv", "Status", "Acțiuni"],
+        ["Data", "Suma", "Descriere", "Factura potrivită", "Motiv", "Notă contabilă", "Status", "Acțiuni"],
         tranzactii.map((t) => [
           esc(t.data),
           `<span style="color:${t.suma >= 0 ? "var(--success)" : "var(--danger)"}">${money(t.suma)}</span>`,
           `<span style="font-size:12px">${esc(String(t.descriere || "").slice(0, 90))}</span>`,
           t.factura_id ? `<a href="/facturi/${t.factura_id}">${esc(t.document_extern || `${t.serie}-${t.numar}`)}</a><br><span style="font-size:12px">${esc(t.partener_nume || "")}</span>` : "—",
           `<span style="font-size:12px;color:var(--text-muted)">${esc(t.potrivire_motiv || "—")}</span>`,
+          celulaNota(t),
           STATUS_LABEL[t.status] || esc(t.status),
           t.status === "potrivita"
             ? `<form method="post" action="/banca/${t.id}/confirma" class="inline-form"><button class="link-btn" type="submit">✓ Confirmă</button></form>
                <form method="post" action="/banca/${t.id}/desparte" class="inline-form"><button class="link-btn danger" type="submit">✗ Nu e ea</button></form>`
             : t.status === "nepotrivita"
             ? `<a class="link-btn" href="/banca/${t.id}">Leagă manual</a>
-               <form method="post" action="/banca/${t.id}/ignora" class="inline-form"><button class="link-btn" type="submit">Ignoră</button></form>`
-            : "",
+               <a class="link-btn" href="/banca/${t.id}/nota" data-genereaza-nota="${t.id}">Generează nota contabilă</a>`
+            : t.status === "ignorata"
+            ? ""
+            : `<a class="link-btn" href="/banca/${t.id}/nota">${noteBanca.has(Number(t.id)) ? "Modifică nota" : "Generează nota contabilă"}</a>`,
         ])
       )}
       <p style="font-size:12px;color:var(--text-muted)">
@@ -393,7 +438,8 @@ function register(router) {
       }
       existente.add(amprenta);
 
-      const t = { data, suma, descriere };
+      const xt = extras ? extras.tranzactii[r - randHeader - 1] : null;
+      const t = { data, suma, descriere, partener_nume: xt ? xt.partener : "", partener_cui: xt ? xt.cui : "" };
       const { precise } = candidatiPentru(t, facturi);
       let facturaId = null;
       let status = "nepotrivita";
@@ -478,8 +524,76 @@ function register(router) {
       const status = Number(f.platit) >= Number(f.total) - 0.01 ? "platita" : "platita_partial";
       await db.prepare("UPDATE facturi SET status = ? WHERE id = ? AND status NOT IN ('anulata','ciorna') AND inchis_istoric IS NULL").run(status, t.factura_id);
     }
+    // Tranzacția confirmată pe o factură își face și nota de bancă, dacă se știu sigur conturile (lib/banca-note.js).
+    await BN.dacaESigura(Object.assign({}, t, { status: "confirmata" }), null, { nume: userNume }).catch((e) => console.error("[banca] nota:", e.message));
     return true;
   }
+
+  // ---- Potrivire din nou, notele sigure, nota scrisă de om ------------------
+  router.post("/banca/potriveste-din-nou", async (ctx) => {
+    const facturi = await facturiDeschise();
+    const libere = await db.prepare("SELECT * FROM tranzactii_banca WHERE status = 'nepotrivita' ORDER BY data, id").all();
+    let potrivite = 0;
+    for (const t of libere) {
+      const { precise } = candidatiPentru(t, facturi);
+      if (precise.length !== 1) continue;
+      await db.prepare("UPDATE tranzactii_banca SET factura_id = ?, status = 'potrivita', potrivire_motiv = ? WHERE id = ?").run(precise[0].f.id, precise[0].motiv, t.id);
+      const poz = facturi.indexOf(precise[0].f);
+      if (poz !== -1) facturi.splice(poz, 1);
+      potrivite++;
+    }
+    redirect(ctx.res, `/banca?potrivite=${potrivite}`);
+  });
+
+  router.post("/banca/note-sigure", async (ctx) => {
+    const r = await BN.genereazaSigure(ctx.user);
+    redirect(ctx.res, `/banca?note=${r.facute}&ramase=${r.ramase}`);
+  });
+
+  router.get("/banca/:id/nota", async (ctx) => {
+    const t = await db.prepare("SELECT * FROM tranzactii_banca WHERE id = ?").get(ctx.params.id);
+    if (!t) return redirect(ctx.res, "/banca");
+    const nota = await db.prepare("SELECT * FROM note_contabile WHERE sursa_tip = 'banca' AND sursa_id = ?").get(t.id).catch(() => null);
+    const C = await BN.context();
+    const p = BN.propune(t, C, await BN.facturaTranzactiei(t));
+    const v = nota ? { debit: nota.cont_debit, credit: nota.cont_credit, explicatie: nota.explicatie } : p;
+    const conta = await db.prepare("SELECT DISTINCT simbol, denumire FROM conta_conturi ORDER BY simbol LIMIT 6000").all().catch(() => []);
+    const plan = await db.prepare("SELECT simbol, denumire FROM plan_conturi WHERE COALESCE(activ, 1) = 1 ORDER BY simbol").all().catch(() => []);
+    const vazute = new Set(conta.map((c) => c.simbol));
+    const lista = conta.concat(plan.filter((c) => !vazute.has(c.simbol)));
+    const q = ctx.query || {};
+    const body = `
+      ${subnavFinanciar("/banca", ctx.user)}
+      ${q.eroare ? `<p class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</p>` : ""}
+      <div class="detail-box">
+        <div class="detail-grid">
+          <div><div class="k">Data</div>${esc(String(t.data).slice(0, 10))}</div>
+          <div><div class="k">Suma</div><strong style="color:${t.suma >= 0 ? "var(--success)" : "var(--danger)"}">${money(t.suma)}</strong></div>
+          <div><div class="k">Fel</div>${t.suma >= 0 ? "Încasare" : "Plată"}${t.tip ? " · " + esc(t.tip) : ""}</div>
+          <div><div class="k">Partener în extras</div>${esc(t.partener_nume || "—")}${t.partener_cui ? " · CUI " + esc(t.partener_cui) : ""}</div>
+        </div>
+        <p style="margin-top:10px;white-space:pre-wrap;font-size:13px">${esc(t.descriere || "")}</p>
+      </div>
+      <datalist id="conturi-banca">${lista.map((c) => `<option value="${esc(c.simbol)}">${esc(c.denumire)}</option>`).join("")}</datalist>
+      <form class="form" method="post" action="/banca/${t.id}/nota" style="max-width:720px" data-form-nota-banca>
+        <p style="font-size:13px;color:var(--text-muted)">${nota ? "Nota există deja; o poți corecta." : "Conturile de mai jos sunt propunerea ERP-ului; schimbă-le dacă e cazul."} ${t.suma >= 0 ? "La o încasare, banca e pe debit." : "La o plată, banca e pe credit."} Poți scrie analitic (ex. 4111.00012, 401.00720, 5121.BRD).</p>
+        <label class="field"><span>Cont debit</span><input name="cont_debit" value="${esc(v.debit || "")}" list="conturi-banca" required autofocus></label>
+        <label class="field"><span>Cont credit</span><input name="cont_credit" value="${esc(v.credit || "")}" list="conturi-banca" required></label>
+        <label class="field"><span>Explicație</span><input name="explicatie" value="${esc(v.explicatie || "")}" maxlength="300"></label>
+        <div><button class="btn" type="submit">✓ Validează nota</button> <a class="btn secondary" href="/banca">Renunță</a>${t.status === "nepotrivita" ? ` <a class="btn secondary" href="/banca/${t.id}">Leagă de o factură</a>` : ""}</div>
+      </form>`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: "Nota contabilă a tranzacției", active: "/banca", body }));
+  });
+
+  router.post("/banca/:id/nota", async (ctx) => {
+    const t = await db.prepare("SELECT * FROM tranzactii_banca WHERE id = ?").get(ctx.params.id);
+    if (!t) return redirect(ctx.res, "/banca");
+    const C = await BN.context();
+    const p = BN.propune(t, C, await BN.facturaTranzactiei(t));
+    const r = await BN.scrie(t, { debit: ctx.body.cont_debit, credit: ctx.body.cont_credit, explicatie: ctx.body.explicatie, operatiune: p.operatiune, partener_id: p.partener_id, firma_id: p.firma_id }, ctx.user);
+    if (!r.ok) return redirect(ctx.res, `/banca/${t.id}/nota?eroare=${encodeURIComponent(r.eroare)}`);
+    redirect(ctx.res, "/banca?note=1");
+  });
 
   router.post("/banca/:id/confirma", async (ctx) => {
     const t = await db.prepare("SELECT * FROM tranzactii_banca WHERE id = ?").get(ctx.params.id);
