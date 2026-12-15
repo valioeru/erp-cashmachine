@@ -2,6 +2,7 @@
 const db = require("../lib/db");
 const { esc, money, layout, table, actionLinks } = require("../lib/render");
 const { send, redirect } = require("../lib/router");
+const SC = require("../lib/salarii-conta");
 
 // Calcul simplificat de salarizare (model România, orientativ):
 // CAS 25%, CASS 10%, impozit pe venit 10% aplicat după CAS/CASS.
@@ -29,6 +30,27 @@ function register(router) {
         `SELECT s.*, a.nume AS angajat_nume FROM salarii s JOIN angajati a ON a.id = s.angajat_id ORDER BY s.luna DESC, a.nume`
       )
       .all();
+    const state = await SC.lista();
+    const lunaRo = (l) => String(l || "").split("-").reverse().join(".");
+    const blocConta = `
+      <h2 style="margin-top:22px">State de salarii din SmartBill Conta</h2>
+      <p style="color:var(--text-muted);font-size:13px;margin:0 0 8px">Se aduc singure din SmartBill Conta, între 25 și ultima zi a lunii, când statul lunii e gata acolo. „Definitiv” înseamnă că statul e blocat în Conta. Aici ajung doar nume și sume, niciun CNP.</p>
+      ${
+        state.length
+          ? table(
+              ["Luna", "Firma", "Zile", "Salariați", "Cost total", "Nete", "CAS", "Sănătate", "Impozit", "CAM", "Stare", "Adus la"],
+              state.map((s) => [
+                esc(lunaRo(s.luna)),
+                esc(s.firma || "—"),
+                esc(String(s.zile || "")),
+                `${Number(s.salariati) || 0}<div style="font-size:11px;color:var(--text-muted)">${Number(s.pe_angajati) || 0} scriși pe nume${s.nepotriviti ? ` · negăsiți în ERP: ${esc(s.nepotriviti)}` : ""}</div>`,
+                money(s.cost_total), money(s.nete), money(s.cas), money(s.cass), money(s.impozit), money(s.cam),
+                Number(s.definitiv) ? '<span class="badge verde">definitiv</span>' : '<span class="badge galben">nedefinitiv</span>',
+                esc(String(s.importat_la || "").slice(0, 16)),
+              ])
+            )
+          : '<p style="color:var(--text-muted)" data-fara-state-conta>Încă nu s-a adus niciun stat din SmartBill Conta.</p>'
+      }`;
     const body = `
       <div class="toolbar"><a href="/salarii/nou" class="btn">+ Stat de plată nou</a></div>
       ${table(
@@ -48,8 +70,26 @@ function register(router) {
       <p style="color:var(--text-muted);font-size:13px;margin-top:14px">
         Calculul este simplificat (CAS 25%, CASS 10%, impozit 10%) și are scop orientativ — verifică sumele cu un contabil înainte de plată.
       </p>
+      ${blocConta}
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Salarizare", active: "/salarii", body }));
+  });
+
+  // Statele aduse din SmartBill Conta: ce e deja în ERP (ca agentul să știe dacă luna mai trebuie adusă)…
+  router.get("/salarii/conta.json", async (ctx) => {
+    const json = (cod, o) => send(ctx.res, cod, JSON.stringify(o), { "Content-Type": "application/json; charset=utf-8" });
+    if (!ctx.user || ctx.user.rol !== "admin") return json(403, { eroare: "Doar administratorul." });
+    const state = await SC.lista({ firma: (ctx.query || {}).firma });
+    json(200, { state: state.map((s) => ({ firma_id: Number(s.firma_id), firma: s.firma || "", luna: s.luna, definitiv: Number(s.definitiv) === 1, cost_total: Number(s.cost_total) || 0, nete: Number(s.nete) || 0, salariati: Number(s.salariati) || 0, pe_angajati: Number(s.pe_angajati) || 0, importat_la: s.importat_la || "" })) });
+  });
+  // …și predarea unui stat citit de acolo. Corpul e JSON (sau câmpul `date` cu JSON-ul, din formular).
+  router.post("/salarii/import-conta", async (ctx) => {
+    const json = (cod, o) => send(ctx.res, cod, JSON.stringify(o), { "Content-Type": "application/json; charset=utf-8" });
+    if (!ctx.user || ctx.user.rol !== "admin") return json(403, { ok: false, eroare: "Doar administratorul." });
+    let d = ctx.body || {};
+    if (typeof d.date === "string") { try { d = JSON.parse(d.date); } catch (e) { return json(400, { ok: false, eroare: "Datele nu sunt JSON bun." }); } }
+    const r = await SC.importa(Object.assign({}, d, { user: ctx.user })).catch((e) => { console.error("[salarii] importul din Conta:", e.message); return { ok: false, eroare: "Statul nu s-a putut scrie: " + e.message }; });
+    json(r.ok ? 200 : 400, r);
   });
 
   router.get("/salarii/nou", async (ctx) => {
