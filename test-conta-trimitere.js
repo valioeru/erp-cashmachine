@@ -151,8 +151,9 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   q(`UPDATE note_contabile SET stare = 'propusa' WHERE id = ${M2}`);
   bine("nota nu trebuie validată de om ca să plece: și o propunere în regulă se trimite", (await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === M2)));
   q(`UPDATE note_contabile SET stare = 'validata' WHERE id = ${M2}`);
-  bine("fără firmă sau cu o lună dinainte de noiembrie 2026 nu se face nimic", Boolean((await CT.deTrimis({ firma: 0, luna: LUNA })).eroare) && Boolean((await CT.deTrimis({ firma: F, luna: "2026-10" })).eroare));
-  egal("lunile din care se alege: din noiembrie 2026 până în luna curentă, cea mai nouă întâi", CT.luni("2027-01-15"), ["2027-01", "2026-12", "2026-11"]);
+  bine("fără firmă sau cu o lună dinainte de decembrie 2026 nu se face nimic", Boolean((await CT.deTrimis({ firma: 0, luna: LUNA })).eroare) && Boolean((await CT.deTrimis({ firma: F, luna: "2026-10" })).eroare));
+  egal("lunile din care se alege: din decembrie 2026 până în luna curentă, cea mai nouă întâi", CT.luni("2027-01-15"), ["2027-01", "2026-12"]);
+  bine("noiembrie 2026 nu se trimite niciodată, nici dacă s-ar redeschide în Conta", Boolean((await CT.deTrimis({ firma: F, luna: "2026-11" })).eroare) && CT.LUNA_START === "2026-12");
   egal("facturile emise și cele de la furnizori se trimit din oficiu, cu TVA-ul lor", CT.operatiuniDinOficiu().filter((o) => /^factura_/.test(o)).sort(), ["factura_emisa", "factura_emisa_tva", "factura_furnizor", "factura_furnizor_tva"]);
 
   console.log("\n── Pagina și pornirea ──────────────────────────────────────");
@@ -191,6 +192,12 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   r = await cer("post", "/financiar/note-contabile/conta/raport", FIN, { body: { lot: String(LOT), rand: String(randM2), ok: "0", mesaj: "contul 2813 nu există în plan" } });
   egal("ultima a dat eroare: lotul se închide la 100%, cu o eroare spusă", [corp(r).stare.procent, corp(r).stare.stare, corp(r).stare.facute, corp(r).stare.erori, /rămân de trimis/.test(corp(r).stare.mesaj)], [100, "gata", 4, 1, true]);
 
+    {
+    const sc = await CT.noteScrise();
+    bine("notele scrise în Conta se știu pe id, cu documentul lor de acolo", sc.size >= 1 && [...sc.values()].every((x) => typeof x === "string"), String(sc.size));
+    const pg = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: "2031-03-01", la: "2031-03-31", vedere: "paleti" } });
+    bine("în listă: scrisă în Conta e verde, validată e albastru deschis, iar nota fără valoare sau pe 473 e „de verificat”, roșu", pg.cod === 200 && pg.corp.includes('badge verde" data-stare-nota="scrisa"') && pg.corp.includes('badge albastru">validată') && pg.corp.includes('badge rosu" data-stare-nota="de-verificat"'), pg.cod);
+  }
   console.log("\n── După prima apăsare: „Update în Conta” ───────────────────");
   bine("butonul devine „Update în Conta”", await CT.aFostTrimis(F, LUNA));
   r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: "2031-03-01", la: "2031-03-31" } });
