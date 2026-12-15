@@ -96,6 +96,8 @@ function register(router) {
     // Recepțiile din producție rămase fără preț pe rând își iau costul real sau pe cel din rețetă.
     await require("../lib/receptie-cost-productie").dacaETimpul(30).catch((e) => console.error("[note-contabile] costul recepțiilor din producție:", e.message));
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
+    // Analiticul partenerului pe orice notă rămasă pe 4111 / 401 / 408 goale (lib/conta-parteneri.js).
+    await require("../lib/conta-parteneri").completeazaAnalitice().catch((e) => console.error("[note-contabile] analiticele:", e.message));
     // Facturile sosite cu alt preț decât recepția lor (lib/pret-intrare.js); notele tocmai au legat recepțiile de facturi.
     await require("../lib/pret-intrare").dacaETimpul(20).catch((e) => console.error("[note-contabile] prețul de intrare:", e.message));
     const f = await FF.citeste(q, null, { implicit: "luna", faraCumulat: true });
@@ -130,6 +132,15 @@ function register(router) {
 
     const coada = `${FF.coada(f)}${operatiune ? "&operatiune=" + operatiune : ""}${stare ? "&stare=" + stare : ""}`;
     const blocConta = await blocTrimitereConta(ctx, f, coada);
+    // Partenerii cu note, dar fără analitic în Conta: se adaugă acolo ca parteneri, iar Conta le face conturile.
+    const faraAn = await require("../lib/conta-parteneri").faraAnalitic(f.firma || (await NC.firmaImplicita())).catch(() => []);
+    const blocAnalitice = faraAn.length
+      ? `<details class="detail-box" data-fara-analitic style="max-width:980px;margin:6px 0 12px;border-left:4px solid var(--warn)">
+           <summary style="cursor:pointer;font-weight:600">${faraAn.length} ${faraAn.length === 1 ? "partener n-are" : "parteneri n-au"} încă analitic în SmartBill Conta</summary>
+           <p class="mic" style="margin:8px 0">Notele lor stau pe 4111 / 401 fără analitic. Se adaugă în Conta ca parteneri (Nomenclatoare → Parteneri), iar Conta le face singură conturile 4111, 401, 408 cu următorul cod și numele lor; apoi notele de aici își iau analiticul. Îi adaugă agentul care scrie în Conta din oră în oră.</p>
+           ${table(["Partener", "CUI", "Conturi", "Note", "Sumă"], faraAn.slice(0, 80).map((p) => [`<a href="/parteneri/${p.partener_id}">${esc(p.nume || "")}</a>`, p.cu_cui ? esc(p.cui) : '<span class="badge rosu">fără CUI — de pus pe fișă</span>', esc(p.conturi.join(", ")), p.note, money(p.suma)]))}
+         </details>`
+      : "";
 
     const inPlus = `
       <label>Operațiune <select name="operatiune"><option value="">toate</option>${Object.entries(NC.OPERATIUNI).map(([k, t]) => `<option value="${k}"${operatiune === k ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
@@ -157,6 +168,7 @@ function register(router) {
         <span style="font-size:12px;color:var(--text-muted)">Aduce din SmartBill Conta planul de conturi la zi, reia învățarea conturilor și reface notele propuse din tot ce e nou în ERP (facturi, recepții, producție, consum). Notele modificate sau validate rămân neatinse.</span>
       </form>
       ${blocConta}
+      ${blocAnalitice}
       <div class="cards">
         <div class="card"><div class="label">Note în perioadă · ${esc(f.firmaNume)}</div><div class="value" data-cate-note>${rez.note}</div><div style="font-size:12px">${dataRo(f.de)} – ${dataRo(f.la)}</div></div>
         <div class="card"><div class="label">Valoare totală</div><div class="value">${money(total)}</div></div>
@@ -404,6 +416,22 @@ function register(router) {
     json(ctx, s ? 200 : 404, s || { eroare: "Lotul nu există." });
   });
   // Pentru cine scrie în SmartBill Conta: ce e la rând, starea lunii văzută acolo, rezultatul fiecărei note.
+  // Partenerii de adăugat în Conta și raportul după adăugare (lib/conta-parteneri.js).
+  router.get(BAZA + "/conta/parteneri.json", async (ctx) => {
+    if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
+    const CP = require("../lib/conta-parteneri");
+    const firma = Number((ctx.query || {}).firma) || (await NC.firmaImplicita());
+    await CP.completeazaAnalitice(firma).catch(() => null);
+    const lista = await CP.faraAnalitic(firma);
+    json(ctx, 200, { firma, parteneri: lista.map((p) => ({ partener_id: p.partener_id, nume: p.nume, cui: p.cui, cu_cui: p.cu_cui, conturi: p.conturi, note: p.note })) });
+  });
+  router.post(BAZA + "/conta/parteneri/raport", async (ctx) => {
+    if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
+    const firma = Number((ctx.body || {}).firma) || (await NC.firmaImplicita());
+    const r = await require("../lib/conta-parteneri").dupaCreare(firma).catch((e) => ({ eroare: e.message }));
+    console.log(`[note-contabile] parteneri adăugați în Conta, raportat de ${(ctx.user && ctx.user.nume) || "?"}: ${JSON.stringify(r).slice(0, 300)}`);
+    json(ctx, r.eroare ? 400 : 200, r);
+  });
   router.get(BAZA + "/conta/coada.json", async (ctx) => {
     if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
     json(ctx, 200, { loturi: await CT.coada((ctx.query || {}).lot) });
