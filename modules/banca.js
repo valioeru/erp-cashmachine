@@ -29,6 +29,7 @@ const { send, redirect } = require("../lib/router");
 const { parseFisier, normalizeHeader, parseNumar, parseData } = require("../lib/import-utils");
 const EB = require("../lib/extras-brd");
 const EI = require("../lib/extrase-istoric");
+const EBC = require("../lib/extras-bcr");
 
 const SUB_TOTAL =
   "(SELECT factura_id, SUM(cantitate * pret_unitar * (1 + COALESCE(cota_tva,0) / 100.0)) AS total FROM facturi_linii GROUP BY factura_id)";
@@ -210,6 +211,7 @@ function register(router) {
         <h2 style="margin-top:0">Încarcă extrasul de cont</h2>
         <p style="font-size:13px;color:var(--text-muted)">Export CSV din internet banking (BT, BCR, ING, BRD, Raiffeisen…). Coloanele (dată, descriere, debit/credit sau sumă) sunt recunoscute automat. Tranzacțiile deja importate sunt sărite (amprentă pe dată+sumă+descriere), deci poți încărca extrase suprapuse fără grijă.</p>
         <p style="font-size:13px;color:var(--text-muted)" data-pdf-brd><strong>BRD:</strong> urcă direct PDF-ul „Extras de cont” din BRD@ffice. Se citesc toate tranzacțiile și se verifică la ban cu soldurile și totalurile din extras; dacă nu se potrivesc, nu se importă nimic.</p>
+        <p style="font-size:13px;color:var(--text-muted)" data-csv-bcr><strong>BCR:</strong> urcă CSV-ul extrasului din George Business, câte un fișier pe cont (RON, EUR, USD). Se citesc contul, perioada, partenerul și codul lui fiscal și se verifică soldul de început + încasări − plăți = soldul final.</p>
         <form method="post" action="/banca/import" enctype="multipart/form-data" class="filtre">
           <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf" required>
           <button class="btn" type="submit">Importă și potrivește automat</button>
@@ -295,6 +297,12 @@ function register(router) {
       if (/\.pdf$/i.test(String(file.filename || "")) || Buffer.from(file.data).subarray(0, 5).toString("latin1") === "%PDF-") {
         extras = EB.citeste(Buffer.from(file.data));
         rows = EB.caRanduri(extras);
+      } else if (EBC.eBcr(file.data)) {
+        // Extrasul BCR din George Business (CSV cu antet în engleză, lib/extras-bcr.js).
+        extras = EBC.citeste(Buffer.from(file.data));
+        if (extras.gol)
+          return send(ctx.res, 200, layout({ user: ctx.user, title: "Extras fără mișcări", active: "/banca", body: `<p data-extras-gol>Extrasul BCR „${esc(file.filename)}” nu are nicio tranzacție în perioada lui (are doar soldul disponibil), deci nu e nimic de importat. Fișierul nu spune nici contul, așa că nu apare în istoricul extraselor.</p><a class="btn" href="/banca">Înapoi</a>` }));
+        rows = EBC.caRanduri(extras);
       } else rows = parseFisier(file.filename, file.data);
     } catch (e) {
       return send(ctx.res, 200, layout({ user: ctx.user, title: "Eroare", active: "/banca", body: `<p>${esc(e.message)}</p><a class="btn" href="/banca">Înapoi</a>` }));
@@ -438,7 +446,7 @@ function register(router) {
           fisier: file.filename,
           user: ctx.user,
         });
-        const d = await EI.inDrive(idExtras, { nume: file.filename, mime: extras ? "application/pdf" : file.type || "application/octet-stream", continut: Buffer.from(file.data) });
+        const d = await EI.inDrive(idExtras, { nume: file.filename, mime: extras && extras.banca === "BRD" ? "application/pdf" : extras ? "text/csv" : file.type || "application/octet-stream", continut: Buffer.from(file.data) });
         driveNota = d.inDrive ? "&drive=1" : "&drive=0";
       } catch (e) {
         driveNota = "&drive=0";
@@ -447,7 +455,7 @@ function register(router) {
 
     const lei = (n) => Number(n).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const ro = (d) => String(d || "").split("-").reverse().join(".");
-    const despre = extras ? `&extras=${encodeURIComponent(`Extras BRD ${extras.titular}, ${ro(extras.de)} – ${ro(extras.la)}: ${extras.tranzactii.length} tranzacții, sold final ${lei(extras.sold_final)} ${extras.valuta}, verificat la ban cu totalurile din extras.`)}` : "";
+    const despre = extras ? `&extras=${encodeURIComponent(`Extras ${extras.banca} ${extras.titular}, ${ro(extras.de)} – ${ro(extras.la)}: ${extras.tranzactii.length} tranzacții, sold final ${lei(extras.sold_final)} ${extras.valuta}, verificat la ban cu totalurile din extras.`)}` : "";
     redirect(ctx.res, `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${driveNota}${despre}`);
   });
 
