@@ -17,7 +17,13 @@ const deLamurit = (d, c) => /^473(\.|$)/.test(String(d || "")) || /^473(\.|$)/.t
 const DE_VERIFICAT = '<span class="badge rosu" data-stare-nota="de-verificat">de verificat</span>';
 const LA_RAND = '<span class="badge galben" data-stare-nota="la-rand" title="Așteaptă să fie scrisă în SmartBill Conta; devine «scrisă» doar după ce chiar e scrisă.">la rând pentru Conta</span>';
 const nescrisa = (x) => `<div style="font-size:11px;color:#b3261e" data-nescrisa>nescrisă în Conta${x.mesaj ? ": " + esc(x.mesaj) : ""}</div>`;
+const SUMA_MARE = '<span class="badge rosu" data-stare-nota="de-verificat" data-suma-mare title="Peste 300.000 lei: se verifică de om înainte să plece în Conta.">de verificat — sumă mare</span>';
+const FARA_PRET = '<span class="badge rosu" data-stare-nota="de-verificat" data-fara-pret title="Recepția din producție are un rând fără preț: valoarea notei nu e de crezut și nu pleacă în Conta.">de verificat — recepție fără preț</span>';
+// Recepțiile din producție fără preț, puse aici de pagină la fiecare cerere (NC.receptiiFaraPret).
+let faraPretAcum = new Set();
 function stareaNotei(n, scrise, lucru) {
+  if (!scrise.has(Number(n.id)) && NC.eFaraPret(n, faraPretAcum)) return FARA_PRET;
+  if (Math.abs(Number(n.suma)) > NC.PRAG_MARE && !n.mare_verificata_de && !scrise.has(Number(n.id)) && !deLamurit(n.cont_debit, n.cont_credit)) return SUMA_MARE;
   const l = lucru && lucru.get(Number(n.id));
   if (l && l.stare === "la_rand") return LA_RAND;
   if (l && l.stare === "eroare" && !scrise.has(Number(n.id))) return stareaNotei(n, scrise, null) + nescrisa(l);
@@ -26,6 +32,9 @@ function stareaNotei(n, scrise, lucru) {
   return STARI[n.stare] || esc(n.stare);
 }
 function stareaGrupei(g, scrise, lucru) {
+  const toateScrise = (g.ids || []).length > 0 && g.ids.every((id) => scrise.has(id));
+  if (!toateScrise && ["produse_finite", "inchidere_in_curs"].includes(g.operatiune) && (g.receptii || []).some((id) => faraPretAcum.has(id))) return FARA_PRET;
+  if (Math.abs(g.suma) > NC.PRAG_MARE && !g.mareVerificata && !toateScrise && !deLamurit(g.cont_debit, g.cont_credit)) return SUMA_MARE;
   const inLucru = lucru ? (g.ids || []).map((id) => lucru.get(id)).filter(Boolean) : [];
   if (inLucru.some((x) => x.stare === "la_rand")) return LA_RAND;
   if (inLucru.some((x) => x.stare === "eroare") && !(g.ids || []).every((id) => scrise.has(id))) return stareaGrupei(g, scrise, null) + nescrisa(inLucru.find((x) => x.stare === "eroare"));
@@ -88,13 +97,17 @@ function register(router) {
     const pePaleti = String(q.vedere || "") === "paleti";
     const scrise = await CT.noteScrise().catch(() => new Map());
     const lucru = await CT.noteInLucru().catch(() => new Map());
+    faraPretAcum = await NC.receptiiFaraPret();
     const NCT = await require("../lib/nume-conturi").incarca();
     const note = inOrdine(pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [], (n) => stareaNotei(n, scrise, lucru), (n) => n.data);
-    const stranse = inOrdine(pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare }), (g) => stareaGrupei(g, scrise, lucru), (g) => g.la);
+    faraPretAcum = await NC.receptiiFaraPret();
+    const mariVazute = new Set((await db.prepare("SELECT id FROM note_contabile WHERE mare_verificata_de IS NOT NULL").all().catch(() => [])).map((x) => Number(x.id)));
+    const stranse = inOrdine((pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare })).map((g) => Object.assign(g, { mareVerificata: (g.ids || []).length > 0 && g.ids.every((id) => mariVazute.has(id)) })), (g) => stareaGrupei(g, scrise, lucru), (g) => g.la);
     // Butoanele rândului: „Validează" la ce e propus și în regulă, „Trimite în Conta" la ce e validat și nescris.
     const butoane = (id, ids, html, toateValidate) => {
       const t = treapta(html);
       const forma = (cale, eticheta, atribut) => `<form method="post" action="${BAZA}/${id}/${cale}" class="inline-form"><input type="hidden" name="inapoi" value="${esc(coada + (pePaleti ? "&vedere=paleti" : ""))}">${ids ? `<input type="hidden" name="ids" value="${ids.join(",")}">` : ""}<button class="btn small" type="submit" ${atribut}>${eticheta}</button></form>`;
+      if (html.includes("data-suma-mare")) return forma("valideaza", "Am verificat, validează", `data-valideaza-mare="${id}" name="mare" value="1"`);
       if (t === 1) return forma("valideaza", "Validează", `data-valideaza-rand="${id}"`);
       if (t === 2 && toateValidate) return forma("trimite", "Trimite în Conta", `data-trimite-rand="${id}"`);
       return "";
@@ -277,6 +290,8 @@ function register(router) {
                  <span class="mic">În Conta pleacă totalul lunii pe operațiune, produs și pereche de conturi — o singură notă pentru toți paleții, nu câte una pe palet sau pe zi.</span></p>
                <ul class="mic" style="margin:0 0 8px 18px">
                  <li${s.fara_valoare ? ' style="color:#b3261e"' : ""}>${s.fara_valoare || 0} fără valoare — rămân de rezolvat (paleți fără preț, cost necalculat); nu se trimit până n-au valoare</li>
+                 ${s.suma_mare ? `<li style="color:#b3261e" data-sarite-mari>${s.suma_mare} cu sumă peste 300.000 lei — rămân la verificat până le validează un om, una câte una</li>` : ""}
+                 ${s.fara_pret ? `<li style="color:#b3261e" data-sarite-fara-pret>${s.fara_pret} de produse finite pe recepții din producție fără preț — nu se trimit până nu are recepția preț</li>` : ""}
                  <li${s.de_lamurit ? ' style="color:#b3261e"' : ""}>${s.de_lamurit || 0} cu un cont „de lămurit” (473) — rămân de rezolvat; pleacă după ce li se pune contul</li>
                  <li>${s.trimise_neschimbate || 0} trimise deja și neschimbate — se ignoră</li>
                  <li>Facturile emise și cele de la furnizori pleacă și ele de aici, fiecare cu nota ei: nu se mai urcă în Conta din SmartBill Facturare, ca să nu ajungă de două ori.</li>${s.operatiune_nebifata ? `
@@ -625,7 +640,14 @@ function register(router) {
     const r = await db
       .prepare(`UPDATE note_contabile SET stare = 'validata', modificat_de = ?, modificat_la = ? WHERE id IN (${ids.join(",")}) AND stare <> 'validata' AND ABS(suma) >= 0.005 AND cont_debit NOT LIKE '473%' AND cont_credit NOT LIKE '473%' AND TRIM(cont_debit) <> '' AND TRIM(cont_credit) <> ''`)
       .run(ctx.user.nume || null, new Date().toISOString().slice(0, 19).replace("T", " "));
-    const cate = r.changes || 0;
+    let cate = r.changes || 0;
+    // „Am verificat, validează" pe o sumă mare: ține minte cine a verificat fiecare notă (și pe cele deja validate la grămadă).
+    if (String(b.mare || "") === "1") {
+      const m = await db
+        .prepare(`UPDATE note_contabile SET mare_verificata_de = ? WHERE id IN (${ids.join(",")}) AND stare = 'validata' AND mare_verificata_de IS NULL`)
+        .run(ctx.user.nume || "om");
+      cate = Math.max(cate, m.changes || 0);
+    }
     redirect(ctx.res, `${BAZA}?${inapoiBun(b.inapoi)}&${cate ? "ok" : "eroare"}=${encodeURIComponent(cate ? `${cate === 1 ? "Nota a fost validată" : cate + " note au fost validate"}. De aici se poate trimite în Conta.` : "Nota nu se poate valida așa: n-are valoare sau are un cont de lămurit. Deschide „Modifică”, pune conturile și apasă „Salvează și validează”.")}`);
   });
   router.post(BAZA + "/:id/trimite", async (ctx) => {
@@ -646,6 +668,8 @@ function register(router) {
     const inapoi = inapoiBun(b.inapoi);
     const r = await NC.modifica(ctx.params.id, b, ctx.user);
     if (!r.ok) return redirect(ctx.res, `${BAZA}/${parseInt(ctx.params.id, 10) || 0}?${inapoi}&eroare=${encodeURIComponent(r.eroare)}`);
+    // „Salvează și validează" din pagina notei e verificarea omului și pentru o sumă mare.
+    if (b.valideaza === "1") await db.prepare("UPDATE note_contabile SET mare_verificata_de = ? WHERE id = ? AND stare = 'validata'").run(ctx.user.nume || "om", parseInt(ctx.params.id, 10) || 0).catch(() => null);
     const despreSchimbare = r.schimbata ? ` Nota s-a schimbat: ${r.schimbata}.` : "";
     const despreFactura = despreSchimbare + (r.factura ? ` Legată de factura ${r.factura.document}: rămas de asociat ${money(r.factura.rest)}${r.depasit ? " — ATENȚIE, notele legate depășesc valoarea facturii cu " + money(r.depasit) : ""}.` : "");
     redirect(ctx.res, `${BAZA}?${inapoi}&ok=${encodeURIComponent((b.valideaza === "1" ? "Nota a fost validată." : "Nota a fost modificată.") + despreFactura)}`);
