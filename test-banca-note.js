@@ -173,6 +173,10 @@ function curata() {
   if (process.env.DBG) { const i = r.corp.indexOf(`data-genereaza-nota="${T.card}"`); console.log("DBG", i, r.corp.includes("data-nota-propusa"), JSON.stringify(rand(T.com).slice(0, 1100)), /\/banca\/\d+\/ignora/.test(r.corp)); }
   bine("la tranzacția nepotrivită apare «Generează nota contabilă», nu «Ignoră», și conturile propuse", r.cod === 200 && rand(T.card).includes("Generează nota contabilă") && !/\/banca\/\d+\/ignora/.test(r.corp) && /627<\/span> = <span[^>]*>5121\.BRD/.test(rand(T.com)), r.cod);
   bine("în listă propunerea folosește partenerul din extras (clientul recunoscut după CUI își are analiticul)", /5121\.BRD<\/span> = <span[^>]*>4111\.00044/.test(rand(T.inc)), rand(T.inc).slice(-400));
+  {
+    const NCT = await require("./lib/nume-conturi").incarca();
+    egal("lângă codul analiticului stă numele scurt al partenerului din planul firmei; la conturile de bancă și la sintetice, nimic", [NCT.scurt("4111.00044", F), NCT.scurt("401.00888", F), NCT.scurt("627", F), NCT.scurt("4111.00044", null), NCT.html("4111.00044", F).includes("data-cont-nume")], ["BN CLIENT", "BN FURNIZOR", "", "", true]);
+  }
   bine("meniul Financiar e pe pagină, cu Bancă imediat după Note contabile", /Note contabile<\/a>\s*<a[^>]*href="\/banca"/.test(r.corp), "");
   const ist = r.corp.slice(r.corp.indexOf("data-extrase-istoric"));
   bine("istoricul spune câte tranzacții n-au notă pe cont și de când", ist.includes("data-note-ramase") && ist.includes("6 din 6") && ist.includes("05.04.2031"), "");

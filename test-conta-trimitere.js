@@ -264,6 +264,15 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   u = await CT.nuMaiEInConta(N4, FIN);
   egal("nota ștearsă din Conta nu mai apare ca scrisă și se poate trimite din nou", [u.ok, (await CT.noteScrise()).has(N4), (await CT.trimiteUna(N4, FIN)).ok], [true, false, true]);
 
+  console.log("\n── Modificarea unei grupe strânse pe produs ────────────────");
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: `${LUNA}-01`, la: `${LUNA}-31` } });
+  bine("rândul cu mai multe mișcări are „Modifică”, nu doar „paleții”", new RegExp(`data-modifica-grup="\\d+"`).test(r.corp), "");
+  r = await cer("get", `/financiar/note-contabile/${A1}`, FIN, { query: { grup: `${A1}.${A2}.${A3}` } });
+  bine("pagina spune că se modifică toată grupa", r.cod === 200 && r.corp.includes("data-modificare-de-grup") && r.corp.includes("3 mișcări"), r.cod);
+  const inainte = q(`SELECT id, suma FROM note_contabile WHERE id IN (${A1}, ${A2}, ${A3}) ORDER BY id`).map((x) => Number(x.suma));
+  r = await cer("post", `/financiar/note-contabile/${A1}`, FIN, { body: { cont_debit: "331.01", cont_credit: "711.01", suma: String(inainte[0]), grup: `${A1}.${A2}.${A3}.${N4}`, valideaza: "1" } });
+  egal("conturile trec pe toate mișcările produsului, sumele rămân ale lor, iar o notă străină strecurată în listă nu e atinsă", [/ok=/.test(unde(r)), q(`SELECT cont_debit, cont_credit, stare FROM note_contabile WHERE id IN (${A1}, ${A2}, ${A3}) ORDER BY id`).map((x) => [x.cont_debit, x.cont_credit, x.stare]), q(`SELECT suma FROM note_contabile WHERE id IN (${A1}, ${A2}, ${A3}) ORDER BY id`).map((x) => Number(x.suma)), unul(`SELECT cont_debit FROM note_contabile WHERE id = ${N4}`) !== "331.01"], [true, [["331.01", "711.01", "validata"], ["331.01", "711.01", "validata"], ["331.01", "711.01", "validata"]], inainte, true]);
+
   console.log("\n── Sumele peste 300.000 lei stau la verificat ──────────────");
   await CT.opreste((await CT.ultimulLot(F, LUNA)).lot, "test", FIN).catch(() => null);
   q(`UPDATE note_contabile SET suma = 450000, stare = 'validata', mare_verificata_de = NULL WHERE id = ${N4}`);
