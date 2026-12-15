@@ -1,5 +1,5 @@
 "use strict";
-// Facturarea perioadei Sameday: raport de consum, email cu raportul, factură ciornă care se poate modifica (Vali, 15.12.2026).
+// Facturarea perioadei Sameday: raport de consum, email cu raportul, factură ciornă din raport, care se poate modifica (Vali, 15.12.2026).
 const path = require("path");
 const fs = require("fs");
 const Module = require("module");
@@ -195,7 +195,7 @@ function puneZi(data, linii, cuComanda) {
 
   console.log("\nPagina perioadei și Excelul:");
   let rp = await cer("get", C0 + "/facturare", GABI, { query: { de_la: "2098-06-01" } });
-  bine("raportul se vede, cu total și ziua fără comandă", rp.cod === 200 && /data-total-raport>\s*260,00/.test(rp.corp) && rp.corp.includes("Zile fără comandă") && rp.corp.includes("04.06.2098") && rp.corp.includes("data-genereaza-factura"), rp.cod);
+  bine("raportul se vede, cu total și ziua fără comandă", rp.cod === 200 && /data-total-raport>\s*260,00/.test(rp.corp) && rp.corp.includes("Zile fără comanda zilei") && rp.corp.includes("04.06.2098") && rp.corp.includes("data-genereaza-factura"), rp.cod);
   rp = await cer("get", C0 + "/facturare", GABI, { query: { de_la: "2026-11-16" } });
   bine("perioadă veche: trimis înapoi la raport", rp.cod === 302 && unde(rp).startsWith(C0 + "?mesaj="), unde(rp));
   rp = await cer("get", C0 + "/facturare", FARA, { query: { de_la: "2098-06-01" } });
@@ -245,12 +245,13 @@ function puneZi(data, linii, cuComanda) {
   const fid = Number(unul("SELECT id FROM facturi WHERE partener_id = ?", [PART]));
   bine("se face și duce la ea", rp.cod === 302 && unde(rp).startsWith(`/facturi/${fid}?mesaj=`), unde(rp));
   const f = q("SELECT * FROM facturi WHERE id = ?", [fid])[0];
-  egal("e ciornă, pe client, cu perioada în observații", [f.status, Number(f.partener_id), f.observatii, f.numar], ["ciorna", PART, "Consumabile livrate în perioada 02.06.2098 – 03.06.2098", null]);
+  egal("e ciornă, pe client, cu perioada în observații", [f.status, Number(f.partener_id), f.observatii, f.numar], ["ciorna", PART, "Consumabile livrate în perioada 01.06.2098 – 04.06.2098", null]);
   const linii = () => q("SELECT produs_id, denumire, cantitate, pret_unitar, cota_tva, cantitate_comenzi, comanda_linie_id FROM facturi_linii WHERE factura_id = ? ORDER BY produs_id, pret_unitar", [fid]);
-  egal("un rând pe produs și preț, cu cantitățile adunate", linii().map((l) => [Number(l.produs_id), Number(l.cantitate), Number(l.pret_unitar), Number(l.cota_tva), Number(l.cantitate_comenzi)]), [[P1, 1500, 0.1, 21, 1500], [P2, 10, 3, 21, 10], [P2, 20, 3.5, 21, 20]]);
+  egal("toate produsele din raport, și ziua fără comandă: un rând pe produs și preț (din comenzi vin 1500 din 1600)", linii().map((l) => [Number(l.produs_id), Number(l.cantitate), Number(l.pret_unitar), Number(l.cota_tva), Number(l.cantitate_comenzi)]), [[P1, 1600, 0.1, 21, 1500], [P2, 10, 3, 21, 10], [P2, 20, 3.5, 21, 20]]);
+  egal("factura e cât raportul și știe din ce raport vine", [Number(unul("SELECT SUM(cantitate * pret_unitar) FROM facturi_linii WHERE factura_id = ?", [fid])), unul("SELECT din_raport_consum FROM facturi WHERE id = ?", [fid])], [260, "2098-06-01"]);
   egal("ambele comenzi sunt pe factură și facturate", q("SELECT id, factura_id, status FROM comenzi WHERE partener_id = ? ORDER BY id", [PART]).map((c) => [Number(c.id), Number(c.factura_id), c.status]), [[c1, fid, "livrata"], [c2, fid, "livrata"]]);
   egal("legătura cu comenzile", q("SELECT comanda_id FROM facturi_comenzi WHERE factura_id = ? ORDER BY comanda_id", [fid]).map((x) => Number(x.comanda_id)), [c1, c2]);
-  bine("mesajul spune ce a intrat", /2 comenzi zilnice/.test(decodeURIComponent(unde(rp))) && /250,00 lei/.test(decodeURIComponent(unde(rp))), decodeURIComponent(unde(rp)));
+  bine("mesajul spune ce a intrat", /2 comenzi zilnice/.test(decodeURIComponent(unde(rp))) && /260,00 lei fără TVA, cât raportul/.test(decodeURIComponent(unde(rp))), decodeURIComponent(unde(rp)));
   egal("perioada ține minte factura", Number(unul("SELECT factura_id FROM facturare_perioade WHERE de_la = '2098-06-01'")), fid);
   pg = (await cer("get", C0, GABI, { query: { luna: "2098-06" } })).corp;
   bine("rândul din raport duce la factură și nu mai cere alta", pg.includes(`href="/facturi/${fid}"`) && !pg.includes("data-spre-factura"));
@@ -260,9 +261,9 @@ function puneZi(data, linii, cuComanda) {
   bine("pagina facturii are „Modifică liniile ciornei”", pf.includes("data-modifica-linii") && pf.includes(`action="/facturi/${fid}/linii"`), pf.length);
   const ids = q("SELECT id, produs_id, pret_unitar FROM facturi_linii WHERE factura_id = ? ORDER BY produs_id, pret_unitar", [fid]).map((l) => Number(l.id));
   rp = await cer("post", `/facturi/${fid}/linii`, FARA, { body: { ["cant_" + ids[0]]: "1" } });
-  egal("altcineva nu poate", Number(unul("SELECT cantitate FROM facturi_linii WHERE id = ?", [ids[0]])), 1500);
+  egal("altcineva nu poate", Number(unul("SELECT cantitate FROM facturi_linii WHERE id = ?", [ids[0]])), 1600);
   rp = await cer("post", `/facturi/${fid}/linii`, GABI, { body: { ["cant_" + ids[0]]: "abc" } });
-  bine("cantitate greșită: nimic salvat", /nu e un num/.test(decodeURIComponent(unde(rp))) && Number(unul("SELECT cantitate FROM facturi_linii WHERE id = ?", [ids[0]])) === 1500, unde(rp));
+  bine("cantitate greșită: nimic salvat", /nu e un num/.test(decodeURIComponent(unde(rp))) && Number(unul("SELECT cantitate FROM facturi_linii WHERE id = ?", [ids[0]])) === 1600, unde(rp));
   rp = await cer("post", `/facturi/${fid}/linii`, GABI, { body: { ["cant_" + ids[0]]: "1450", ["pret_" + ids[0]]: "0,11", ["cant_" + ids[1]]: "0", nou_den: "Transport", nou_cant: "1", nou_pret: "50", nou_tva: "21" } });
   egal("cantitate și preț schimbate, rând scos, rând nou", linii().map((l) => [l.produs_id ? Number(l.produs_id) : null, l.denumire, Number(l.cantitate), Number(l.pret_unitar), Number(l.cantitate_comenzi)]).sort((a, b) => a[2] - b[2]), [[null, "Transport", 1, 50, 0], [P2, "TSTFP Cutie medie", 20, 3.5, 20], [P1, "TSTFP Plic C5", 1450, 0.11, 1500]]);
   egal("rândul scos a dat înapoi comenzii cele 10 cutii", Number(unul("SELECT COALESCE(cantitate_livrata, 0) FROM comenzi_linii WHERE comanda_id = ? AND produs_id = ?", [c1, P2])), 0);
@@ -272,14 +273,28 @@ function puneZi(data, linii, cuComanda) {
   rp = await cer("post", C0 + "/facturare/factura", GABI, { body: { de_la: "2098-06-01" } });
   const fid2 = Number(unul("SELECT id FROM facturi WHERE partener_id = ?", [PART]));
   egal("o singură factură, alta decât prima", [Number(unul("SELECT COUNT(*) FROM facturi WHERE partener_id = ?", [PART])), fid2 !== fid], [1, true]);
-  egal("din nou cu tot ce e pe comenzi", q("SELECT produs_id, cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ? ORDER BY produs_id, pret_unitar", [fid2]).map((l) => [Number(l.produs_id), Number(l.cantitate), Number(l.pret_unitar)]), [[P1, 1500, 0.1], [P2, 10, 3], [P2, 20, 3.5]]);
+  egal("din nou cu tot raportul", q("SELECT produs_id, cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ? ORDER BY produs_id, pret_unitar", [fid2]).map((l) => [Number(l.produs_id), Number(l.cantitate), Number(l.pret_unitar)]), [[P1, 1600, 0.1], [P2, 10, 3], [P2, 20, 3.5]]);
   egal("comenzile nu s-au dublat la facturat", q("SELECT cantitate, COALESCE(cantitate_livrata, 0) AS f FROM comenzi_linii WHERE comanda_id IN (?, ?) ORDER BY id", [c1, c2]).map((l) => Number(l.cantitate) === Number(l.f)), [true, true, true, true]);
   // Factura emisă nu se mai reface; fără comenzi rămase, se spune.
   ex(`UPDATE facturi SET status = 'emisa', numar = 990001 WHERE id = ${fid2}`);
   rp = await cer("post", C0 + "/facturare/factura", GABI, { body: { de_la: "2098-06-01" } });
-  bine("după emitere nu se mai face alta fără comenzi noi", unde(rp).startsWith(C0 + "/facturare?de_la=2098-06-01&mesaj=") && /deja pe factura/.test(decodeURIComponent(unde(rp))) && Number(unul("SELECT COUNT(*) FROM facturi WHERE partener_id = ?", [PART])) === 1, decodeURIComponent(unde(rp)));
+  bine("după emitere, cu tot raportul facturat, nu se mai face alta", unde(rp).startsWith(C0 + "/facturare?de_la=2098-06-01&mesaj=") && /e deja facturat/.test(decodeURIComponent(unde(rp))) && Number(unul("SELECT COUNT(*) FROM facturi WHERE partener_id = ?", [PART])) === 1, decodeURIComponent(unde(rp)));
+  // Prima factură a ieșit doar cu o parte (cum a fost CSHM3533): restul din raport se facturează separat.
+  ex(`UPDATE facturi_linii SET cantitate = 600 WHERE factura_id = ${fid2} AND produs_id = ${P1}`);
+  ex(`DELETE FROM facturi_linii WHERE factura_id = ${fid2} AND produs_id = ${P2} AND pret_unitar = 3.5`);
+  puneZi("2098-06-05", [["TSTFP2", 5, 3.5]], false);
+  const rest = await FP.restDeFacturat("2098-06-01", "2098-06-15");
+  egal("restul: raportul minus ce e pe factura emisă, pe produs și preț", [rest.linii.map((l) => [l.produs_id, l.cantitate, l.pret, l.valoare]), rest.total, rest.facturat], [[[P1, 1000, 0.1, 100], [P2, 25, 3.5, 87.5]], 187.5, 90]);
+  rp = await cer("get", C0 + "/facturare", GABI, { query: { de_la: "2098-06-01" } });
+  bine("pagina spune cât s-a facturat și are butonul pentru rest", rp.corp.includes("data-factura-rest") && /187,50 lei/.test(rp.corp) && /s-au facturat 90,00 lei/.test(rp.corp), rp.cod);
+  rp = await cer("post", C0 + "/facturare/factura", GABI, { body: { de_la: "2098-06-01" } });
+  const fid3 = Number(unul("SELECT MAX(id) FROM facturi WHERE partener_id = ?", [PART]));
+  egal("factura pentru rest: doar diferența, ciornă, cu trimitere la prima", [fid3 !== fid2, unul("SELECT status FROM facturi WHERE id = ?", [fid3]), q("SELECT produs_id, cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ? ORDER BY produs_id", [fid3]).map((l) => [Number(l.produs_id), Number(l.cantitate), Number(l.pret_unitar)]), /diferența față de factura FCT-990001/.test(unul("SELECT observatii FROM facturi WHERE id = ?", [fid3]))], [true, "ciorna", [[P1, 1000, 0.1], [P2, 25, 3.5]], true]);
+  egal("după ea nu mai rămâne nimic de facturat", (await FP.restDeFacturat("2098-06-01", "2098-06-15")).total, 0);
+  // Validarea facturii din raport nu cere ieșirea din depozit pe comenzile zilnice.
+  bine("factura din raport poartă perioada ei", unul("SELECT din_raport_consum FROM facturi WHERE id = ?", [fid3]) === "2098-06-01");
   rp = await cer("post", `/facturi/${fid2}/linii`, ADMIN, { body: { nou_den: "X", nou_cant: "1", nou_pret: "1" } });
-  egal("factura emisă nu se mai modifică", Number(unul("SELECT COUNT(*) FROM facturi_linii WHERE factura_id = ?", [fid2])), 3);
+  egal("factura emisă nu se mai modifică", Number(unul("SELECT COUNT(*) FROM facturi_linii WHERE factura_id = ?", [fid2])), 2);
 
   CZ.__test.azi = null;
   FP.__mail = null;
