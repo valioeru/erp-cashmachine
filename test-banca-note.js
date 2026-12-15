@@ -167,6 +167,7 @@ function curata() {
   const rand = (id) => { const i = r.corp.indexOf(`data-genereaza-nota="${id}"`); return i < 0 ? "" : r.corp.slice(Math.max(0, i - 900), i + 200); };
   if (process.env.DBG) { const i = r.corp.indexOf(`data-genereaza-nota="${T.card}"`); console.log("DBG", i, r.corp.includes("data-nota-propusa"), JSON.stringify(rand(T.com).slice(0, 1100)), /\/banca\/\d+\/ignora/.test(r.corp)); }
   bine("la tranzacția nepotrivită apare «Generează nota contabilă», nu «Ignoră», și conturile propuse", r.cod === 200 && rand(T.card).includes("Generează nota contabilă") && !/\/banca\/\d+\/ignora/.test(r.corp) && /627<\/span> = <span[^>]*>5121\.BRD/.test(rand(T.com)), r.cod);
+  bine("în listă propunerea folosește partenerul din extras (clientul recunoscut după CUI își are analiticul)", /5121\.BRD<\/span> = <span[^>]*>4111\.00044/.test(rand(T.inc)), rand(T.inc).slice(-400));
   bine("meniul Financiar e pe pagină, cu Bancă imediat după Note contabile", /Note contabile<\/a>\s*<a[^>]*href="\/banca"/.test(r.corp), "");
   const ist = r.corp.slice(r.corp.indexOf("data-extrase-istoric"));
   bine("istoricul spune câte tranzacții n-au notă pe cont și de când", ist.includes("data-note-ramase") && ist.includes("6 din 6") && ist.includes("05.04.2031"), "");
