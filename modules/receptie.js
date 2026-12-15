@@ -1204,6 +1204,9 @@ async function finalizeaza(id, user) {
   await db
     .prepare("UPDATE receptii SET stare = 'finalizata', primita_de = COALESCE(primita_de, ?), finalizata_la = ? WHERE id = ?")
     .run(user.nume, acum(), id);
+  // Recepția din producție își ia costul pe rând: cel real al comenzii de
+  // producție sau cel din rețetă (lib/receptie-cost-productie.js; Vali, 15.12.2026).
+  if (r.sursa === "productie") await require("../lib/receptie-cost-productie").completeaza(id).catch((e) => console.error("[receptie] costul din producție:", e.message));
 
   let scrise = 0;
   const spreFulfillment = R.esteRetur(r.sursa) && String(r.destinatie_stoc || "") === "fulfillment";

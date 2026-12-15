@@ -93,6 +93,8 @@ function register(router) {
     if (!invatare.potriviri && !invatare.ruleaza && (await SC.stare().catch(() => ({}))).conectat) { SC.invataInFundal(3); invatare = await SC.stareInvatare().catch(() => invatare); }
     // Propunerile se aduc la zi la fiecare deschidere; ce a modificat omul rămâne neatins.
     await require("../lib/pret-completare").dacaETimpul(6);
+    // Recepțiile din producție rămase fără preț pe rând își iau costul real sau pe cel din rețetă.
+    await require("../lib/receptie-cost-productie").completeazaToate().catch((e) => console.error("[note-contabile] costul recepțiilor din producție:", e.message));
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
     const f = await FF.citeste(q, null, { implicit: "luna", faraCumulat: true });
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
@@ -458,7 +460,7 @@ function register(router) {
     if (n.sursa_tip === "receptie") {
       const r = await db.prepare("SELECT r.*, p.nume AS partener, p.cui FROM receptii r LEFT JOIN parteneri p ON p.id = r.partener_id WHERE r.id = ?").get(Number(n.sursa_id)).catch(() => null);
       if (r) {
-        const linii = await db.prepare("SELECT l.produs_id, COALESCE(NULLIF(TRIM(l.produs_text), ''), pr.denumire) AS produs, l.cantitate_primita, l.cantitate_asteptata, l.um, l.pret_unitar FROM receptii_linii l LEFT JOIN produse pr ON pr.id = l.produs_id WHERE l.receptie_id = ? ORDER BY l.id LIMIT 60").all(r.id).catch(() => []);
+        const linii = await db.prepare("SELECT l.produs_id, COALESCE(NULLIF(TRIM(l.produs_text), ''), pr.denumire) AS produs, l.cantitate_primita, l.cantitate_asteptata, l.um, l.pret_unitar, l.pret_nota FROM receptii_linii l LEFT JOIN produse pr ON pr.id = l.produs_id WHERE l.receptie_id = ? ORDER BY l.id LIMIT 60").all(r.id).catch(() => []);
         // Recepția fără rânduri (marfa intrată direct pe paleți): arătăm paleții ei, strânși pe produs și preț.
         if (!linii.length)
           for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate_primita, c.um, c.pret_unitar FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1, c.um, c.pret_unitar ORDER BY 1 LIMIT 60").all(r.id).catch(() => []))
@@ -486,7 +488,7 @@ function register(router) {
         const total = linii.reduce((t, l) => t + cant(l) * (Number(l.pret_unitar) || 0), 0);
         corp += `<h3 style="margin:${corp ? "14px" : "0"} 0 6px">Recepția ${esc(r.numar || "#" + r.id)}</h3>
           <div class="detail-grid" data-doc-receptie>${rand("Furnizor", esc(r.partener || "—") + (r.cui ? ` · CUI ${esc(r.cui)}` : ""))}${rand("Data", dataRo(String(r.data || r.finalizata_la || r.creata_la || "").slice(0, 10)))}${rand("Documentul furnizorului", esc(r.document_extern || "—"))}${rand("Valoare recepție", `<strong>${money(total)}</strong>`)}</div>
-          ${tabel(["Ce a intrat", "Cant.", "UM", "Preț", "Valoare"], linii.map((l) => [esc(l.produs || ""), cant(l).toLocaleString("ro-RO"), esc(l.um || ""), l.pret_unitar != null ? money(l.pret_unitar) + (l.dinPaleti ? `<div data-pret-din-paleti style="font-size:11px;color:var(--text-muted)">${esc(l.dinPaleti)}; pe rândul recepției nu e scris preț</div>` : "") : '<span class="badge rosu">fără preț</span>', money(cant(l) * (Number(l.pret_unitar) || 0))]))}`;
+          ${tabel(["Ce a intrat", "Cant.", "UM", "Preț", "Valoare"], linii.map((l) => [esc(l.produs || ""), cant(l).toLocaleString("ro-RO"), esc(l.um || ""), l.pret_unitar != null ? money(l.pret_unitar) + (!l.dinPaleti && String(l.pret_nota || "").startsWith("calculat:") ? `<div data-pret-calculat style="font-size:11px;color:var(--text-muted)">${esc(l.pret_nota)}</div>` : "") + (l.dinPaleti ? `<div data-pret-din-paleti style="font-size:11px;color:var(--text-muted)">${esc(l.dinPaleti)}; pe rândul recepției nu e scris preț</div>` : "") : '<span class="badge rosu">fără preț</span>', money(cant(l) * (Number(l.pret_unitar) || 0))]))}`;
       }
     }
     if (n.sursa_tip === "banca") {
