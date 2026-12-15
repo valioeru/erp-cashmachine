@@ -1,5 +1,5 @@
 "use strict";
-// Pretul de intrare al produsului: stoc, apoi comanda la furnizor, apoi ultima intrare
+// Pretul de intrare al produsului: stoc, apoi comanda la furnizor, apoi ultima intrare, apoi fisa
 const path = require("path");
 const fs = require("fs");
 const Module = require("module");
@@ -129,7 +129,20 @@ function palet(cod, prod, cant, p, iesit) {
   console.log("\nPrețul de intrare al produsului:");
   await COST.recalculeazaIntrari();
   egal("fără stoc și fără intrări, dar comandat: prețul comenzii, în lei la cursul ei", pret(PA), [10, "comanda la furnizor TSTPC-CF-1, 01.04.2098 (marfa nu e pe stoc)"]);
-  egal("ciorna nu e încă o comandă: produsul rămâne fără preț", pret(PB), [null, null]);
+  egal("și comanda ciornă dă prețul, cu mențiunea că e ciornă", pret(PB), [0.9, "comanda la furnizor TSTPC-CF-2, 02.04.2098, ciornă (marfa nu e pe stoc)"]);
+  // Comanda plecată are întâietate față de ciornă, chiar dacă ciorna e mai nouă.
+  ex(`INSERT INTO comenzi_furnizor_linii (comanda_id, produs_id, denumire, cantitate, um, pret_unitar, cantitate_primita) VALUES (${CF2}, ${PA}, 'TSTPC Jumbo', 10, 'kg', 99, 0)`);
+  await COST.recalculeazaIntrari();
+  egal("comanda trimisă bate ciorna", pret(PA)[0], 10);
+  ex(`DELETE FROM comenzi_furnizor_linii WHERE comanda_id = ${CF2} AND produs_id = ${PA}`);
+  // Fără stoc, comandă sau intrare: prețul de achiziție de pe fișă.
+  ex(`UPDATE comenzi_furnizor_linii SET cantitate_primita = cantitate WHERE comanda_id = ${CF2}`);
+  ex(`UPDATE produse SET pret_achizitie = 1.1 WHERE id = ${PB}`);
+  await COST.recalculeazaIntrari();
+  egal("nimic altceva: prețul de achiziție de pe fișa produsului", pret(PB), [1.1, "prețul de achiziție de pe fișa produsului (fără stoc, comandă sau intrare)"]);
+  ex(`UPDATE produse SET pret_achizitie = NULL WHERE id = ${PB}`);
+  ex(`UPDATE comenzi_furnizor_linii SET cantitate_primita = 0 WHERE comanda_id = ${CF2}`);
+  await COST.recalculeazaIntrari();
   palet("TSTPC-1", PA, 400, 7, true);
   await COST.recalculeazaIntrari();
   egal("palet plecat, marfă comandată: tot prețul comenzii", pret(PA)[0], 10);
