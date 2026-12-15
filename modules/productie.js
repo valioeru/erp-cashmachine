@@ -2474,6 +2474,19 @@ function register(router) {
     if (r.lipsa) return redirect(ctx.res, "/productie");
     redirect(ctx.res, `/productie/${id}?${r.ok ? "ok_flux=" + encodeURIComponent("Utilajele etapelor sunt salvate. Alocă fiecare etapă de pe rândul ei.") : "eroare_flux=" + encodeURIComponent(r.eroare)}#flux`);
   });
+  // Toată materia propusă de ERP (ultimul consum + 10%, sau estimare din rețetă), cerută dintr-o apăsare.
+  router.post("/productie/:id/materie-propuse", async (ctx) => {
+    const id = parseInt(ctx.params.id, 10);
+    const cerut = String((ctx.body || {}).inapoi || "");
+    const inapoi = cerut === `/productie/${id}/necesar` ? cerut : `/productie/${id}`;
+    if (!poateAlegeFurnizor(ctx.user)) return redirect(ctx.res, inapoi);
+    const r = await require("../lib/necesar-sugerat").cereTot(id, ctx.user);
+    if (!r.gasita) return redirect(ctx.res, "/productie");
+    const mesaj = r.adaugate
+      ? `${r.adaugate} ${r.adaugate === 1 ? "materie primă cerută" : "materii prime cerute"} din depozit, cu cantitățile propuse. Depozitul le vede la „De dat în producție”.${r.fara.length ? " Fără cantitate au rămas: " + r.fara.join(", ") + "." : ""}`
+      : "";
+    redirect(ctx.res, inapoi + (mesaj ? "?ok_materie=" + encodeURIComponent(mesaj) : r.fara.length ? "?eroare_materie=" + encodeURIComponent("Nimic de cerut automat: ingredientele n-au cantitate propusă. Scrie cât la fiecare și apasă „Cere”.") : ""));
+  });
   router.post("/productie/:id/materie/:cheie/scoate", async (ctx) => {
     const id = parseInt(ctx.params.id, 10);
     const cerut = String((ctx.body || {}).inapoi || "");

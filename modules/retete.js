@@ -47,6 +47,8 @@ async function produseCuReteta() {
     .catch(() => []);
 }
 
+// Câte rânduri de ingrediente are formularul „Rețetă nouă" (Vali, 15.12.2026: produsul și ingredientele pe aceeași pagină).
+const RANDURI_INGREDIENTE = 10;
 const nr = (v) => {
   const n = Number(String(v == null ? "" : v).replace(",", "."));
   return Number.isFinite(n) ? n : 0;
@@ -256,9 +258,11 @@ function register(router) {
       ${ctx.query.eroare ? `<div class="flash flash-rosu" role="alert">${esc(String(ctx.query.eroare))}</div>` : ""}
       <p class="explic" style="max-width:720px">
         Alege produsul pentru care scrii rețeta. Dacă seamănă cu unul care are deja rețetă, pornește de la a aceluia:
-        se copiază toate componentele, iar tu schimbi doar ce diferă. Dacă produsul nu există încă, fă-l întâi din
-        <a href="/produse/nou-cu-cod">Produs nou</a> — acolo poți alege rețeta direct.
+        se copiază toate componentele, iar tu schimbi doar ce diferă. Ingredientele le poți scrie chiar aici, cu cât intră
+        din fiecare într-o unitate de produs (o bucată, un kg — unitatea produsului).
       </p>
+      <p style="max-width:720px" data-produs-inexistent><a class="btn secondary small" href="/produse/nou-cu-cod" target="_blank" rel="noopener">Produsul sau un ingredient nu există? Creează-l întâi în Produse</a>
+        <span class="mic">se deschide alături; după ce îl salvezi, reîncarcă pagina asta și îl găsești în listă.</span></p>
       <form class="form" method="post" action="/productie/retete/noua" style="max-width:720px" data-form-reteta-noua>
         <label class="field"><span>Produsul (cel care se fabrică)</span>
           <input name="produs" list="rn-produse" required autocomplete="off" value="${esc(String(ctx.query.produs || ""))}" placeholder="scrie numele sau codul și alege-l din listă">
@@ -267,7 +271,19 @@ function register(router) {
         <label class="field"><span>Pornește de la rețeta produsului (opțional)</span>
           <input name="din" list="rn-retete" autocomplete="off" value="${esc(String(ctx.query.din || ""))}" placeholder="lasă gol ca să pornești de la zero">
         </label>
-        <div class="form-actions"><button class="btn" type="submit">Deschide rețeta</button></div>
+        <h3 style="margin:14px 0 4px">Ingredientele (materie primă, intermediare, ambalaje)</h3>
+        <p class="mic" style="margin:0 0 8px">Alege fiecare ingredient din listă și scrie cantitatea pe o unitate de produs. Rândurile goale se sar; mai adaugi sau schimbi oricând din pagina rețetei.</p>
+        <div data-ingrediente-reteta>
+        ${Array.from({ length: RANDURI_INGREDIENTE }, (_, i) => i + 1)
+          .map(
+            (i) => `<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+              <input name="ing_${i}" list="rn-produse" autocomplete="off" value="${esc(String(ctx.query["ing_" + i] || ""))}" placeholder="ingredientul ${i}: nume sau cod" style="flex:1 1 380px;min-width:240px" aria-label="Ingredientul ${i}">
+              <input name="cant_${i}" inputmode="decimal" autocomplete="off" value="${esc(String(ctx.query["cant_" + i] || ""))}" placeholder="cât pe unitate" style="width:150px" aria-label="Cantitatea ingredientului ${i}">
+            </div>`
+          )
+          .join("")}
+        </div>
+        <div class="form-actions"><button class="btn" type="submit">Salvează rețeta</button></div>
       </form>
       <datalist id="rn-produse">${produse.map((p) => `<option value="${esc(optiuneProdus(p))}"${p.are ? ' label="are deja rețetă"' : ""}>`).join("")}</datalist>
       <datalist id="rn-retete">${cuReteta.map((p) => `<option value="${esc(optiuneProdus(p))}" label="${Number(p.componente)} componente">`).join("")}</datalist>
@@ -278,19 +294,43 @@ function register(router) {
   router.post("/productie/retete/noua", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const b = ctx.body || {};
-    const inapoi = (m) => redirect(ctx.res, "/productie/retete/noua?" + new URLSearchParams({ eroare: m, produs: String(b.produs || ""), din: String(b.din || "") }).toString());
+    // Ce a scris omul se întoarce în formular la orice eroare: nu se rescrie o rețetă de opt rânduri pentru o greșeală.
+    const scrise = {};
+    for (let i = 1; i <= RANDURI_INGREDIENTE; i++) for (const k of ["ing_" + i, "cant_" + i]) if (String(b[k] || "").trim()) scrise[k] = String(b[k]).trim();
+    const inapoi = (m) => redirect(ctx.res, "/productie/retete/noua?" + new URLSearchParams(Object.assign({ eroare: m, produs: String(b.produs || ""), din: String(b.din || "") }, scrise)).toString());
     const id = idDinAles(b.produs);
     const p = id ? await db.prepare("SELECT id, denumire FROM produse WHERE id = ? AND COALESCE(activ, 1) = 1 AND fuzionat_in IS NULL").get(id) : null;
-    if (!p) return inapoi("Alege produsul din lista care apare când scrii — n-am găsit produsul scris.");
+    if (!p) return inapoi("Alege produsul din lista care apare când scrii — n-am găsit produsul scris. Dacă nu există încă, creează-l întâi în Produse.");
+    // Ingredientele scrise pe pagină: se verifică toate înainte să se scrie vreunul.
+    const ingrediente = [];
+    for (let i = 1; i <= RANDURI_INGREDIENTE; i++) {
+      const ce = String(b["ing_" + i] || "").trim();
+      const cat = nr(b["cant_" + i]);
+      if (!ce && !String(b["cant_" + i] || "").trim()) continue;
+      const cid = idDinAles(ce);
+      const c = cid ? await db.prepare("SELECT id, denumire FROM produse WHERE id = ? AND COALESCE(activ, 1) = 1 AND fuzionat_in IS NULL").get(cid) : null;
+      if (!c) return inapoi(`Ingredientul ${i}: alege-l din lista care apare când scrii. Dacă nu există încă, creează-l întâi în Produse.`);
+      if (Number(c.id) === Number(p.id)) return inapoi(`Ingredientul ${i}: un produs nu poate intra în propria rețetă.`);
+      if (!(cat > 0)) return inapoi(`Ingredientul ${i} („${c.denumire}”): scrie cât intră într-o unitate de produs, un număr mai mare ca zero.`);
+      if (ingrediente.some((x) => x.id === Number(c.id))) return inapoi(`Ingredientul ${i} („${c.denumire}”) e scris de două ori; lasă-l o singură dată, cu toată cantitatea.`);
+      ingrediente.push({ id: Number(c.id), cantitate: cat });
+    }
+    const scrieIngredientele = async () => {
+      for (const x of ingrediente) await RT.pune({ produsId: p.id, componentaId: x.id, cantitate: x.cantitate, sursa: "om", user: ctx.user });
+      if (ingrediente.length) await cost.recalculeazaRetete();
+      return ingrediente.length;
+    };
     if (String(b.din || "").trim()) {
       const din = idDinAles(b.din);
       if (!din) return inapoi("Alege din listă produsul de la care se ia rețeta, sau lasă câmpul gol.");
       const r = await RT.copiaza({ dinId: din, inId: p.id, inlocuieste: false, user: ctx.user });
       if (!r.ok) return inapoi(r.eroare);
       await cost.recalculeazaRetete();
-      return redirect(ctx.res, `/productie/retete/${p.id}?ok=${encodeURIComponent(`Rețeta a pornit de la „${r.dinNume}”: ${r.schimbari} ${r.schimbari === 1 ? "componentă copiată" : "componente copiate"}. Schimbă ce diferă.`)}`);
+      const puse = await scrieIngredientele();
+      return redirect(ctx.res, `/productie/retete/${p.id}?ok=${encodeURIComponent(`Rețeta a pornit de la „${r.dinNume}”: ${r.schimbari} ${r.schimbari === 1 ? "componentă copiată" : "componente copiate"}${puse ? `, plus ${puse} ${puse === 1 ? "ingredient scris" : "ingrediente scrise"} de tine` : ""}. Schimbă ce diferă.`)}`);
     }
-    return redirect(ctx.res, `/productie/retete/${p.id}`);
+    const puse = await scrieIngredientele();
+    return redirect(ctx.res, `/productie/retete/${p.id}${puse ? "?ok=" + encodeURIComponent(`Rețeta e salvată cu ${puse} ${puse === 1 ? "ingredient" : "ingrediente"}. Costul s-a recalculat.`) : ""}`);
   });
 
   // ---- Rețeta unui produs ------------------------------------------------
