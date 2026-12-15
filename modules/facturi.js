@@ -1696,7 +1696,9 @@ function register(router) {
     // Factura poate aduna mai multe comenzi ale clientului (04.12.2026,
     // lib/facturare-comenzi.js): regula se ține pe fiecare.
     const comenzileEi = await require("../lib/facturare-comenzi").comenzileFacturii(factura);
-    if (comenzileEi.length) {
+    if (String(factura.din_raport_consum || "").trim()) {
+      // Factura unei perioade de consum (lib/facturare-perioada.js): se facturează raportul confirmat de client.
+    } else if (comenzileEi.length) {
       const IC = require("../lib/iesit-comanda");
       for (const cid of comenzileEi) {
         const iesit = await IC.stare(cid).catch(() => null);

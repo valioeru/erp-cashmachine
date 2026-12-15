@@ -1905,7 +1905,7 @@ function register(router) {
     let st = await FP.stare(p.deLa);
     if (st) st = await FP.cautaRaspuns(st);
     const f = st ? await FP.facturaPerioadei(st) : null;
-    const deFacturat = await FP.comenziDeFacturat(p.deLa, p.panaLa);
+    const rest = await FP.restDeFacturat(p.deLa, p.panaLa);
     const q = ctx.query || {};
     const per = `${dataRo(r.deLa)} – ${dataRo(r.panaLaReal || r.panaLa)}`;
     const pasi = [
@@ -1926,11 +1926,11 @@ function register(router) {
       }</li>`,
     ];
     const cuGrija = [];
-    if (r.faraComanda.length) cuGrija.push(`Zile fără comandă (nu intră pe factură până nu au comanda zilei): ${r.faraComanda.map((z) => dataRo(z.data)).join(", ")}.`);
-    if (!deFacturat.length && !f) cuGrija.push("Nicio comandă zilnică de facturat în perioada asta.");
+    if (r.faraComanda.length) cuGrija.push(`Zile fără comanda zilei (marfa lor intră pe factură, ca în raport, dar n-au comandă în ERP): ${r.faraComanda.map((z) => dataRo(z.data)).join(", ")}.`);
+    if (rest.facturat > 0.005 && rest.total > 0.005) cuGrija.push(`Din raportul de ${FP.lei(r.total)} lei s-au facturat ${FP.lei(rest.facturat)} lei. Mai sunt de facturat ${FP.lei(rest.total)} lei.`);
     if (st && st.email_la && nr(st.raport_total) && Math.abs(nr(st.raport_total) - r.total) > 0.005) cuGrija.push(`Raportul trimis avea totalul ${FP.lei(st.raport_total)} lei; acum e ${FP.lei(r.total)} lei (s-au urcat sau s-au schimbat zile de atunci). Trimite-l din nou înainte de factură.`);
     const butonFactura =
-      (!f || f.status === "ciorna") && deFacturat.length + (f ? 1 : 0) > 0
+      (!f || f.status === "ciorna") && (rest.total > 0.005 || f)
         ? `<form method="post" action="${CALE}/facturare/factura" class="inline-form" data-genereaza-factura
                onsubmit="return confirm('${
                  f ? "Refac ciorna cu ce e la zi? Modificările făcute de mână pe ea se pierd." : st && st.raspuns_la ? "Generez factura ciornă a perioadei?" : "Nu am văzut încă un răspuns la raport. Generez oricum factura ciornă?"
@@ -1938,10 +1938,10 @@ function register(router) {
              <input type="hidden" name="de_la" value="${p.deLa}">
              <button class="btn${st && st.raspuns_la && !f ? "" : " secondary"}" type="submit">${f ? "Refă ciorna cu ce e la zi" : "Generează factura"}</button>
            </form>`
-        : f && f.status !== "ciorna" && deFacturat.length
-        ? `<form method="post" action="${CALE}/facturare/factura" class="inline-form" data-genereaza-factura onsubmit="return confirm('Fac o factură ciornă pentru cele ${deFacturat.length} comenzi rămase?')">
+        : f && f.status !== "ciorna" && rest.total > 0.005
+        ? `<form method="post" action="${CALE}/facturare/factura" class="inline-form" data-genereaza-factura onsubmit="return confirm('Fac o factură ciornă pentru restul de ${FP.lei(rest.total)} lei din raport?')">
              <input type="hidden" name="de_la" value="${p.deLa}">
-             <button class="btn secondary" type="submit">Factură pentru cele ${deFacturat.length} comenzi rămase</button>
+             <button class="btn" type="submit" data-factura-rest>Factură pentru restul din raport (${FP.lei(rest.total)} lei)</button>
            </form>`
         : "";
     const body = `
@@ -2064,7 +2064,7 @@ function register(router) {
     if (!poateUrca(ctx.user)) return redirect(ctx.res, CALE);
     const p = perioadaCeruta(ctx);
     if (!p) return inapoiLaRaport(ctx);
-    const r = await FP.genereaza({ deLa: p.deLa, panaLa: p.panaLa, user: ctx.user });
+    const r = await FP.genereaza({ deLa: p.deLa, panaLa: p.panaLa, user: ctx.user, partener: await partenerSameday() });
     if (r.ok) {
       console.log(`[comenzi-zi] factura ciornă #${r.facturaId} a perioadei ${p.deLa} făcută de ${ctx.user.nume || "?"}`);
       return redirect(ctx.res, `/facturi/${r.facturaId}?mesaj=${encodeURIComponent(r.mesaj)}`);
