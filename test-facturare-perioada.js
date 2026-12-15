@@ -208,6 +208,11 @@ function puneZi(data, linii, cuComanda) {
   rp = await cer("get", C0 + "/facturare/email", GABI, { query: { de_la: "2098-06-01" } });
   bine("fereastra de email: Salut Dragoș, perioada, totalul, atașamentul", rp.cod === 200 && rp.corp.includes("Salut Dragoș,") && rp.corp.includes("01.06.2098 – 04.06.2098") && rp.corp.includes("260,00 lei") && rp.corp.includes("data-atasament") && rp.corp.includes("în vederea facturării"), rp.cod);
   bine("Dragoș e bifat, celălalt contact nu", /value="dragos@sd-test\.ro" style="width:auto" checked/.test(rp.corp) && /value="maria@sd-test\.ro" style="width:auto">/.test(rp.corp));
+  ex(`INSERT INTO mk_contacte (partener_id, nume, email, activ) VALUES (${PART}, 'No Reply', 'no-reply@facturi-test.ro', 1)`);
+  ex(`UPDATE mk_contacte SET activ = 0 WHERE partener_id = ${PART} AND email = 'dragos@sd-test.ro'`);
+  rp = await cer("get", C0 + "/facturare/email", GABI, { query: { de_la: "2098-06-01" } });
+  bine("fără Dragoș pe fișă: nimic bifat, se spune; adresa no-reply nu se propune", rp.corp.includes("data-fara-dragos") && !/style="width:auto" checked/.test(rp.corp) && !rp.corp.includes("no-reply@facturi-test.ro") && rp.corp.includes("maria@sd-test.ro"));
+  ex(`UPDATE mk_contacte SET activ = 1 WHERE partener_id = ${PART} AND email = 'dragos@sd-test.ro'`);
   let plecat = null;
   FP.__mail = { trimiteDeLa: async (om, m) => { plecat = { om, m }; return { prin: "test", expeditor: "g.fp@test.ro" }; } };
   rp = await cer("post", C0 + "/facturare/email", GABI, { body: { de_la: "2098-06-01", subiect: "S", corp: "C" } });
