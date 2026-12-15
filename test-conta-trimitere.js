@@ -143,7 +143,7 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   egal("același produs, pe toată luna, pe aceleași conturi = O notă cu suma paleților și data ultimei mișcări; alt produs, recepția și notele scrise de mână, separat", dupaSuma(p), [["noua", "2031-03-05", "331", "711", 33, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-09", "6811", "2813", 250, 1], ["noua", "2031-03-06", "331", "711", 320.5, 4], ["noua", "2031-03-07", "301", "408", 900, 1], ["noua", "2031-03-12", "4111.1", "707", 1000, 1]]);
   const gFolie = p.deTrimis.find((g) => g.note === 4);
   egal("nota strânsă spune produsul, câte mișcări are și luna", [gFolie.explicatie, gFolie.document], ["Producție în curs: Ct folie, 4 mișcări în 03.2031", "ERP 03.2031"]);
-  egal("rămân de rezolvat: cea fără valoare și cea cu cont de lămurit (473); factura pleacă și ea", p.sarite, { fara_valoare: 1, de_lamurit: 1, operatiune_nebifata: 0, trimise_neschimbate: 0 });
+  egal("rămân de rezolvat: cea fără valoare și cea cu cont de lămurit (473); factura pleacă și ea", p.sarite, { fara_valoare: 1, de_lamurit: 1, operatiune_nebifata: 0, trimise_neschimbate: 0, suma_mare: 0, fara_pret: 0 });
   const gFact = p.deTrimis.find((g) => g.operatiune === "factura_emisa");
   egal("factura pleacă singură, pe documentul ei, nu strânsă cu altele", [gFact.note, gFact.document, gFact.cheie.split("|")[0]], [1, "CT-F", "nota"]);
   // Factura a fost verificată; restul testului urmărește lotul celorlalte cinci note.
@@ -263,6 +263,35 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   bine("o notă scrisă și neschimbată nu se mai trimite", !u.ok && /deja scrisă/.test(u.eroare), JSON.stringify(u));
   u = await CT.nuMaiEInConta(N4, FIN);
   egal("nota ștearsă din Conta nu mai apare ca scrisă și se poate trimite din nou", [u.ok, (await CT.noteScrise()).has(N4), (await CT.trimiteUna(N4, FIN)).ok], [true, false, true]);
+
+  console.log("\n── Sumele peste 300.000 lei stau la verificat ──────────────");
+  await CT.opreste((await CT.ultimulLot(F, LUNA)).lot, "test", FIN).catch(() => null);
+  q(`UPDATE note_contabile SET suma = 450000, stare = 'validata', mare_verificata_de = NULL WHERE id = ${N4}`);
+  let dm = await CT.deTrimis({ firma: F, luna: LUNA });
+  egal("nota mare, chiar validată, nu e de trimis și e numărată la sume mari", [dm.deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === N4)), dm.sarite.suma_mare], [false, 1]);
+  u = await CT.trimiteUna(N4, FIN);
+  bine("nici „Trimite în Conta” de pe rând n-o ia: spune că trebuie verificată", !u.ok && /300\.000/.test(u.eroare), JSON.stringify(u));
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: `${LUNA}-01`, la: `${LUNA}-31`, vedere: "paleti" } });
+  bine("în listă apare „de verificat — sumă mare”, cu butonul de verificare", r.corp.includes("data-suma-mare") && r.corp.includes(`data-valideaza-mare="${N4}"`), "");
+  r = await cer("post", `/financiar/note-contabile/${N4}/valideaza`, FIN, { body: { mare: "1", inapoi: "firma=" + F } });
+  dm = await CT.deTrimis({ firma: F, luna: LUNA });
+  egal("după „Am verificat, validează” pleacă și ea, iar ERP-ul ține minte cine a verificat", [/ok=/.test(unde(r)), unul(`SELECT mare_verificata_de FROM note_contabile WHERE id = ${N4}`), dm.deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === N4)), dm.sarite.suma_mare], [true, "Ct Stefania", true, 0]);
+
+  console.log("\n── Produsele finite pe o recepție fără preț nu pleacă ──────");
+  const RFP = 98795;
+  q(`DELETE FROM receptii_linii WHERE receptie_id = ${RFP}`); q(`DELETE FROM receptii WHERE id = ${RFP}`);
+  q(`INSERT INTO receptii (id, numar, sursa, stare, data) VALUES (${RFP}, 'CT-REC-FP', 'productie', 'finalizata', '${LUNA}-09')`);
+  q(`INSERT INTO receptii_linii (receptie_id, produs_text, cantitate_asteptata, cantitate_primita, um, pret_unitar, stare) VALUES (${RFP}, 'Ct pungă fără preț', 1000, 1000, 'buc', NULL, 'primita')`);
+  q(`UPDATE note_contabile SET suma = 5000, sursa_tip = 'receptie', sursa_id = ${RFP}, operatiune = 'produse_finite', cont_debit = '345', cont_credit = '711', mare_verificata_de = NULL WHERE id = ${N4}`);
+  dm = await CT.deTrimis({ firma: F, luna: LUNA });
+  egal("nota de produse finite pe recepția fără preț nu e de trimis", [dm.deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === N4)), dm.sarite.fara_pret], [false, 1]);
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: `${LUNA}-01`, la: `${LUNA}-31`, vedere: "paleti" } });
+  bine("…și în listă scrie de ce", r.corp.includes("data-fara-pret"), "");
+  q(`UPDATE receptii_linii SET pret_unitar = 5 WHERE receptie_id = ${RFP}`);
+  dm = await CT.deTrimis({ firma: F, luna: LUNA });
+  egal("cu preț pe recepție, nota pleacă", [dm.deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === N4)), dm.sarite.fara_pret], [true, 0]);
+  q(`UPDATE note_contabile SET sursa_tip = 'manual', sursa_id = 0, operatiune = 'manual' WHERE id = ${N4}`);
+  q(`DELETE FROM receptii_linii WHERE receptie_id = ${RFP}`); q(`DELETE FROM receptii WHERE id = ${RFP}`);
 
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");

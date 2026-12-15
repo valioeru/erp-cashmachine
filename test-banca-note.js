@@ -162,6 +162,9 @@ function curata() {
   p = BN.propune(Object.assign(una(T.pla), { factura_id: FA }), C, await BN.facturaTranzactiei({ factura_id: FA }));
   egal("plata legată de factura furnizorului: analiticul lui = banca, sigură", [p.operatiune, p.debit, p.credit, p.sigur, /BNZ 9/.test(p.explicatie)], ["banca_plata", "401.00888", "5121.BRD", true, true]);
 
+  p = BN.propune(Object.assign(una(T.com), { suma: -300000.01 }), C, null);
+  egal("peste 300.000 lei nimic nu e „sigur”: nici un comision", [p.debit, p.credit, p.sigur], ["627", "5121.BRD", false]);
+
   console.log("\n── Pagina Bancă ────────────────────────────────────────────");
   r = await cer("get", "/banca", FIN, { query: { status: "toate", perioada: "custom", de_la: "2031-04-01", pana_la: "2031-04-30" } });
   const rand = (id) => { const i = r.corp.indexOf(`data-genereaza-nota="${id}"`); return i < 0 ? "" : r.corp.slice(Math.max(0, i - 900), i + 200); };
