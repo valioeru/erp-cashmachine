@@ -302,6 +302,19 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   q(`UPDATE note_contabile SET sursa_tip = 'manual', sursa_id = 0, operatiune = 'manual' WHERE id = ${N4}`);
   q(`DELETE FROM receptii_linii WHERE receptie_id = ${RFP}`); q(`DELETE FROM receptii WHERE id = ${RFP}`);
 
+  // „Trimite în Conta tot ce e validat" (Vali, 15.12.2026): pleacă doar grupele cu toate mișcările validate.
+  console.log("\nDoar ce e validat:");
+  const tot = await CT.deTrimis({ firma: F, luna: LUNA });
+  const dv = await CT.deTrimis({ firma: F, luna: LUNA, doarValidate: true });
+  const stari = (g) => g.randuri.map((x) => x.stare);
+  bine("fiecare grupă știe dacă e toată validată", tot.deTrimis.filter((g) => g.actiune !== "scoate").every((g) => g.toateValidate === stari(g).every((x) => x === "validata")), JSON.stringify(tot.deTrimis.map((g) => [g.toateValidate, stari(g)])));
+  bine("cu doarValidate rămân doar grupele validate, fără scoateri", dv.deTrimis.every((g) => g.actiune !== "scoate" && stari(g).every((x) => x === "validata")), JSON.stringify(dv.deTrimis.map(stari)));
+  egal("numărul lor e al celor validate din trimiterea obișnuită", dv.deTrimis.length, tot.deTrimis.filter((g) => g.toateValidate && g.actiune !== "scoate").length);
+  egal("cele nevalidate sunt numărate ca sărite", dv.sarite.nevalidate, tot.deTrimis.filter((g) => g.actiune !== "scoate" && !g.toateValidate).reduce((t, g) => t + g.note, 0));
+  q(`UPDATE note_contabile SET stare = 'propusa' WHERE firma_id = ${F} AND data LIKE '${LUNA}%'`);
+  const gol = await CT.porneste({ firma: F, luna: LUNA, doarValidate: true, user: { nume: "Test" } });
+  bine("fără nimic validat nu pornește niciun lot", !gol.ok && /validat/.test(gol.eroare), JSON.stringify(gol));
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);
