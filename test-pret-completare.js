@@ -185,7 +185,9 @@ const linia = (id) => { const x = q(`SELECT pret_unitar, pret_sursa FROM ct_pale
   await COST.recalculeazaIntrari();
   const pi = (id) => { const x = q(`SELECT pret_intrare, pret_intrare_sursa FROM produse WHERE id = ${id}`)[0]; return [x.pret_intrare === "" || x.pret_intrare == null ? null : Number(x.pret_intrare), x.pret_intrare_sursa || null]; };
   egal("marfa cu un palet intrat cu preț scris: prețul ei de intrare e cel de pe palet; paletul cu preț estimat nu intră la socoteală", pi(P(2)), [4.5, "media stocului din depozit (1 palet)"]);
-  egal("produsul care are doar prețuri puse din rețetă sau estimate nu are preț de intrare (rețeta nu se hrănește din ea însăși)", [pi(P(1))[0], pi(P(4))[0], pi(P(8))[0]], [null, null, null]);
+  egal("produsul care are doar prețuri puse din rețetă sau estimate nu are preț de intrare (rețeta nu se hrănește din ea însăși)", [pi(P(1))[0], pi(P(8))[0]], [null, null]);
+  // Din 15.12.2026: fără marfă pe stoc, prețul vine din comanda la furnizor în curs (1,2 EUR × 5).
+  egal("produsul fără stoc, dar comandat la furnizor, ia prețul comenzii", pi(P(4)), [6, "comanda la furnizor PCT-C1, 03.01.2031 (marfa nu e pe stoc)"]);
   egal("paletul venit din recepție, cu prețul recepției, e intrare reală", pi(P(3))[0], 6.1);
   const a2b = palet(P(2), 300, "buc", 6.5, "prețul din recepție PCT-R9");
   await COST.recalculeazaIntrari();
