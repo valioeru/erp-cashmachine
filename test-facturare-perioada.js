@@ -1,5 +1,5 @@
 "use strict";
-// Facturarea perioadei Sameday: raport de consum, email cu raportul, factură ciornă din raport, care se poate modifica (Vali, 15.12.2026).
+// Facturarea perioadei Sameday din raportul de consum
 const path = require("path");
 const fs = require("fs");
 const Module = require("module");
@@ -63,7 +63,7 @@ db.prepare = (sql) => ({
 
 const rute = { get: {}, post: {} };
 const router = { get: (p, h) => { if (!rute.get[p]) rute.get[p] = h; }, post: (p, h) => { if (!rute.post[p]) rute.post[p] = h; }, put: () => {}, delete: () => {} };
-for (const m of ["comenzi-zi", "facturi"]) require(path.join(RAD, "modules", m + ".js")).register(router);
+for (const m of ["comenzi-zi","facturi"]) require(path.join(RAD, "modules", m + ".js")).register(router);
 
 function res() {
   const o = { cod: 0, antet: {}, corp: "" };
@@ -285,6 +285,14 @@ function puneZi(data, linii, cuComanda) {
   puneZi("2098-06-05", [["TSTFP2", 5, 3.5]], false);
   const rest = await FP.restDeFacturat("2098-06-01", "2098-06-15");
   egal("restul: raportul minus ce e pe factura emisă, pe produs și preț", [rest.linii.map((l) => [l.produs_id, l.cantitate, l.pret, l.valoare]), rest.total, rest.facturat], [[[P1, 1000, 0.1, 100], [P2, 25, 3.5, 87.5]], 187.5, 90]);
+  // Marfa plecată pe alt cod din depozit (alt produs, același preț) nu se facturează a doua oară.
+  ex(`UPDATE facturi_linii SET produs_id = NULL, denumire = 'Alt cod' WHERE factura_id = ${fid2} AND pret_unitar = 3`);
+  const rest2 = await FP.restDeFacturat("2098-06-01", "2098-06-15");
+  egal("alt cod pe factura veche: se scade după preț", [rest2.total, rest2.nepotrivit], [187.5, 0]);
+  ex(`UPDATE facturi_linii SET pret_unitar = 9 WHERE factura_id = ${fid2} AND denumire = 'Alt cod'`);
+  const rest3 = await FP.restDeFacturat("2098-06-01", "2098-06-15");
+  egal("alt preț decât în raport: rămâne de facturat și se semnalează", [rest3.total, rest3.nepotrivit], [217.5, 90]);
+  ex(`UPDATE facturi_linii SET pret_unitar = 3, produs_id = ${P2}, denumire = 'TSTFP Cutie medie' WHERE factura_id = ${fid2} AND denumire = 'Alt cod'`);
   rp = await cer("get", C0 + "/facturare", GABI, { query: { de_la: "2098-06-01" } });
   bine("pagina spune cât s-a facturat și are butonul pentru rest", rp.corp.includes("data-factura-rest") && /187,50 lei/.test(rp.corp) && /s-au facturat 90,00 lei/.test(rp.corp), rp.cod);
   rp = await cer("post", C0 + "/facturare/factura", GABI, { body: { de_la: "2098-06-01" } });
