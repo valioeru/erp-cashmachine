@@ -284,6 +284,41 @@ function blocPropuneri(propuneri, adresaCu, aleseIds) {
     ${rest.length ? `<div class="sc-mic" style="margin-top:6px">Alte locuri libere potrivite:</div><div>${rest.map((pr) => `<a class="sc-chip${e(pr) ? " activ" : ""}" href="${esc(adresaCu(pr.ids))}" title="${esc(pr.motiv)}">${esc(pr.adresa)}</a>`).join("")}</div>` : ""}`;
 }
 
+// „Aici să te lase și liber să alegi ceva, și după ce alegi verifică să și fie
+// loc, altfel nu lasă să aleagă acel loc" (Vali, 15.12.2026). Lista are toată
+// harta, pe rânduri; locul ocupat sau scos din uz se vede, dar nu se poate
+// alege. Alegerea trece prin aceeași verificare ca scanarea (locScanat), iar
+// la „Efectuează" locul se mai verifică o dată.
+function blocAlegeLiber(locuri, actiune, ascunse, paletId) {
+  if (!locuri.length) return "";
+  const randuri = new Map();
+  for (const l of locuri) {
+    if (!randuri.has(l.rand)) randuri.set(l.rand, []);
+    randuri.get(l.rand).push(l);
+  }
+  const libere = locuri.filter((l) => l.liber).length;
+  const optiune = (l) => {
+    const alMeu = l.ocupat_de && Number(l.ocupat_de) === Number(paletId || 0);
+    const sePoate = l.liber || alMeu;
+    return `<option value="${esc(l.adresa)}"${sePoate ? "" : " disabled"}>${esc(l.adresa)}${l.blocat ? " — scos din uz" : l.ocupat_de && !alMeu ? " — ocupat" : ""}</option>`;
+  };
+  return `
+    <div class="sc-t">Alt loc, la alegere</div>
+    <form method="get" action="${esc(actiune)}" data-alege-liber>
+      ${Object.entries(ascunse || {})
+        .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(String(v == null ? "" : v))}">`)
+        .join("")}
+      <div class="sc-camp">
+        <select name="cod" required aria-label="Alege orice loc de pe hartă" style="flex:1;font-size:17px;padding:12px;border-radius:10px;border:1px solid #c5cbd3;background:#fff">
+          <option value="">Alege orice loc (${libere} libere)</option>
+          ${[...randuri].map(([r, ll]) => `<optgroup label="${esc(r)} — ${ll.filter((l) => l.liber).length} libere">${ll.map(optiune).join("")}</optgroup>`).join("")}
+        </select>
+        <button class="sc-btn" type="submit">Alege</button>
+      </div>
+      <div class="sc-mic">Locurile ocupate nu se pot alege. Locul se verifică din nou când apeși „Efectuează”.</div>
+    </form>`;
+}
+
 function register(router) {
   // ---- Acasă: două butoane -----------------------------------------------------
   router.get(CALE, async (ctx) => {
@@ -432,6 +467,7 @@ function register(router) {
       </form>
       <div class="sc-t">${mutare ? "Unde încape" : "Unde îl pui"}</div>
       ${blocPropuneri(propuneri, (x) => aici({ loc: x.join(",") }), loc)}
+      ${blocAlegeLiber(await SC.toateLocurile(), `${CALE}/intrare/palet/${p.id}`, { sursa: sursa === "toate" ? "" : sursa, lat: mutare || cate === 1 ? "" : cate, loc: loc.join(",") }, p.id)}
       ${
         mutare
           ? ""
@@ -534,6 +570,7 @@ function register(router) {
       </form>
       <div class="sc-t">Unde îl pui</div>
       ${blocPropuneri(propuneri, (x) => aici({ loc: x.join(",") }), loc)}
+      ${blocAlegeLiber(await SC.toateLocurile(), `${CALE}/intrare/rand/${r.cheie}`, Object.assign(stare(), { cant: cantScrisa }))}
       <div class="sc-t">Câte locuri ține paletul</div>
       <div>${[1, 2, 3].map((n) => `<a class="sc-chip${n === cate ? " activ" : ""}" href="${esc(aici({ lat: n === 1 ? "" : n, loc: "" }))}">${n} ${n === 1 ? "loc" : "locuri"}</a>`).join("")}</div>
       ${pretStiut ? "" : PV.script(await PV.bnrAzi(require("./curs").laZiua))}`;
