@@ -641,11 +641,13 @@ function register(router) {
                    </div>`
                 : ""
             }${
-              r.sursa === "furnizor"
-                ? `<div style="margin-top:4px;font-size:12px;white-space:nowrap" data-pret-rand>
+              r.sursa === "furnizor" || r.sursa === "productie"
+                ? `<div style="margin-top:4px;font-size:12px" data-pret-rand>
                      <input form="lin-${l.id}" name="pret_unitar" inputmode="decimal" autocomplete="off" value="${l.pret_unitar == null ? "" : esc(String(l.pret_unitar).replace(".", ","))}"
-                            style="width:92px${Number(l.pret_unitar) > 0 ? "" : ";border-color:var(--danger)"}" placeholder="preț intrare" aria-label="Prețul de intrare, lei fără TVA" title="Prețul de intrare pe unitate, în lei, fără TVA — din comandă sau de pe factură. Fără el recepția nu se finalizează.">
-                     <span class="mic">lei${Number(l.comanda_furnizor_linie_id) > 0 && Number(l.pret_unitar) > 0 ? " · din comandă" : ""}</span>
+                            style="width:92px${Number(l.pret_unitar) > 0 ? "" : ";border-color:var(--danger)"}" placeholder="preț intrare" aria-label="Prețul de intrare, lei fără TVA" title="Prețul de intrare pe unitate, în lei, fără TVA — din comandă, de pe factură sau costul de producție. ERP-ul îl propune când îl știe; fără el recepția nu se finalizează.">
+                     <span class="mic">lei${Number(l.comanda_furnizor_linie_id) > 0 && Number(l.pret_unitar) > 0 ? " · din comandă" : ""}</span>${
+                       String(l.pret_nota || "").startsWith("calculat: ") && Number(l.pret_unitar) > 0 ? `<div class="mic" data-pret-propus>${esc(l.pret_nota)}</div>` : ""
+                     }${String(l.pret_nota || "").startsWith("fără cost: ") && !(Number(l.pret_unitar) > 0) ? `<div class="mic" style="color:var(--danger)" data-fara-cost-motiv>${esc(l.pret_nota)}</div>` : ""}
                    </div>`
                 : ""
             }`,
