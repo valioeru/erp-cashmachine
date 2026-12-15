@@ -164,6 +164,7 @@ function register(router) {
       for (const n of await db.prepare(`SELECT id, sursa_id, cont_debit, cont_credit FROM note_contabile WHERE sursa_tip = 'banca' AND sursa_id IN (${tranzactii.map((t) => Number(t.id)).join(",")})`).all().catch(() => []))
         noteBanca.set(Number(n.sursa_id), n);
     const CB = await BN.context();
+    const NCT = await require("../lib/nume-conturi").incarca();
     // Conturile din extrase pentru care ERP-ul nu știe analiticul de bancă din Conta: omul îl alege o dată.
     const nelamurite = await BN.conturiNelamurite(CB);
     const scurt = (iban) => `${String(iban).slice(0, 8)}…${String(iban).slice(-4)}`;
@@ -188,10 +189,11 @@ function register(router) {
     };
     const celulaNota = (t) => {
       const n = noteBanca.get(Number(t.id));
-      if (n) return `<a href="/financiar/note-contabile/${n.id}" data-nota-banca="${n.id}"><b>${esc(n.cont_debit)}</b> = <b>${esc(n.cont_credit)}</b></a>`;
+      if (n) return `<a href="/financiar/note-contabile/${n.id}" data-nota-banca="${n.id}">${NCT.html(n.cont_debit)} = ${NCT.html(n.cont_credit)}</a>`;
       if (t.status === "ignorata") return "—";
       const p = BN.propune(t, CB, null);
-      return `<span style="font-size:12px;color:var(--text-muted)" data-nota-propusa>${esc(p.debit || "?")} = ${esc(p.credit || "?")}</span>`;
+      const cuTitlu = (c) => (c ? `<span title="${esc(NCT.nume(c))}">${esc(c)}</span>` : "?");
+      return `<span style="font-size:12px;color:var(--text-muted)" data-nota-propusa>${cuTitlu(p.debit)} = ${cuTitlu(p.credit)}</span>`;
     };
 
     // Istoricul extraselor, pe conturi: ce e urcat, ce lipsește, unde e fișierul în Drive.

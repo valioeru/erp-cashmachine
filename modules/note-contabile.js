@@ -88,6 +88,7 @@ function register(router) {
     const pePaleti = String(q.vedere || "") === "paleti";
     const scrise = await CT.noteScrise().catch(() => new Map());
     const lucru = await CT.noteInLucru().catch(() => new Map());
+    const NCT = await require("../lib/nume-conturi").incarca();
     const note = inOrdine(pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [], (n) => stareaNotei(n, scrise, lucru), (n) => n.data);
     const stranse = inOrdine(pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare }), (g) => stareaGrupei(g, scrise, lucru), (g) => g.la);
     // Butoanele rândului: „Validează" la ce e propus și în regulă, „Trimite în Conta" la ce e validat și nescris.
@@ -153,8 +154,8 @@ function register(router) {
                 g.de === g.la ? dataRo(g.de) : `${dataRo(g.de)} – ${dataRo(g.la)}`,
                 esc(NC.OPERATIUNI[g.operatiune] || g.operatiune),
                 g.produs ? esc(g.produs) : `<span style="font-size:12.5px">${esc(g.document || "")}${g.explicatie ? " · " + esc(String(g.explicatie).slice(0, 110)) : ""}</span>`,
-                `<b>${esc(g.cont_debit)}</b>`,
-                `<b>${esc(g.cont_credit)}</b>`,
+                NCT.html(g.cont_debit),
+                NCT.html(g.cont_credit),
                 g.note,
                 Math.abs(g.suma) >= 0.005 ? money(g.suma) + (g.fara ? `<div style="font-size:11px;color:#b3261e">${g.fara} fără valoare</div>` : "") : '<span class="badge rosu">fără valoare</span>',
                 stareaGrupei(g, scrise, lucru),
@@ -175,8 +176,8 @@ function register(router) {
                 esc(n.document || "—") + (n.factura_id ? `<div style="font-size:11.5px" data-factura-asociata><a href="/facturi/${n.factura_id}">factura ${esc(n.factura_asociata || "#" + n.factura_id)}</a></div>` : ""),
                 esc(NC.OPERATIUNI[n.operatiune] || n.operatiune),
                 `<span style="font-size:12.5px">${esc(n.explicatie || "")}</span>`,
-                `<b>${esc(n.cont_debit)}</b>`,
-                `<b>${esc(n.cont_credit)}</b>`,
+                NCT.html(n.cont_debit),
+                NCT.html(n.cont_credit),
                 Math.abs(Number(n.suma)) >= 0.005 ? (Number(n.suma) < 0 ? `<span style="color:#b3261e">${money(n.suma)}</span>` : money(n.suma)) : '<span class="badge rosu">fără valoare</span>',
                 esc(n.firma || "—"),
                 stareaNotei(n, scrise, lucru) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
@@ -188,7 +189,7 @@ function register(router) {
       }
 
       <h2 id="centralizator" data-centralizator-dupa-note style="margin-top:22px">Centralizator pe conturi</h2>
-      ${centr.length ? table(["Debit", "Credit", "Note", "Sumă"], centr.map((c) => [`<b>${esc(c.debit)}</b>`, `<b>${esc(c.credit)}</b>`, c.note, money(c.suma)])) : '<p style="color:var(--text-muted)">Nicio notă în perioada aleasă.</p>'}
+      ${centr.length ? table(["Debit", "Credit", "Note", "Sumă"], centr.map((c) => [NCT.html(c.debit), NCT.html(c.credit), c.note, money(c.suma)])) : '<p style="color:var(--text-muted)">Nicio notă în perioada aleasă.</p>'}
 
       <details style="margin-top:22px" data-reguli-note${q.reguli ? " open" : ""}>
         <summary style="cursor:pointer;font-weight:600;font-size:16px">Regulile de conturi (pe tip de operațiune și fel de marfă)</summary>
