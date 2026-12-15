@@ -27,6 +27,7 @@ const { perioadaDin, chipuriPerioada } = require("../lib/perioada");
 const { rezumatPeLuni, aduna } = require("../lib/rezumat-zile");
 const { send, redirect } = require("../lib/router");
 const { parseFisier, normalizeHeader, parseNumar, parseData } = require("../lib/import-utils");
+const EB = require("../lib/extras-brd");
 
 const SUB_TOTAL =
   "(SELECT factura_id, SUM(cantitate * pret_unitar * (1 + COALESCE(cota_tva,0) / 100.0)) AS total FROM facturi_linii GROUP BY factura_id)";
@@ -158,7 +159,13 @@ function register(router) {
       ignorata: '<span class="badge gri">ignorată</span>',
     };
 
+    const q = ctx.query || {};
+    const mesajImport =
+      q.importate !== undefined
+        ? `<p class="flash" role="status" data-mesaj-import>${q.extras ? esc(String(q.extras)) + " " : ""}Import terminat: <strong>${Number(q.importate) || 0}</strong> tranzacții noi, din care ${Number(q.propuse) || 0} potrivite singure cu o factură; ${Number(q.sarite) || 0} existau deja și au fost sărite.</p>`
+        : "";
     const body = `
+      ${mesajImport}
       <div class="cards">
         <div class="card"><div class="label">Potriviri propuse (de confirmat)</div><div class="value">${v("potrivita", "n")}</div></div>
         <div class="card"><div class="label">Nepotrivite (manual)</div><div class="value" style="color:${v("nepotrivita", "n") ? "var(--warn)" : "inherit"}">${v("nepotrivita", "n")}</div></div>
@@ -169,8 +176,9 @@ function register(router) {
       <div class="detail-box">
         <h2 style="margin-top:0">Încarcă extrasul de cont</h2>
         <p style="font-size:13px;color:var(--text-muted)">Export CSV din internet banking (BT, BCR, ING, BRD, Raiffeisen…). Coloanele (dată, descriere, debit/credit sau sumă) sunt recunoscute automat. Tranzacțiile deja importate sunt sărite (amprentă pe dată+sumă+descriere), deci poți încărca extrase suprapuse fără grijă.</p>
+        <p style="font-size:13px;color:var(--text-muted)" data-pdf-brd><strong>BRD:</strong> urcă direct PDF-ul „Extras de cont” din BRD@ffice. Se citesc toate tranzacțiile și se verifică la ban cu soldurile și totalurile din extras; dacă nu se potrivesc, nu se importă nimic.</p>
         <form method="post" action="/banca/import" enctype="multipart/form-data" class="filtre">
-          <input type="file" name="fisier" accept=".csv,.xls,.xlsx" required>
+          <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf" required>
           <button class="btn" type="submit">Importă și potrivește automat</button>
         </form>
       </div>
@@ -242,8 +250,13 @@ function register(router) {
     if (!file) return redirect(ctx.res, "/banca");
 
     let rows;
+    // Extrasul BRD vine doar ca PDF (lib/extras-brd.js): îl citim și îl dăm mai departe în aceeași formă ca un CSV.
+    let extras = null;
     try {
-      rows = parseFisier(file.filename, file.data);
+      if (/\.pdf$/i.test(String(file.filename || "")) || Buffer.from(file.data).subarray(0, 5).toString("latin1") === "%PDF-") {
+        extras = EB.citeste(Buffer.from(file.data));
+        rows = EB.caRanduri(extras);
+      } else rows = parseFisier(file.filename, file.data);
     } catch (e) {
       return send(ctx.res, 200, layout({ user: ctx.user, title: "Eroare", active: "/banca", body: `<p>${esc(e.message)}</p><a class="btn" href="/banca">Înapoi</a>` }));
     }
@@ -290,6 +303,14 @@ function register(router) {
     }
 
     const existente = new Set((await db.prepare("SELECT amprenta FROM tranzactii_banca").all()).map((r) => r.amprenta));
+    // Firma extrasului, după numele titularului („CASH MACHINE SRL" = „Cash Machine SRL").
+    let firmaExtras = null;
+    if (extras) {
+      const cheie = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "").replace(/(srl|sa)$/, "");
+      const firme = await db.prepare("SELECT id, nume FROM firme").all().catch(() => []);
+      const f = firme.find((x) => cheie(x.nume) && cheie(x.nume) === cheie(extras.titular));
+      firmaExtras = f ? Number(f.id) : null;
+    }
     const facturi = await facturiDeschise();
 
     let importate = 0;
@@ -341,9 +362,20 @@ function register(router) {
         )
         .run(data, suma, descriere, idx.referinta !== -1 ? String(row[idx.referinta] || "").trim() || null : null, facturaId, status, motiv, file.filename, amprenta);
       importate++;
+      // Din PDF-ul BRD știm și contul, firma, tipul operațiunii și partenerul: le ținem pe tranzacție, pentru notele de bancă.
+      if (extras) {
+        const x = extras.tranzactii[r - randHeader - 1];
+        if (x)
+          await db
+            .prepare("UPDATE tranzactii_banca SET cont = ?, firma_id = ?, tip = ?, data_valuta = ?, partener_nume = ?, partener_cui = ?, partener_iban = ? WHERE amprenta = ?")
+            .run(extras.cont || null, firmaExtras, x.tip || null, x.data_valuta || null, x.partener || null, x.cui || null, x.iban || null, amprenta);
+      }
     }
 
-    redirect(ctx.res, `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}`);
+    const lei = (n) => Number(n).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const ro = (d) => String(d || "").split("-").reverse().join(".");
+    const despre = extras ? `&extras=${encodeURIComponent(`Extras BRD ${extras.titular}, ${ro(extras.de)} – ${ro(extras.la)}: ${extras.tranzactii.length} tranzacții, sold final ${lei(extras.sold_final)} ${extras.valuta}, verificat la ban cu totalurile din extras.`)}` : "";
+    redirect(ctx.res, `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${despre}`);
   });
 
   // ---- Confirmare / respingere --------------------------------------------
