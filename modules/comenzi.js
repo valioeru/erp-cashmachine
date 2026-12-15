@@ -1575,7 +1575,7 @@ function register(router) {
     const liniiMarja = new Map();
     for (const l of await db
       .prepare(
-        `SELECT cl.comanda_id, cl.cantitate, cl.pret_unitar, cl.um, pr.unitate_masura AS produs_um, pr.cost_reteta, pr.pret_intrare, pr.pret_productie, pr.pret_achizitie
+        `SELECT cl.comanda_id, cl.cantitate, cl.pret_unitar, cl.um, pr.unitate_masura AS produs_um, pr.cost_reteta, pr.cost_reteta_lipsa, pr.pret_intrare, pr.pret_productie, pr.pret_achizitie
            FROM comenzi_linii cl JOIN comenzi c ON c.id = cl.comanda_id LEFT JOIN produse pr ON pr.id = cl.produs_id
           WHERE c.data >= ? AND c.data <= ?`
       )
@@ -1596,6 +1596,10 @@ function register(router) {
       return `<span data-marja="${t.cheie}" data-filtru="${m.pct.toFixed(1)}"><span class="badge ${t.culoare}">${pct}%</span>
         <div style="font-size:12px;${t.culoare === "rosu" ? "color:var(--danger);font-weight:600" : "color:var(--text-muted)"}">${esc(t.text)}</div>${
           m.faraCost ? `<div style="font-size:11px;color:var(--text-muted)">fără ${m.faraCost === 1 ? "un produs" : m.faraCost + " produse"} fără cost</div>` : ""
+        }${
+          m.reteteDeVerificat
+            ? `<div data-reteta-de-verificat style="font-size:11px;color:var(--warn,#b5760b)" title="Rețeta are o componentă fără preț sau iese mult sub prețul de intrare al produsului. Marja e socotită cu prețul de intrare sau de achiziție, nu cu rețeta.">${m.reteteDeVerificat === 1 ? "o rețetă" : m.reteteDeVerificat + " rețete"} cu componentă fără preț — de verificat</div>`
+            : ""
         }</span>`;
     };
     const body = `

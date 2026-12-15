@@ -1354,6 +1354,29 @@ function register(router) {
     const deschise = comenzi.filter((x) => L.DESCHISE.includes(x.status));
     const intarziate = deschise.filter((x) => x.data_solicitata && String(x.data_solicitata).slice(0, 10) < azi());
 
+    // Produsele comandate, pe fiecare comandă (Vali, 15.12.2026: „pune în asta și produsele comandate, la fiecare comandă").
+    const produsePe = new Map();
+    if (comenzi.length) {
+      const ids = comenzi.map((x) => Number(x.id));
+      const ll = await db
+        .prepare(`SELECT comanda_id, denumire, cantitate, um FROM comenzi_furnizor_linii WHERE comanda_id IN (${ids.map(() => "?").join(",")}) ORDER BY comanda_id, id`)
+        .all(...ids)
+        .catch((e) => { console.error("[comenzi-furnizor] produsele din listă:", e.message); return []; });
+      for (const l of ll) {
+        const k = Number(l.comanda_id);
+        if (!produsePe.has(k)) produsePe.set(k, []);
+        produsePe.get(k).push(l);
+      }
+    }
+    const celulaProduse = (x) => {
+      const ll = produsePe.get(Number(x.id)) || [];
+      if (!ll.length) return '<span style="color:var(--text-muted)">—</span>';
+      const rand = (l) => `<div>${esc(String(l.denumire || "produs").slice(0, 90))} <span style="color:var(--text-muted);white-space:nowrap">· ${esc(cantRo(l.cantitate))} ${esc(l.um || "")}</span></div>`;
+      const primele = ll.slice(0, 4).map(rand).join("");
+      const restul = ll.length > 4 ? `<details><summary style="cursor:pointer;color:var(--text-muted)">încă ${ll.length - 4}</summary>${ll.slice(4).map(rand).join("")}</details>` : "";
+      return `<div data-produse-comanda style="font-size:12px;min-width:220px;max-width:420px">${primele}${restul}</div>`;
+    };
+
     const randuri = comenzi.map((x) => {
       const intr = L.intarziere(x.data_solicitata, x.data_receptie);
       const m = String(x.moneda || "RON").toUpperCase();
@@ -1365,6 +1388,7 @@ function register(router) {
         `<a href="/procurement/comenzi/${x.id}"><strong>${esc(x.numar || "#" + x.id)}</strong></a>`,
         esc(String(x.data || "").slice(0, 10)),
         esc(x.furnizor),
+        celulaProduse(x),
         badgeStatus(x.status),
         String(x.nr_linii),
         `<strong>${esc(sumaCu(x.total, m))}</strong>` +
@@ -1425,7 +1449,7 @@ function register(router) {
       ${
         comenzi.length
           ? `<div class="tabel-scroll">${table(
-              ["Număr", "Data", "Furnizor", "Stare", "Poziții", "Valoare", "Solicitată", "Recepție"],
+              ["Număr", "Data", "Furnizor", "Produse comandate", "Stare", "Poziții", "Valoare", "Solicitată", "Recepție"],
               randuri
             )}</div>`
           : `<p>Nicio comandă în filtrul ales. <a href="/procurement/comenzi/noua">Înregistrează prima</a>.</p>`
