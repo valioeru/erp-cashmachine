@@ -29,6 +29,14 @@ function asArray(v) {
   return Array.isArray(v) ? v : [v];
 }
 
+// Ciorna căreia i se pot schimba liniile de mână: de vânzare, netrimisă în
+// SmartBill; de cine a făcut-o, de agentul ei sau de cineva de la facturare.
+function ciornaSeModifica(f, user) {
+  if (!f || !user || f.status !== "ciorna" || f.directie === "achizitie") return false;
+  if (String(f.smartbill_numar || "").trim() || f.smartbill_sync_la) return false;
+  return user.rol === "admin" || areFacturare(user) || Number(f.creata_de) === Number(user.id) || Number(f.agent_id) === Number(user.id);
+}
+
 function calcTotals(linii) {
   let subtotal = 0;
   let tva = 0;
@@ -1156,6 +1164,35 @@ function register(router) {
         ["Denumire", "Cantitate", "Preț unitar", "TVA %", "Subtotal"],
         linii.map((l) => [esc(l.denumire), l.cantitate, pretLei(l.pret_unitar), `${l.cota_tva}%`, money(l.cantitate * l.pret_unitar)])
       )}
+      ${
+        ciornaSeModifica(factura, ctx.user)
+          ? `<details data-modifica-linii style="margin:8px 0 14px"${ctx.query.modifica ? " open" : ""}>
+              <summary class="btn secondary small" style="display:inline-block;cursor:pointer">Modifică liniile ciornei</summary>
+              <form method="post" action="/facturi/${factura.id}/linii" class="form" style="margin-top:10px">
+                <p style="font-size:13px;color:var(--text-muted);max-width:760px;margin:0 0 8px">Se schimbă doar factura: denumirea, cantitatea și prețul fiecărui rând. Cantitatea 0 scoate rândul (produsul rămâne nefacturat pe comenzi). Altfel, comenzile din care vine factura rămân cum sunt. Cât e ciornă, nimic nu pleacă în SmartBill.</p>
+                <table class="table"><thead><tr><th>Denumire</th><th>Cantitate</th><th>Preț unitar (fără TVA)</th><th>TVA %</th></tr></thead><tbody>
+                ${linii
+                  .map(
+                    (l) => `<tr>
+                      <td><input name="den_${l.id}" value="${esc(l.denumire)}" required maxlength="300" style="min-width:320px"></td>
+                      <td><input name="cant_${l.id}" value="${esc(String(l.cantitate))}" inputmode="decimal" style="width:110px"></td>
+                      <td><input name="pret_${l.id}" value="${esc(String(l.pret_unitar))}" inputmode="decimal" style="width:130px"></td>
+                      <td><input name="tva_${l.id}" value="${esc(String(l.cota_tva))}" inputmode="decimal" style="width:70px"></td>
+                    </tr>`
+                  )
+                  .join("")}
+                  <tr data-rand-nou>
+                    <td><input name="nou_den" placeholder="Rând nou (opțional): transport, discount, alt produs" maxlength="300" style="min-width:320px"></td>
+                    <td><input name="nou_cant" inputmode="decimal" style="width:110px"></td>
+                    <td><input name="nou_pret" inputmode="decimal" style="width:130px"></td>
+                    <td><input name="nou_tva" value="${esc(String(linii.length ? linii[0].cota_tva : 21))}" inputmode="decimal" style="width:70px"></td>
+                  </tr>
+                </tbody></table>
+                <div class="form-actions"><button class="btn" type="submit">Salvează liniile</button></div>
+              </form>
+            </details>`
+          : ""
+      }
       <div class="totals">
         <div>Subtotal: ${money(subtotal)}</div>
         <div>TVA: ${money(tva)}</div>
@@ -1480,6 +1517,86 @@ function register(router) {
   // redevine facturabilă) și se ajunge iar la întrebarea „total sau parțial".
   // Doar cât e ciornă și n-a plecat în SmartBill. O poate apăsa cine a făcut-o,
   // agentul ei, cine are drepturi de facturare sau administratorul.
+  // Liniile unei ciorne se pot schimba de mână (Vali, 15.12.2026: factura
+  // perioadei Sameday „poate fi și modificată", după răspunsul clientului la
+  // raportul de consum). Doar cât e ciornă și n-a plecat în SmartBill; după
+  // validare factura e document fiscal și se corectează cu storno.
+  // Cantitatea de pe comenzi nu se atinge: cantitate_comenzi ține minte cât a
+  // venit din ele, ca „Refă ciorna" și ștergerea să dea înapoi exact atât.
+  router.post("/facturi/:id/linii", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const f = await db.prepare("SELECT * FROM (SELECT * FROM facturi WHERE activ = 1) facturi WHERE id = ?").get(ctx.params.id);
+    if (!f) return redirect(ctx.res, "/facturi");
+    const inapoi = (m, deschis) => redirect(ctx.res, `/facturi/${f.id}?${deschis ? "modifica=1&" : ""}mesaj=${encodeURIComponent(m)}`);
+    if (!ciornaSeModifica(f, ctx.user)) return inapoi("Liniile se schimbă doar pe o ciornă care n-a plecat în SmartBill, de cine a făcut-o sau de cineva de la facturare.");
+    const b = ctx.body || {};
+    const nrScris = (v) => {
+      let s = String(v === undefined || v === null ? "" : v).trim().replace(/\s/g, "");
+      if (!s) return null;
+      if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+      const n = Number(s);
+      return Number.isFinite(n) ? n : NaN;
+    };
+    const linii = await db.prepare("SELECT * FROM facturi_linii WHERE factura_id = ? ORDER BY id").all(f.id);
+    const schimbari = [];
+    for (const l of linii) {
+      const den = String(b["den_" + l.id] === undefined ? l.denumire : b["den_" + l.id]).trim().slice(0, 300);
+      const cant = b["cant_" + l.id] === undefined ? Number(l.cantitate) : nrScris(b["cant_" + l.id]);
+      const pret = b["pret_" + l.id] === undefined ? Number(l.pret_unitar) : nrScris(b["pret_" + l.id]);
+      const tva = b["tva_" + l.id] === undefined ? Number(l.cota_tva) : nrScris(b["tva_" + l.id]);
+      if (!den) return inapoi("Un rând a rămas fără denumire. N-am salvat nimic.", true);
+      if (cant === null || Number.isNaN(cant) || cant < 0) return inapoi(`Cantitatea de la „${den}” nu e un număr bun. N-am salvat nimic.`, true);
+      if (pret === null || Number.isNaN(pret)) return inapoi(`Prețul de la „${den}” nu e un număr. N-am salvat nimic.`, true);
+      if (tva === null || Number.isNaN(tva) || tva < 0 || tva > 100) return inapoi(`TVA-ul de la „${den}” nu e bun. N-am salvat nimic.`, true);
+      schimbari.push({ l, den, cant, pret, tva });
+    }
+    const nouDen = String(b.nou_den || "").trim().slice(0, 300);
+    let nou = null;
+    if (nouDen) {
+      const cant = nrScris(b.nou_cant);
+      const pret = nrScris(b.nou_pret);
+      const tva = nrScris(b.nou_tva);
+      if (cant === null || Number.isNaN(cant) || cant <= 0) return inapoi("Rândul nou n-are cantitate. N-am salvat nimic.", true);
+      if (pret === null || Number.isNaN(pret)) return inapoi("Rândul nou n-are preț. N-am salvat nimic.", true);
+      nou = { den: nouDen, cant, pret, tva: tva === null || Number.isNaN(tva) ? 21 : tva };
+    }
+    if (!nou && !schimbari.some((x) => x.cant > 0)) return inapoi("Factura ar rămâne fără niciun rând. N-am salvat nimic; dacă nu mai trebuie, se șterge sau se reface.", true);
+    let atinse = 0;
+    for (const x of schimbari) {
+      const l = x.l;
+      const aceeasi = x.den === l.denumire && Math.abs(x.cant - Number(l.cantitate)) < 1e-9 && Math.abs(x.pret - Number(l.pret_unitar)) < 1e-9 && Math.abs(x.tva - Number(l.cota_tva)) < 1e-9;
+      if (aceeasi) continue;
+      atinse++;
+      // Prima modificare îngheață ce a venit din comenzi.
+      const dinComenzi = l.cantitate_comenzi === null || l.cantitate_comenzi === undefined ? Number(l.cantitate) : Number(l.cantitate_comenzi);
+      if (x.cant === 0) {
+        // Rândul scos dă înapoi comenzilor ce luase de la ele, apoi dispare.
+        let ramas = dinComenzi;
+        const comenzi = await require("../lib/facturare-comenzi").comenzileFacturii(f);
+        if (ramas > 0 && l.produs_id && comenzi.length) {
+          const tinte = await db.prepare(`SELECT id, cantitate_livrata FROM comenzi_linii WHERE produs_id = ? AND comanda_id IN (${comenzi.map(() => "?").join(",")}) AND COALESCE(cantitate_livrata, 0) > 0 ORDER BY id`).all(l.produs_id, ...comenzi);
+          for (const t of tinte) {
+            if (ramas <= 1e-6) break;
+            const scad = Math.min(ramas, Number(t.cantitate_livrata) || 0);
+            await db.prepare("UPDATE comenzi_linii SET cantitate_livrata = GREATEST(0, COALESCE(cantitate_livrata, 0) - ?) WHERE id = ?").run(scad, t.id);
+            ramas -= scad;
+          }
+        }
+        await db.prepare("DELETE FROM facturi_linii WHERE id = ?").run(l.id);
+        continue;
+      }
+      await db.prepare("UPDATE facturi_linii SET denumire = ?, cantitate = ?, pret_unitar = ?, cota_tva = ?, cantitate_comenzi = ? WHERE id = ?").run(x.den, x.cant, x.pret, x.tva, dinComenzi, l.id);
+    }
+    if (nou) {
+      atinse++;
+      await db.prepare("INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva, cantitate_comenzi) VALUES (?, NULL, ?, ?, ?, ?, 0)").run(f.id, nou.den, nou.cant, nou.pret, nou.tva);
+    }
+    if (!atinse) return inapoi("Nimic de schimbat.");
+    const tot = calcTotals(await db.prepare("SELECT * FROM facturi_linii WHERE factura_id = ? AND cantitate > 0").all(f.id));
+    console.log(`[facturi] ${ctx.user.nume || "?"} a modificat liniile ciornei #${f.id} (${atinse} rânduri)`);
+    inapoi(`Liniile au fost salvate (${atinse} ${atinse === 1 ? "rând schimbat" : "rânduri schimbate"}). Total nou: ${money(tot.subtotal)} fără TVA, ${money(tot.total)} cu TVA.`);
+  });
+
   router.post("/facturi/:id/reface", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const f = await db.prepare("SELECT * FROM facturi WHERE id = ?").get(ctx.params.id);

@@ -28,6 +28,8 @@ const { esc, money, layout, table, pretLei } = require("../lib/render");
 const { send, redirect } = require("../lib/router");
 const rapoarte = require("./rapoarte");
 const cc = require("../lib/clienti-curierat");
+const FP = require("../lib/facturare-perioada");
+const XLSF = require("../lib/export-xlsx");
 const { parseFisier, normalizeHeader } = require("../lib/import-utils");
 
 const CLIENT = "Sameday";
@@ -1455,7 +1457,7 @@ function coloaneBani(t) {
 // O perioadă trecută de data facturării e „De facturat"; una încă deschisă e
 // „De facturat la zi", cu ziua până la care s-a numărat scrisă în etichetă —
 // altfel nu se vede dacă suma e de ieri sau de azi.
-function randFacturare(zileleP, p) {
+function randFacturare(zileleP, p, opt) {
   const t = sumaZile(zileleP);
   const panaLaReal = zileleP[0].data; // zilele vin descrescător: prima e cea mai nouă
   const et = p.inchisa
@@ -1465,7 +1467,7 @@ function randFacturare(zileleP, p) {
     ? '<span class="badge">închisă</span>'
     : `<span class="badge rosu">în curs, se facturează ${dataRo(p.facturare)}</span>`;
   return [
-    `<strong>${esc(et)}</strong> ${badge}`,
+    `<strong>${esc(et)}</strong> ${badge}${opt && opt.stari ? FP.celula(p, opt.stari.get(p.deLa), { poate: opt.poateFace, azi: opt.azi }) : ""}`,
     ...coloaneBani(t).map((c) => `<strong>${c}</strong>`),
     `${t.zile} zile`,
     "",
@@ -1535,7 +1537,7 @@ function tabelZile(zile, eticheta, aziZi, opt) {
     const urm = zile[i + 1];
     const altaPerioada = !urm || perioadaFacturarii(urm.data, az).deLa !== p.deLa;
     if (altaPerioada) {
-      randuri.push(randFacturare(grup, p));
+      randuri.push(randFacturare(grup, p, Object.assign({ azi: az }, opt)));
       grup = [];
     }
   }
@@ -1883,6 +1885,192 @@ function filtruPerioada(per, luni, opt) {
 // ---- rutele -----------------------------------------------------------------
 
 function register(router) {
+  // ---- Facturarea perioadei (lib/facturare-perioada.js; Vali, 15.12.2026) ----
+  // Raportul de consum, emailul cu raportul atașat și factura ciornă.
+  const perioadaCeruta = (ctx) => {
+    const zi = String((ctx.query && ctx.query.de_la) || (ctx.body && ctx.body.de_la) || "").slice(0, 10);
+    if (!eData(zi)) return null;
+    const az = aziComanda();
+    const p = perioadaFacturarii(zi, az);
+    return FP.seFactureaza(p, az) ? p : null;
+  };
+  const inapoiLaRaport = (ctx, mesaj) => redirect(ctx.res, CALE + (mesaj ? `?mesaj=${encodeURIComponent(mesaj)}` : ""));
+  const paginaPerioadei = (p, extra) => `${CALE}/facturare?de_la=${p.deLa}${extra || ""}`;
+
+  router.get(`${CALE}/facturare`, async (ctx) => {
+    if (!poateUrca(ctx.user)) return redirect(ctx.res, CALE);
+    const p = perioadaCeruta(ctx);
+    if (!p) return inapoiLaRaport(ctx, "Perioada asta nu se facturează de aici încă: butoanele apar din ajunul închiderii ei (14 ale lunii, respectiv penultima zi).");
+    const r = await FP.raport(p.deLa, p.panaLa);
+    let st = await FP.stare(p.deLa);
+    if (st) st = await FP.cautaRaspuns(st);
+    const f = st ? await FP.facturaPerioadei(st) : null;
+    const deFacturat = await FP.comenziDeFacturat(p.deLa, p.panaLa);
+    const q = ctx.query || {};
+    const per = `${dataRo(r.deLa)} – ${dataRo(r.panaLaReal || r.panaLa)}`;
+    const pasi = [
+      `<li data-pas-raport><strong>Raportul de consum</strong> — mai jos, socotit la zi (${esc(per)}). <a href="${CALE}/facturare/raport.xlsx?de_la=${p.deLa}" data-descarca-raport>Descarcă Excel</a>${st && st.raport_drive ? ` · <a href="${esc(st.raport_drive)}" target="_blank" rel="noopener">în Drive</a>` : ""}</li>`,
+      `<li data-pas-email><strong>Verificarea clientului</strong> — ${
+        st && st.email_la
+          ? `trimis pe ${esc(dataRo(st.email_la))} ${esc(String(st.email_la).slice(11, 16))} la ${esc(st.email_catre || "")}${nr(st.raport_total) ? `, cu totalul ${FP.lei(st.raport_total)} lei` : ""}. ${
+              st.raspuns_la
+                ? `<span data-raspuns style="color:var(--ok, #2e7d32)"><strong>A răspuns ${esc(st.raspuns_de || "")}</strong> pe ${esc(dataRo(st.raspuns_la))}: „${esc(st.raspuns_text || "")}”</span>`
+                : `<span data-fara-raspuns style="color:var(--warn)">Încă n-am văzut un răspuns în corespondența adusă în ERP.</span>`
+            } <a href="${CALE}/facturare/email?de_la=${p.deLa}">Trimite din nou</a>`
+          : `raportul nu a fost trimis încă. <a class="btn small secondary" href="${CALE}/facturare/email?de_la=${p.deLa}" data-trimite-raport>Trimite pe email</a>`
+      }</li>`,
+      `<li data-pas-factura id="factura"><strong>Factura</strong> — ${
+        f
+          ? `<a href="/facturi/${f.id}">${esc(FP.numeFactura(f))}</a>${f.status === "ciorna" ? " e ciornă: se poate modifica și așteaptă validarea." : " e emisă."}`
+          : "nu e făcută încă."
+      }</li>`,
+    ];
+    const cuGrija = [];
+    if (r.faraComanda.length) cuGrija.push(`Zile fără comandă (nu intră pe factură până nu au comanda zilei): ${r.faraComanda.map((z) => dataRo(z.data)).join(", ")}.`);
+    if (!deFacturat.length && !f) cuGrija.push("Nicio comandă zilnică de facturat în perioada asta.");
+    if (st && st.email_la && nr(st.raport_total) && Math.abs(nr(st.raport_total) - r.total) > 0.005) cuGrija.push(`Raportul trimis avea totalul ${FP.lei(st.raport_total)} lei; acum e ${FP.lei(r.total)} lei (s-au urcat sau s-au schimbat zile de atunci). Trimite-l din nou înainte de factură.`);
+    const butonFactura =
+      (!f || f.status === "ciorna") && deFacturat.length + (f ? 1 : 0) > 0
+        ? `<form method="post" action="${CALE}/facturare/factura" class="inline-form" data-genereaza-factura
+               onsubmit="return confirm('${
+                 f ? "Refac ciorna cu ce e la zi? Modificările făcute de mână pe ea se pierd." : st && st.raspuns_la ? "Generez factura ciornă a perioadei?" : "Nu am văzut încă un răspuns la raport. Generez oricum factura ciornă?"
+               }')">
+             <input type="hidden" name="de_la" value="${p.deLa}">
+             <button class="btn${st && st.raspuns_la && !f ? "" : " secondary"}" type="submit">${f ? "Refă ciorna cu ce e la zi" : "Generează factura"}</button>
+           </form>`
+        : f && f.status !== "ciorna" && deFacturat.length
+        ? `<form method="post" action="${CALE}/facturare/factura" class="inline-form" data-genereaza-factura onsubmit="return confirm('Fac o factură ciornă pentru cele ${deFacturat.length} comenzi rămase?')">
+             <input type="hidden" name="de_la" value="${p.deLa}">
+             <button class="btn secondary" type="submit">Factură pentru cele ${deFacturat.length} comenzi rămase</button>
+           </form>`
+        : "";
+    const body = `
+      <div class="toolbar"><a href="${CALE}" class="btn secondary small">← Comenzi ${esc(CLIENT)}</a></div>
+      ${q.mesaj ? `<div class="flash" role="status">${esc(String(q.mesaj))}</div>` : ""}
+      <p style="max-width:780px;color:var(--text-muted)">Perioada ${esc(dataRo(p.deLa))} – ${esc(dataRo(p.panaLa))}, cu facturarea pe ${esc(dataRo(p.facturare))}. Sumele sunt fără TVA, cu prețul fiecărei zile.</p>
+      <ol style="max-width:860px;line-height:1.8" data-pasi-facturare>${pasi.join("")}</ol>
+      ${cuGrija.length ? `<div class="flash" style="background:#fbf0da;border-color:#e6d0a0;color:var(--warn)" data-de-stiut>${cuGrija.map(esc).join("<br>")}</div>` : ""}
+      <div class="form-actions" style="margin:10px 0 18px">${butonFactura}</div>
+      <h2>Consum pe produse — ${esc(per)}</h2>
+      ${table(
+        ["Cod", "Produs", "UM", "Cantitate", "Preț", "Valoare"],
+        r.produse.map((x) => [esc(x.cod || ""), esc(x.denumire), esc(x.um || ""), FP.cant(x.cantitate), pretLei(x.pret), money(x.valoare)]),
+        { total: ["", "<strong>Total fără TVA</strong>", "", "", "", `<strong data-total-raport>${money(r.total)}</strong>`] }
+      )}
+      <h2>Pe zile</h2>
+      ${table(
+        ["Ziua", "Produse", "Valoare", "Comanda zilei"],
+        r.zile.map((z) => [
+          dataRo(z.data),
+          z.produse,
+          money(z.valoare),
+          z.comanda_id
+            ? `<a href="/comenzi/${z.comanda_id}">${esc(z.comanda_numar || "#" + z.comanda_id)}</a>${z.comanda_factura ? ` · <a href="/facturi/${z.comanda_factura}">facturată</a>` : ""}`
+            : '<span style="color:var(--danger)">fără comandă</span>',
+        ])
+      )}`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: `Facturare ${CLIENT} ${per}`, active: "/rapoarte", body }));
+  });
+
+  router.get(`${CALE}/facturare/raport.xlsx`, async (ctx) => {
+    if (!poateUrca(ctx.user)) return redirect(ctx.res, CALE);
+    const p = perioadaCeruta(ctx);
+    if (!p) return inapoiLaRaport(ctx);
+    const fisier = FP.xlsx(await FP.raport(p.deLa, p.panaLa));
+    const st = await FP.rand(p.deLa, p.panaLa);
+    await db.prepare("UPDATE facturare_perioade SET raport_la = ?, raport_de = ? WHERE id = ?").run(FP.acumRo(), ctx.user.id, st.id);
+    send(ctx.res, 200, fisier.buf, XLSF.antete(fisier.baza, fisier.buf.length));
+  });
+
+  router.get(`${CALE}/facturare/email`, async (ctx) => {
+    if (!poateUrca(ctx.user)) return redirect(ctx.res, CALE);
+    const p = perioadaCeruta(ctx);
+    if (!p) return inapoiLaRaport(ctx);
+    const r = await FP.raport(p.deLa, p.panaLa);
+    if (!r.produse.length) return redirect(ctx.res, paginaPerioadei(p, "&mesaj=" + encodeURIComponent("Perioada n-are încă nicio zi cu marfă: n-am ce trimite.")));
+    const partener = await partenerSameday();
+    const adrese = await FP.adrese(partener);
+    const om = (await db.prepare("SELECT * FROM utilizatori WHERE id = ?").get(ctx.user.id).catch(() => null)) || ctx.user;
+    const prop = FP.propunere({ r, om });
+    const fisier = FP.xlsx(r);
+    const q = ctx.query || {};
+    const deLa = String(om.email_expeditor || om.email || "").trim();
+    const body = `
+      <div class="toolbar"><a href="${paginaPerioadei(p)}" class="btn secondary small">← Facturarea perioadei</a></div>
+      ${q.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(q.eroare))}</div>` : ""}
+      <p style="max-width:760px;color:var(--text-muted)">Emailul pleacă de pe adresa ta${deLa ? ` (<b>${esc(deLa)}</b>)` : ""} și rămâne în Trimise la tine. Raportul de consum se atașează singur, ca Excel. Textul se poate schimba înainte de trimitere.</p>
+      <form class="form" method="post" action="${CALE}/facturare/email" style="max-width:760px" data-formular-trimite-raport>
+        <input type="hidden" name="de_la" value="${p.deLa}">
+        <div class="field"><span>Către — ${esc((partener && partener.nume) || CLIENT)}</span>
+          ${
+            adrese.length
+              ? adrese.map((a) => `<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:2px 0"><input type="checkbox" name="catre[]" value="${esc(a.adresa)}" style="width:auto"${a.bifat ? " checked" : ""}> ${esc(a.adresa)}${a.cine ? ` <span style="color:var(--text-muted)">— ${esc(a.cine)}</span>` : ""}</label>`).join("")
+              : `<p style="color:var(--danger);margin:2px 0" data-fara-adrese>Clientul n-are nicio adresă de email pe fișă. Scrie adresa lui Dragoș mai jos${partener ? ` (și pune-o pe <a href="/parteneri/${partener.id}">fișa clientului</a>, ca să fie aici data viitoare)` : ""}.</p>`
+          }
+        </div>
+        <label class="field"><span>Altă adresă (opțional; mai multe, despărțite prin virgulă)</span><input name="catre_text" type="text" autocomplete="off" placeholder="nume@firma.ro" value="${esc(String(q.catre_text || ""))}"></label>
+        <label class="field"><span>Subiect</span><input name="subiect" required maxlength="200" value="${esc(prop.subiect)}"></label>
+        <label class="field"><span>Text</span><textarea name="corp" rows="12" required>${esc(prop.corp)}</textarea></label>
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 10px">Atașat: <a href="${CALE}/facturare/raport.xlsx?de_la=${p.deLa}" data-atasament>${esc(fisier.nume)}</a> — ${FP.lei(r.total)} lei fără TVA, ${r.zile.length} zile.</p>
+        <div class="form-actions"><button class="btn" type="submit">Trimite raportul</button> <a class="btn secondary" href="${paginaPerioadei(p)}">Renunță</a></div>
+      </form>`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: `Trimite raportul de consum ${dataRo(r.deLa)} – ${dataRo(r.panaLaReal || r.panaLa)}`, active: "/rapoarte", body }));
+  });
+
+  router.post(`${CALE}/facturare/email`, async (ctx) => {
+    if (!poateUrca(ctx.user)) return redirect(ctx.res, CALE);
+    const p = perioadaCeruta(ctx);
+    if (!p) return inapoiLaRaport(ctx);
+    const b = ctx.body || {};
+    const inapoi = (t) => redirect(ctx.res, `${CALE}/facturare/email?de_la=${p.deLa}&eroare=${encodeURIComponent(t)}&catre_text=${encodeURIComponent(String(b.catre_text || "").slice(0, 300))}`);
+    const lista = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+    const catre = require("../lib/factura-email").destinatari(lista(b["catre[]"]).concat(lista(b.catre)), b.catre_text);
+    if (!catre.length) return inapoi("Alege sau scrie măcar o adresă de email.");
+    if (catre.length > 8) return inapoi("Cel mult 8 adrese la o trimitere.");
+    const subiect = String(b.subiect || "").trim().slice(0, 200);
+    const corp = String(b.corp || "").trim();
+    if (!subiect || !corp) return inapoi("Subiectul și textul nu pot fi goale.");
+    const r = await FP.raport(p.deLa, p.panaLa);
+    if (!r.produse.length) return inapoi("Perioada n-are nicio zi cu marfă: n-am ce trimite.");
+    const fisier = FP.xlsx(r);
+    const om = (await db.prepare("SELECT * FROM utilizatori WHERE id = ?").get(ctx.user.id).catch(() => null)) || ctx.user;
+    let dus;
+    try {
+      dus = await (FP.__mail || require("../lib/mail")).trimiteDeLa(om, {
+        catre,
+        subiect,
+        corp,
+        atasamente: [{ nume: fisier.nume, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", continut: fisier.buf }],
+      });
+    } catch (e) {
+      return inapoi("Emailul n-a plecat: " + e.message);
+    }
+    const st = await FP.rand(p.deLa, p.panaLa);
+    await FP.noteazaEmail(st, { catre, subiect, user: ctx.user, total: r.total, panaLaReal: r.panaLaReal });
+    await FP.inDrive(st, { nume: fisier.nume, buf: fisier.buf }).catch(() => null);
+    const partener = await partenerSameday();
+    if (partener) {
+      await db
+        .prepare("INSERT INTO interactiuni (partener_id, utilizator_id, tip, subiect, descriere) VALUES (?, ?, 'email', ?, ?)")
+        .run(partener.id, ctx.user.id, subiect, `Raportul de consum ${dataRo(r.deLa)} – ${dataRo(r.panaLaReal || r.panaLa)} (${FP.lei(r.total)} lei fără TVA) trimis la verificat, la ${catre.join(", ")}${dus && dus.expeditor ? ", de pe " + dus.expeditor : ""}.`)
+        .catch(() => null);
+    }
+    console.log(`[comenzi-zi] raportul de consum ${p.deLa} trimis la ${catre.length} adrese de ${ctx.user.nume || "?"}`);
+    redirect(ctx.res, paginaPerioadei(p, "&mesaj=" + encodeURIComponent(`Raportul a plecat pe email la ${catre.join(", ")}${dus && dus.expeditor ? ", de pe " + dus.expeditor : ""}. Când răspunde, generezi factura de aici.`)));
+  });
+
+  router.post(`${CALE}/facturare/factura`, async (ctx) => {
+    if (!poateUrca(ctx.user)) return redirect(ctx.res, CALE);
+    const p = perioadaCeruta(ctx);
+    if (!p) return inapoiLaRaport(ctx);
+    const r = await FP.genereaza({ deLa: p.deLa, panaLa: p.panaLa, user: ctx.user });
+    if (r.ok) {
+      console.log(`[comenzi-zi] factura ciornă #${r.facturaId} a perioadei ${p.deLa} făcută de ${ctx.user.nume || "?"}`);
+      return redirect(ctx.res, `/facturi/${r.facturaId}?mesaj=${encodeURIComponent(r.mesaj)}`);
+    }
+    redirect(ctx.res, paginaPerioadei(p, "&mesaj=" + encodeURIComponent(r.mesaj)));
+  });
+
   router.get(CALE, async (ctx) => {
     const lunaAzi = azi().slice(0, 7);
     const per = perioadaDin(ctx.query || {});
@@ -1962,11 +2150,13 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
           : ""
       }
 
+      ${ctx.query && ctx.query.mesaj ? `<div class="flash" role="status" data-mesaj-raport>${esc(String(ctx.query.mesaj))}</div>` : ""}
+
       <h2>Top produse — ${esc(per.eticheta)}</h2>
       ${tabelProduse(pProd, marjaLuna)}
 
       <h2>Pe zi — ${esc(per.eticheta)}</h2>
-      ${tabelZile(zile, per.eticheta, aziComanda(), { poateFace: poateUrca(ctx.user) })}
+      ${tabelZile(zile, per.eticheta, aziComanda(), { poateFace: poateUrca(ctx.user), stari: await FP.stari().catch(() => new Map()) })}
 
       <h2>Pe luni</h2>
       <p style="font-size:12px;color:var(--text-muted);margin:-4px 0 10px">Apasă pe o lună ca să-i vezi zilele, cu totalul lunii dedesubt.</p>
