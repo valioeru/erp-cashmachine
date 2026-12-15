@@ -238,6 +238,32 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   bine("nota din altă lună nu intră niciodată în luna aleasă", !(await CT.deTrimis({ firma: F, luna: LUNA })).deTrimis.some((g) => g.randuri.some((x) => Number(x.id) === N6)));
   bine("A1–A3 există și stau în aceeași grupă", [A1, A2, A3].every(Boolean) && CT.cheieGrupa({ sursa_tip: "iesire", data: "2031-03-05", operatiune: "productie_in_curs", cont_debit: "331", cont_credit: "711", produs: "Ct folie" }) === "produs|productie_in_curs|331|711|Ct folie" && CT.cheieGrupa({ id: 7, sursa_tip: "receptie", operatiune: "receptie" }) === "nota|7" && Boolean(M2));
 
+  console.log("\n── O singură notă: validată, trimisă, scrisă sau nu ─────────");
+  q(`UPDATE note_contabile SET stare = 'propusa' WHERE id = ${N4}`);
+  let u = await CT.trimiteUna(N4, FIN);
+  bine("nota nevalidată nu pleacă: întâi se validează", !u.ok && /valideaz/.test(u.eroare), JSON.stringify(u));
+  r = await cer("post", `/financiar/note-contabile/${N4}/valideaza`, FIN, { body: { inapoi: "firma=" + F } });
+  egal("„Validează” de pe rând o trece pe validată", [unul(`SELECT stare FROM note_contabile WHERE id = ${N4}`), /ok=/.test(unde(r))], ["validata", true]);
+  r = await cer("post", `/financiar/note-contabile/${N4}/trimite`, FIN, { body: { inapoi: "firma=" + F } });
+  const LOT4 = Number(unul(`SELECT MAX(id) FROM conta_loturi WHERE firma_id = ${F}`));
+  const rand4 = () => q(`SELECT id, stare FROM conta_lot_note WHERE lot_id = ${Number(unul(`SELECT MAX(id) FROM conta_loturi WHERE firma_id = ${F}`))}`);
+  egal("„Trimite în Conta” pune la rând doar nota aceea; nu e încă „scrisă”", [/ok=/.test(unde(r)), (await CT.stare(LOT4)).total, rand4().map((x) => x.stare), (await CT.noteInLucru()).get(N4), (await CT.noteScrise()).has(N4)], [true, 1, ["la_rand"], { stare: "la_rand", mesaj: "" }, false]);
+  r = await cer("post", `/financiar/note-contabile/${N4}/trimite`, FIN, { body: {} });
+  egal("a doua apăsare nu o pune de două ori", [Number(unul(`SELECT COUNT(*) FROM conta_lot_note WHERE lot_id = ${LOT4}`)), /deja%20la%20r/.test(unde(r))], [1, true]);
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: `${LUNA}-01`, la: `${LUNA}-31`, vedere: "paleti" } });
+  bine("în listă nota apare „la rând pentru Conta”, iar scrisele sunt ultimele", r.corp.includes('data-stare-nota="la-rand"') && (r.corp.indexOf('data-stare-nota="scrisa"') < 0 || r.corp.lastIndexOf('data-stare-nota="la-rand"') < r.corp.indexOf('data-stare-nota="scrisa"')), "");
+  await CT.raporteaza({ lot: LOT4, rand: rand4()[0].id, ok: false, mesaj: "Contul 601.X nu există în Conta", user: FIN });
+  egal("dacă nu s-a putut scrie, nota rămâne validată și ține motivul", [unul(`SELECT stare FROM note_contabile WHERE id = ${N4}`), (await CT.noteInLucru()).get(N4), (await CT.noteScrise()).has(N4)], ["validata", { stare: "eroare", mesaj: "Contul 601.X nu există în Conta" }, false]);
+  r = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: `${LUNA}-01`, la: `${LUNA}-31`, vedere: "paleti" } });
+  bine("motivul se vede sub stare, iar nota are iar butonul de trimitere", r.corp.includes("data-nescrisa") && r.corp.includes("Contul 601.X nu există în Conta") && r.corp.includes(`data-trimite-rand="${N4}"`), "");
+  u = await CT.trimiteUna(N4, FIN);
+  await CT.raporteaza({ lot: u.lot, rand: rand4()[0].id, ok: true, ref: "NC 901", user: FIN });
+  egal("abia după ce chiar e scrisă devine „scrisă în Conta”", [(await CT.noteScrise()).get(N4), (await CT.noteInLucru()).has(N4)], ["NC 901", false]);
+  u = await CT.trimiteUna(N4, FIN);
+  bine("o notă scrisă și neschimbată nu se mai trimite", !u.ok && /deja scrisă/.test(u.eroare), JSON.stringify(u));
+  u = await CT.nuMaiEInConta(N4, FIN);
+  egal("nota ștearsă din Conta nu mai apare ca scrisă și se poate trimite din nou", [u.ok, (await CT.noteScrise()).has(N4), (await CT.trimiteUna(N4, FIN)).ok], [true, false, true]);
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);

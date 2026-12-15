@@ -167,6 +167,15 @@ function curata() {
   const ist = r.corp.slice(r.corp.indexOf("data-extrase-istoric"));
   bine("istoricul spune câte tranzacții n-au notă pe cont și de când", ist.includes("data-note-ramase") && ist.includes("6 din 6") && ist.includes("05.04.2031"), "");
 
+  q(`DELETE FROM extrase_banca WHERE cont = '${IBAN}'`);
+  r = await cer("get", "/banca", FIN, { query: { status: "toate", perioada: "custom", de_la: "2031-04-01", pana_la: "2031-04-30" } });
+  bine("când banca extrasului nu se știe și Conta are mai multe 5121, pagina întreabă o dată care e", r.corp.includes("data-cont-conta") && r.corp.includes('value="5121.BRD"') && r.corp.includes('value="5121.BCR"') && r.corp.includes("? = 4111.00044") && /627 = \?/.test(r.corp), "");
+  r = await cer("post", "/banca/cont-conta", FIN, { body: { iban: IBAN, simbol: "4111.00044" } });
+  bine("nu se poate alege altceva decât un cont de bancă", /eroare=/.test(unde(r)), unde(r));
+  r = await cer("post", "/banca/cont-conta", FIN, { body: { iban: IBAN, simbol: "5121.BRD" } });
+  r = await cer("get", "/banca", FIN, { query: { status: "toate", perioada: "custom", de_la: "2031-04-01", pana_la: "2031-04-30" } });
+  bine("după alegere întrebarea dispare și propunerile au contul", !r.corp.includes("data-cont-conta") && r.corp.includes("627 = 5121.BRD"), "");
+
   console.log("\n── Potrivirea după CUI și confirmarea ──────────────────────");
   r = await cer("post", "/banca/potriveste-din-nou", FIN, {});
   egal("încasarea de 1.210 se potrivește cu factura clientului după CUI și sumă; plata cu alt nume, tot după CUI", [/potrivite=2/.test(unde(r)), una(T.inc).status, una(T.inc).factura_id, una(T.pla).status, una(T.pla).factura_id, una(T.cui).status], [true, "potrivita", FV, "potrivita", FA, "nepotrivita"]);
@@ -202,7 +211,7 @@ function curata() {
   egal("toate cele patru note de bancă sunt la rând pentru Conta, fiecare pe documentul ei", (dt.deTrimis || []).filter((g) => /^banca_/.test(g.operatiune)).map((g) => [g.operatiune, g.cont_debit, g.cont_credit, g.suma]).sort(), [["banca_comision", "627", "5121.BRD", 0.51], ["banca_incasare", "5121.BRD", "4111.00044", 1210], ["banca_plata", "401.00888", "5121.BRD", 605], ["banca_plata", "625", "5121.BRD", 85.5]]);
   r = await cer("get", "/banca", FIN, { query: { status: "toate", perioada: "custom", de_la: "2031-04-01", pana_la: "2031-04-30" } });
   if (process.env.DBG) { const j = r.corp.indexOf("data-nota-banca"); console.log("DBG2", j, r.corp.slice(j - 60, j + 160), r.corp.slice(r.corp.indexOf("data-extrase-istoric")).match(/\d+ din \d+/g)); }
-  bine("pe pagină, tranzacțiile cu notă arată conturile și duc la notă; istoricul numără ce a rămas", /data-nota-banca="\d+"><b>627<\/b> = <b>5121\.BRD<\/b>/.test(r.corp) && r.corp.slice(r.corp.indexOf("data-extrase-istoric")).includes("2 din 6"), "");
+  bine("pe pagină, tranzacțiile cu notă arată conturile și duc la notă; cele fără notă rămân de lucrat", /data-nota-banca="\d+"><b>627<\/b> = <b>5121\.BRD<\/b>/.test(r.corp) && r.corp.includes(`data-genereaza-nota="${T.cui}"`), "");
 
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");

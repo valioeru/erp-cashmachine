@@ -180,6 +180,10 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   q(`INSERT INTO conta_conturi (firma_cif, simbol, denumire, sintetic, partener_cif, adus_la) VALUES ('98662', '401.00777', 'Nc Furnizor SA', 0, '98611', '2031-03-01 00:00:00'), ('98662', '401', 'Furnizori', 1, NULL, '2031-03-01 00:00:00')`);
   r = await NC.genereaza();
   egal("recepția ia analiticul furnizorului din planul firmei ei (după CUI): 301 = 401.00777", [scurt(nota("receptie", R1, "stoc:materie")), scurt(nota("receptie", R1, "stoc:consumabile"))[1]], [["301", "401.00777", 5000, "propusa"], "401.00777"]);
+  {
+    const rr = await cer("get", `/financiar/note-contabile/${Number(unul(`SELECT MIN(id) FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R2}`))}`, FIN, { query: {} });
+    bine("la o notă de recepție, lângă formular stă recepția cu ce a intrat", rr.cod === 200 && rr.corp.includes("data-doc-receptie") && rr.corp.includes("Ce a intrat"), rr.cod + " doc:" + rr.corp.includes("data-doc-receptie") + " panou:" + rr.corp.includes("data-panou-document") + " " + rr.corp.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 300));
+  }
   const fara = q(`SELECT cont_credit, explicatie FROM note_contabile WHERE sursa_tip = 'receptie' AND sursa_id = ${R2} AND rol = 'stoc:materie'`)[0];
   bine("pe firma unde furnizorul n-are analitic rămâne sinteticul, iar nota o spune — ERP-ul nu inventează analitice", fara.cont_credit === "408" && /n-are analitic/.test(fara.explicatie), JSON.stringify(fara));
 
@@ -291,6 +295,12 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   egal("factura nelegată de nimic: tot netul e de asociat (notele făcute din ea nu se scad)", [(await NC.facturaCuRest(FB)).net, (await NC.facturaCuRest(FB)).rest], [5000, 5000]);
   r = await cer("get", `/financiar/note-contabile/${N1}`, FIN, { query: {} });
   bine("pagina notei are câmpul „Factura asociată”, cu facturile de ales și cât a rămas din fiecare", r.cod === 200 && r.corp.includes("data-camp-factura") && r.corp.includes(`#${FB} · FZ 3003 · Nc Furnizor SA`) && r.corp.includes("data-cauta-factura"));
+  {
+    const nf = idNota("factura", FB, "cost") || Number(unul(`SELECT MIN(id) FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FB}`));
+    const rp = await cer("get", `/financiar/note-contabile/${nf}`, FIN, { query: {} });
+    const pan = rp.corp.slice(rp.corp.indexOf("data-panou-document"));
+    bine("la „Modifică”, lângă formular stă documentul: factura cu partenerul, data, totalurile și liniile ei, plus celelalte note", rp.cod === 200 && rp.corp.includes("data-nota-cu-document") && pan.includes("data-doc-factura") && pan.includes("FZ 3003") && pan.includes("Nc Furnizor SA") && pan.includes("05.04.2031") && pan.includes("Total factură") && /5\.000,00/.test(pan) && /1\.050,00/.test(pan) && pan.includes("Celelalte note ale documentului") && rp.corp.includes("data-valideaza-nota"), rp.cod + " nota " + nf);
+  }
   const corp = (factura) => ({ cont_debit: "601.01", cont_credit: "301.02", suma: "3000", factura });
   r = await cer("post", `/financiar/note-contabile/${N1}`, FIN, { body: corp(`#${FB} · FZ 3003 · orice text din listă`) });
   egal("prima notă legată: din 5.000 rămân 2.000", [/ok=/.test(unde(r)), (await NC.facturaCuRest(FB)).asociat, (await NC.facturaCuRest(FB)).rest], [true, 3000, 2000]);
