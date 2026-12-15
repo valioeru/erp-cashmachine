@@ -520,6 +520,7 @@ function register(router) {
       </div>
       ${panou}
       </div>
+      ${require("../lib/nume-conturi").scriptAjutor()}
       ${n.id && n.sursa_tip !== "manual" && n.stare !== "propusa" ? `<form method="post" action="${BAZA}/${n.id}/propunere" class="inline-form" style="margin-top:10px"><input type="hidden" name="inapoi" value="${esc(inapoi)}"><button class="link-btn" type="submit">Întoarce nota la propunerea ERP-ului</button></form>` : ""}`,
     });
   };

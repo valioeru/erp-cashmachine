@@ -127,7 +127,7 @@ function register(router) {
 
     const tranzactii = await db
       .prepare(
-        `SELECT t.*, f.document_extern, f.serie, f.numar, p.nume AS partener_nume
+        `SELECT t.*, f.document_extern, f.serie, f.numar, p.nume AS factura_partener
          FROM tranzactii_banca t
          LEFT JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = t.factura_id
          LEFT JOIN parteneri p ON p.id = f.partener_id
@@ -317,7 +317,7 @@ function register(router) {
           esc(t.data),
           `<span style="color:${t.suma >= 0 ? "var(--success)" : "var(--danger)"}">${money(t.suma)}</span>`,
           `<span style="font-size:12px">${esc(String(t.descriere || "").slice(0, 90))}</span>`,
-          t.factura_id ? `<a href="/facturi/${t.factura_id}">${esc(t.document_extern || `${t.serie}-${t.numar}`)}</a><br><span style="font-size:12px">${esc(t.partener_nume || "")}</span>` : "—",
+          t.factura_id ? `<a href="/facturi/${t.factura_id}">${esc(t.document_extern || `${t.serie}-${t.numar}`)}</a><br><span style="font-size:12px">${esc(t.factura_partener || "")}</span>` : "—",
           `<span style="font-size:12px;color:var(--text-muted)">${esc(t.potrivire_motiv || "—")}</span>`,
           celulaNota(t),
           STATUS_LABEL[t.status] || esc(t.status),
@@ -599,12 +599,13 @@ function register(router) {
       </div>
       <datalist id="conturi-banca">${lista.map((c) => `<option value="${esc(c.simbol)}">${esc(c.denumire)}</option>`).join("")}</datalist>
       <form class="form" method="post" action="/banca/${t.id}/nota" style="max-width:720px" data-form-nota-banca>
-        <p style="font-size:13px;color:var(--text-muted)">${nota ? "Nota există deja; o poți corecta." : "Conturile de mai jos sunt propunerea ERP-ului; schimbă-le dacă e cazul."} ${t.suma >= 0 ? "La o încasare, banca e pe debit." : "La o plată, banca e pe credit."} Poți scrie analitic (ex. 4111.00012, 401.00720, 5121.BRD).</p>
+        <p style="font-size:13px;color:var(--text-muted)">${nota ? "Nota există deja; o poți corecta." : "Conturile de mai jos sunt propunerea ERP-ului; schimbă-le dacă e cazul."} ${t.suma >= 0 ? "La o încasare, banca e pe debit." : "La o plată, banca e pe credit."} Scrie numărul contului sau o parte din numele lui (ex. „aectra”, „comision”, „BRD”): dedesubt apar conturile care se potrivesc și explicația celui ales.</p>
         <label class="field"><span>Cont debit</span><input name="cont_debit" value="${esc(v.debit || "")}" list="conturi-banca" required autofocus></label>
         <label class="field"><span>Cont credit</span><input name="cont_credit" value="${esc(v.credit || "")}" list="conturi-banca" required></label>
         <label class="field"><span>Explicație</span><input name="explicatie" value="${esc(v.explicatie || "")}" maxlength="300"></label>
         <div><button class="btn" type="submit">✓ Validează nota</button> <a class="btn secondary" href="/banca">Renunță</a>${t.status === "nepotrivita" ? ` <a class="btn secondary" href="/banca/${t.id}">Leagă de o factură</a>` : ""}</div>
-      </form>`;
+      </form>
+      ${require("../lib/nume-conturi").scriptAjutor()}`;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Nota contabilă a tranzacției", active: "/banca", body }));
   });
 
