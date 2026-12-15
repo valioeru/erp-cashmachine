@@ -1758,7 +1758,10 @@ async function ingestFacturiFurnizori(randuri) {
   }
   const firmaId = Number(f.id);
   const rez = await require("./import").importaFacturi(tabel, { directie: "achizitie", firmaId });
+  // Rândurile pe produse citite din pagina documentului înlocuiesc rândul „Conform document".
+  const linii = await require("../lib/facturi-furnizori-linii").aplica(toate, firmaId).catch((e) => ({ eroare: e.message }));
   return {
+    linii,
     create: rez.create,
     sarite: Number((rez.date || {})["Sărite (deja existau sau rânduri de total)"]) || 0,
     titlu: rez.titlu,
