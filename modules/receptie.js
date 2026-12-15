@@ -640,6 +640,14 @@ function register(router) {
                             style="width:72px" placeholder="pe palet" aria-label="Cât e pe un palet plin" title="Cât e pe un palet plin; ultimul poate fi mai gol">
                    </div>`
                 : ""
+            }${
+              r.sursa === "furnizor"
+                ? `<div style="margin-top:4px;font-size:12px;white-space:nowrap" data-pret-rand>
+                     <input form="lin-${l.id}" name="pret_unitar" inputmode="decimal" autocomplete="off" value="${l.pret_unitar == null ? "" : esc(String(l.pret_unitar).replace(".", ","))}"
+                            style="width:92px${Number(l.pret_unitar) > 0 ? "" : ";border-color:var(--danger)"}" placeholder="preț intrare" aria-label="Prețul de intrare, lei fără TVA" title="Prețul de intrare pe unitate, în lei, fără TVA — din comandă sau de pe factură. Fără el recepția nu se finalizează.">
+                     <span class="mic">lei${Number(l.comanda_furnizor_linie_id) > 0 && Number(l.pret_unitar) > 0 ? " · din comandă" : ""}</span>
+                   </div>`
+                : ""
             }`,
         primita == null
           ? "—"
@@ -842,6 +850,20 @@ function register(router) {
           WHERE id = ? AND receptie_id = ?`
       )
       .run(v.cantitate_primita, locuri[0] || v.loc_id, v.lot, v.conditie, v.motiv, v.stare, paletiNr, paletiPe, lid, id);
+    // Prețul de intrare scris pe rând (lib/pret-intrare.js): se ține minte cine l-a scris și când.
+    {
+      const scrisP = String((ctx.body || {}).pret_unitar === undefined ? "" : (ctx.body || {}).pret_unitar).trim();
+      if (scrisP !== "") {
+        const pretNou = R.cifra(scrisP);
+        if (!(pretNou > 0) || pretNou > 1e7) return redirect(ctx.res, `/depozit/receptie/${id}?eroare=` + encodeURIComponent("Prețul de intrare trebuie să fie un număr mai mare ca zero."));
+        if (!(Math.abs(pretNou - nr(l.pret_unitar)) < 1e-9)) {
+          await db
+            .prepare("UPDATE receptii_linii SET pret_unitar = ?, pret_din = 'manual', pret_nota = NULL, pret_acceptat_de = ?, pret_acceptat_la = ? WHERE id = ? AND receptie_id = ?")
+            .run(pretNou, (ctx.user && ctx.user.nume) || "?", require("../lib/pret-intrare").acumRo(), lid, id);
+          await require("../lib/receptie-modificari").noteaza(id, lid, [{ ce: "preț unitar", vechi: l.pret_unitar == null ? null : Number(l.pret_unitar), nou: pretNou }], ctx.user, "").catch(() => {});
+        }
+      }
+    }
     // Cine, ce și când a schimbat pe rând (lib/receptie-modificari.js).
     await require("../lib/receptie-modificari")
       .noteaza(id, lid, [
@@ -1185,11 +1207,18 @@ function register(router) {
 // ---- Finalizarea: aici se scrie stocul ---------------------------------
 // Funcție, nu doar rută: o cheamă și lista „Gata din producție" din Intrare
 // marfă (modules/gata-productie.js), unde depozitul alocă marfa direct.
-async function finalizeaza(id, user) {
+async function finalizeaza(id, user, opt) {
   const r = await db.prepare("SELECT * FROM receptii WHERE id = ?").get(id);
   if (!r) return { eroare: "Recepția nu există." };
-  const linii = await liniile(id);
-  const v = R.validareFinalizare(r, linii);
+  let linii = await liniile(id);
+  let v = R.validareFinalizare(r, linii);
+  if (v.eroare) return { eroare: v.eroare };
+  // Prețul de intrare e obligatoriu (Vali, 15.12.2026; lib/pret-intrare.js): vine din comandă sau de pe
+  // factură; ce nu se găsește se scrie. Rândurile se citesc din nou, cu prețurile puse acum.
+  const pretIntrare = await require("../lib/pret-intrare").inainteDeFinalizare(id, user, { cere: !(opt && opt.automat) });
+  if (!pretIntrare.ok) return { eroare: pretIntrare.eroare };
+  linii = await liniile(id);
+  v = R.validareFinalizare(r, linii);
   if (v.eroare) return { eroare: v.eroare };
 
   let depozitId = r.depozit_id || null;
@@ -1206,7 +1235,10 @@ async function finalizeaza(id, user) {
     .run(user.nume, acum(), id);
   // Recepția din producție își ia costul pe rând: cel real al comenzii de
   // producție sau cel din rețetă (lib/receptie-cost-productie.js; Vali, 15.12.2026).
-  if (r.sursa === "productie") await require("../lib/receptie-cost-productie").completeaza(id).catch((e) => console.error("[receptie] costul din producție:", e.message));
+  if (r.sursa === "productie") {
+    await require("../lib/receptie-cost-productie").completeaza(id).catch((e) => console.error("[receptie] costul din producție:", e.message));
+    await require("../lib/pret-intrare").dupaProductie(id, user).catch((e) => console.error("[receptie] urma costului:", e.message));
+  }
 
   let scrise = 0;
   const spreFulfillment = R.esteRetur(r.sursa) && String(r.destinatie_stoc || "") === "fulfillment";

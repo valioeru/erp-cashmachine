@@ -1760,6 +1760,8 @@ async function ingestFacturiFurnizori(randuri) {
   const rez = await require("./import").importaFacturi(tabel, { directie: "achizitie", firmaId });
   // Rândurile pe produse citite din pagina documentului înlocuiesc rândul „Conform document".
   const linii = await require("../lib/facturi-furnizori-linii").aplica(toate, firmaId).catch((e) => ({ eroare: e.message }));
+  // Factura cu alt preț decât recepția ei: diferență de ales + anunț (lib/pret-intrare.js).
+  if (linii && !linii.eroare) linii.diferente_de_pret = await require("../lib/pret-intrare").verificaFacturi().catch(() => 0);
   return {
     linii,
     create: rez.create,

@@ -327,7 +327,8 @@ async function inDepozit(user, c, randuri, data) {
     )
   );
   await REC.primesteTot(id);
-  const f = await REC.finalizeaza(id, user);
+  // Prețul e al comenzii; unde comanda n-are, îl cere pasul de paleți (lib/pret-intrare.js).
+  const f = await REC.finalizeaza(id, user, { automat: true });
   const rec = await db.prepare("SELECT numar FROM receptii WHERE id = ?").get(id).catch(() => null);
   const numar = (rec && rec.numar) || "#" + id;
   if (f.eroare) console.error(`[comenzi-furnizor] recepția ${numar} a comenzii ${c.numar} n-a putut fi finalizată: ${f.eroare}`);

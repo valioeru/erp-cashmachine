@@ -96,6 +96,8 @@ function register(router) {
     // Recepțiile din producție rămase fără preț pe rând își iau costul real sau pe cel din rețetă.
     await require("../lib/receptie-cost-productie").dacaETimpul(30).catch((e) => console.error("[note-contabile] costul recepțiilor din producție:", e.message));
     const gen = await NC.genereaza().catch((e) => { console.error("[note-contabile] generarea:", e.message); return { eroare: e.message }; });
+    // Facturile sosite cu alt preț decât recepția lor (lib/pret-intrare.js); notele tocmai au legat recepțiile de facturi.
+    await require("../lib/pret-intrare").dacaETimpul(20).catch((e) => console.error("[note-contabile] prețul de intrare:", e.message));
     const f = await FF.citeste(q, null, { implicit: "luna", faraCumulat: true });
     const operatiune = NC.OPERATIUNI[q.operatiune] ? String(q.operatiune) : "";
     const stare = STARI[q.stare] ? String(q.stare) : "";
@@ -355,6 +357,35 @@ function register(router) {
     const r = await CT.opreste((ctx.body || {}).lot, "", ctx.user).catch((e) => ({ ok: false, eroare: "Trimiterea n-a putut fi oprită: " + e.message }));
     inapoiConta(ctx, r.ok ? "ok" : "eroare", r.ok ? "Trimiterea a fost oprită. Ce nu s-a scris rămâne nescris." : r.eroare);
   });
+  // Prețul de intrare scris din panoul notei, pe rândul unei recepții finalizate fără preț (lib/pret-intrare.js).
+  // Trece prin modificarea recepției, deci rămâne în istoricul ei și ajunge pe paleți; apoi notele se refac.
+  router.post(BAZA + "/receptie-pret", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    const notaId = parseInt(b.nota, 10) || 0;
+    const inapoi = (m) => redirect(ctx.res, notaId ? `${BAZA}/${notaId}?mesaj=${encodeURIComponent(m)}` : `${BAZA}?mesaj=${encodeURIComponent(m)}`);
+    const l = await db.prepare("SELECT l.id, l.receptie_id, l.produs_id, l.pret_unitar FROM receptii_linii l WHERE l.id = ?").get(parseInt(b.linie, 10) || 0).catch(() => null);
+    if (!l) return inapoi("Rândul recepției nu mai există.");
+    if (Number(l.pret_unitar) > 0) return inapoi("Rândul are deja preț; se schimbă de pe pagina recepției, cu motiv.");
+    const pret = Number(String(b.pret || "").trim().replace(/\s/g, "").replace(",", "."));
+    if (!(pret > 0) || pret > 1e7) return inapoi("Prețul trebuie să fie un număr mai mare ca zero.");
+    const om = Object.assign({}, ctx.user, { rol: ["admin", "depozit", "productie", "financiar", "achizitii"].includes(String(ctx.user.rol)) ? ctx.user.rol : "financiar" });
+    const r = await require("../lib/receptie-modificari").modificaLinie(l.receptie_id, l.id, { pret_unitar: String(pret), motiv_modificare: "Preț de intrare scris din nota contabilă" }, om);
+    if (!r.ok) return inapoi("N-am putut pune prețul: " + (r.eroare || "?"));
+    const cand = require("../lib/pret-intrare").acumRo();
+    await db.prepare("UPDATE receptii_linii SET pret_din = 'manual', pret_acceptat_de = ?, pret_acceptat_la = ? WHERE id = ?").run(ctx.user.nume || "?", cand, l.id);
+    // Paleții rândului care aveau doar o estimare iau și ei prețul scris.
+    if (l.produs_id) {
+      const sursa = `preț scris pe recepție de ${ctx.user.nume || "?"}`;
+      await db.prepare("UPDATE ct_paleti SET pret_unitar = ?, pret_sursa = ? WHERE receptie_id = ? AND produs_id = ? AND (pret_unitar IS NULL OR pret_unitar = 0 OR pret_sursa LIKE 'estimat:%' OR pret_sursa LIKE 'costul din rețetă%' OR pret_sursa LIKE 'costul de producție de pe produs%' OR pret_sursa LIKE 'preț de achiziție de pe produs%')").run(pret, sursa, l.receptie_id, l.produs_id).catch(() => {});
+      await db.prepare("UPDATE ct_palet_linii SET pret_unitar = ?, pret_sursa = ? WHERE produs_id = ? AND palet_id IN (SELECT id FROM ct_paleti WHERE receptie_id = ?) AND (pret_unitar IS NULL OR pret_unitar = 0 OR pret_sursa LIKE 'estimat:%' OR pret_sursa LIKE 'costul din rețetă%' OR pret_sursa LIKE 'costul de producție de pe produs%' OR pret_sursa LIKE 'preț de achiziție de pe produs%')").run(pret, sursa, l.produs_id, l.receptie_id).catch(() => {});
+    }
+    await NC.genereaza().catch((e) => console.error("[note-contabile] refacerea după preț:", e.message));
+    console.log(`[note-contabile] ${ctx.user.nume || "?"} a pus prețul ${pret} pe rândul ${l.id} al recepției ${l.receptie_id}`);
+    inapoi(`Prețul de intrare ${String(pret).replace(".", ",")} lei a fost pus pe recepție și pe paleții ei, acceptat de ${ctx.user.nume || "?"}. Notele recepției s-au refăcut.`);
+  });
+
   // Toate notele cu valoare ale lunii devin „validate": cineva le-a văzut și sunt bune de trimis.
   router.post(BAZA + "/conta/valideaza-luna", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
@@ -473,11 +504,19 @@ function register(router) {
     if (n.sursa_tip === "receptie") {
       const r = await db.prepare("SELECT r.*, p.nume AS partener, p.cui FROM receptii r LEFT JOIN parteneri p ON p.id = r.partener_id WHERE r.id = ?").get(Number(n.sursa_id)).catch(() => null);
       if (r) {
-        const linii = await db.prepare("SELECT l.produs_id, COALESCE(NULLIF(TRIM(l.produs_text), ''), pr.denumire) AS produs, l.cantitate_primita, l.cantitate_asteptata, l.um, l.pret_unitar, l.pret_nota FROM receptii_linii l LEFT JOIN produse pr ON pr.id = l.produs_id WHERE l.receptie_id = ? ORDER BY l.id LIMIT 60").all(r.id).catch(() => []);
+        const linii = await db.prepare("SELECT l.produs_id, COALESCE(NULLIF(TRIM(l.produs_text), ''), pr.denumire) AS produs, l.id, l.cantitate_primita, l.cantitate_asteptata, l.um, l.pret_unitar, l.pret_nota, l.pret_din, l.pret_acceptat_de, l.pret_acceptat_la FROM receptii_linii l LEFT JOIN produse pr ON pr.id = l.produs_id WHERE l.receptie_id = ? ORDER BY l.id LIMIT 60").all(r.id).catch(() => []);
         // Recepția fără rânduri (marfa intrată direct pe paleți): arătăm paleții ei, strânși pe produs și preț.
         if (!linii.length)
           for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate_primita, c.um, c.pret_unitar FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1, c.um, c.pret_unitar ORDER BY 1 LIMIT 60").all(r.id).catch(() => []))
             linii.push(x);
+        const formaPret = (l, rr) =>
+          l.faraPretPeRand && rr.stare === "finalizata"
+            ? `<form method="post" action="${BAZA}/receptie-pret" style="display:flex;gap:4px;align-items:center;margin-top:4px" data-scrie-pret>
+                 <input type="hidden" name="linie" value="${l.id}"><input type="hidden" name="nota" value="${n.id}">
+                 <input name="pret" inputmode="decimal" required placeholder="preț / ${esc(l.um || "UM")}" style="width:96px;padding:2px 6px" title="Prețul de intrare, fără TVA. Trece pe recepție și pe paleții ei; se ține minte cine l-a scris.">
+                 <button class="btn small" type="submit">Pune prețul</button>
+               </form>`
+            : "";
         const cant = (l) => Number(l.cantitate_primita != null ? l.cantitate_primita : l.cantitate_asteptata) || 0;
         // Suma notei vine de pe PALEȚII recepției, nu de pe rândurile ei (Vali, 15.12.2026: „de unde ia suma
         // aici? și de ce nu are la intrare?"). La marfa făcută de noi rândul recepției n-are preț: costul e scris
@@ -489,6 +528,8 @@ function register(router) {
         }
         const faraPretL = linii.filter((l) => !(Number(l.pret_unitar) > 0));
         const grupeP = [...new Set(peNume.values())];
+        // Rândul fără preț: aici se poate scrie prețul, fără drum până la recepție (Vali, 15.12.2026).
+        for (const l of linii) l.faraPretPeRand = l.id && !(Number(l.pret_unitar) > 0);
         for (const l of linii) {
           if (Number(l.pret_unitar) > 0) continue;
           // După produs, apoi după nume; un singur rând fără preț și un singur produs pe paleți sunt același lucru.
@@ -501,7 +542,7 @@ function register(router) {
         const total = linii.reduce((t, l) => t + cant(l) * (Number(l.pret_unitar) || 0), 0);
         corp += `<h3 style="margin:${corp ? "14px" : "0"} 0 6px">Recepția ${esc(r.numar || "#" + r.id)}</h3>
           <div class="detail-grid" data-doc-receptie>${rand("Furnizor", esc(r.partener || "—") + (r.cui ? ` · CUI ${esc(r.cui)}` : ""))}${rand("Data", dataRo(String(r.data || r.finalizata_la || r.creata_la || "").slice(0, 10)))}${rand("Documentul furnizorului", esc(r.document_extern || "—"))}${rand("Valoare recepție", `<strong>${money(total)}</strong>`)}</div>
-          ${tabel(["Ce a intrat", "Cant.", "UM", "Preț", "Valoare"], linii.map((l) => [esc(l.produs || ""), cant(l).toLocaleString("ro-RO"), esc(l.um || ""), l.pret_unitar != null ? money(l.pret_unitar) + (!l.dinPaleti && String(l.pret_nota || "").startsWith("calculat:") ? `<div data-pret-calculat style="font-size:11px;color:var(--text-muted)">${esc(l.pret_nota)}</div>` : "") + (l.dinPaleti ? `<div data-pret-din-paleti style="font-size:11px;color:var(--text-muted)">${esc(l.dinPaleti)}; pe rândul recepției nu e scris preț</div>` : "") : '<span class="badge rosu">fără preț</span>', money(cant(l) * (Number(l.pret_unitar) || 0))]))}`;
+          ${tabel(["Ce a intrat", "Cant.", "UM", "Preț", "Valoare"], linii.map((l) => [esc(l.produs || ""), cant(l).toLocaleString("ro-RO"), esc(l.um || ""), l.pret_unitar != null ? money(l.pret_unitar) + (!l.dinPaleti && String(l.pret_nota || "").startsWith("calculat:") ? `<div data-pret-calculat style="font-size:11px;color:var(--text-muted)">${esc(l.pret_nota)}</div>` : "") + (l.dinPaleti ? `<div data-pret-din-paleti style="font-size:11px;color:var(--text-muted)">${esc(l.dinPaleti)}; pe rândul recepției nu e scris preț</div>` : "") + (!l.faraPretPeRand && l.pret_acceptat_de ? `<div data-pret-acceptat style="font-size:11px;color:var(--text-muted)">${l.pret_din === "comanda" ? "din comandă" : l.pret_din === "factura" ? "de pe factură" : l.pret_din === "calculat" ? "calculat" : "scris de mână"} · acceptat de ${esc(l.pret_acceptat_de)}, ${esc(dataRo(String(l.pret_acceptat_la || "").slice(0, 10)))} ${esc(String(l.pret_acceptat_la || "").slice(11, 16))}</div>` : "") + formaPret(l, r) : '<span class="badge rosu">fără preț</span>' + formaPret(l, r), money(cant(l) * (Number(l.pret_unitar) || 0))]))}`;
       }
     }
     if (n.sursa_tip === "banca") {
@@ -547,6 +588,7 @@ function register(router) {
       active: "/financiar",
       body: `
       ${subnavFinanciar(BAZA, ctx.user)}
+      ${ctx.query && ctx.query.mesaj ? `<div class="flash" role="status" data-mesaj-nota>${esc(String(ctx.query.mesaj))}</div>` : ""}
       ${ctx.query && ctx.query.eroare ? `<div class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : ""}
       ${n.id ? `<div class="detail-box" style="max-width:720px"><strong>${esc(NC.OPERATIUNI[n.operatiune] || n.operatiune)}</strong> · ${esc(n.document || "")}<div style="font-size:13px">${esc(n.explicatie || "")}</div>
         <div style="font-size:12px;color:var(--text-muted)">Stare: ${n.stare}${n.modificat_de ? ` · ${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}` : ""}. O notă modificată sau validată nu mai e recalculată de ERP.</div></div>` : ""}
