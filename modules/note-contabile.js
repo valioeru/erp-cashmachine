@@ -464,10 +464,24 @@ function register(router) {
           for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate_primita, c.um, c.pret_unitar FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1, c.um, c.pret_unitar ORDER BY 1 LIMIT 60").all(r.id).catch(() => []))
             linii.push(x);
         const cant = (l) => Number(l.cantitate_primita != null ? l.cantitate_primita : l.cantitate_asteptata) || 0;
+        // Suma notei vine de pe PALEȚII recepției, nu de pe rândurile ei (Vali, 15.12.2026: „de unde ia suma
+        // aici? și de ce nu are la intrare?"). La marfa făcută de noi rândul recepției n-are preț: costul e scris
+        // pe paleți (din rețetă sau estimat). Unde rândul e gol, se arată costul paleților, cu sursa lui.
+        const peNume = new Map();
+        for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate, SUM(COALESCE(c.cantitate_intrare, c.cantitate) * COALESCE(c.pret_unitar, 0)) AS valoare, SUM(CASE WHEN COALESCE(c.pret_unitar, 0) > 0 THEN 0 ELSE 1 END) AS fara, MAX(c.pret_sursa) AS sursa FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1").all(r.id).catch(() => []))
+          peNume.set(String(x.produs || "").trim().toLowerCase(), x);
+        for (const l of linii) {
+          if (Number(l.pret_unitar) > 0) continue;
+          const p = peNume.get(String(l.produs || "").trim().toLowerCase());
+          if (!p || !(Number(p.valoare) > 0) || !(Number(p.cantitate) > 0)) continue;
+          l.pret_unitar = Number(p.valoare) / Number(p.cantitate);
+          l.cantitate_primita = Number(p.cantitate);
+          l.dinPaleti = `costul de pe paleți${p.sursa ? ": " + p.sursa : ""}${Number(p.fara) ? ` (${p.fara} fără cost)` : ""}`;
+        }
         const total = linii.reduce((t, l) => t + cant(l) * (Number(l.pret_unitar) || 0), 0);
         corp += `<h3 style="margin:${corp ? "14px" : "0"} 0 6px">Recepția ${esc(r.numar || "#" + r.id)}</h3>
           <div class="detail-grid" data-doc-receptie>${rand("Furnizor", esc(r.partener || "—") + (r.cui ? ` · CUI ${esc(r.cui)}` : ""))}${rand("Data", dataRo(String(r.data || r.finalizata_la || r.creata_la || "").slice(0, 10)))}${rand("Documentul furnizorului", esc(r.document_extern || "—"))}${rand("Valoare recepție", `<strong>${money(total)}</strong>`)}</div>
-          ${tabel(["Ce a intrat", "Cant.", "UM", "Preț", "Valoare"], linii.map((l) => [esc(l.produs || ""), cant(l).toLocaleString("ro-RO"), esc(l.um || ""), l.pret_unitar != null ? money(l.pret_unitar) : '<span class="badge rosu">fără preț</span>', money(cant(l) * (Number(l.pret_unitar) || 0))]))}`;
+          ${tabel(["Ce a intrat", "Cant.", "UM", "Preț", "Valoare"], linii.map((l) => [esc(l.produs || ""), cant(l).toLocaleString("ro-RO"), esc(l.um || ""), l.pret_unitar != null ? money(l.pret_unitar) + (l.dinPaleti ? `<div data-pret-din-paleti style="font-size:11px;color:var(--text-muted)">${esc(l.dinPaleti)}; pe rândul recepției nu e scris preț</div>` : "") : '<span class="badge rosu">fără preț</span>', money(cant(l) * (Number(l.pret_unitar) || 0))]))}`;
       }
     }
     if (n.sursa_tip === "banca") {
@@ -478,9 +492,12 @@ function register(router) {
           <p style="font-size:13px;white-space:pre-wrap">${esc(t.descriere || "")}</p><a href="/banca/${t.id}/nota">deschide în Bancă</a>`;
     }
     // Celelalte note ale aceluiași document: se vede dintr-o privire cum arată toată înregistrarea.
-    const surori = n.sursa_tip !== "manual" ? await db.prepare("SELECT id, operatiune, cont_debit, cont_credit, suma, stare FROM note_contabile WHERE sursa_tip = ? AND sursa_id = ? AND id <> ? ORDER BY id LIMIT 30").all(n.sursa_tip, n.sursa_id, n.id).catch(() => []) : [];
+    const surori = n.sursa_tip !== "manual" ? await db.prepare("SELECT id, firma_id, operatiune, cont_debit, cont_credit, suma, stare FROM note_contabile WHERE sursa_tip = ? AND sursa_id = ? AND id <> ? ORDER BY id LIMIT 30").all(n.sursa_tip, n.sursa_id, n.id).catch(() => []) : [];
+    // Conturile poartă descrierea la trecerea cu mouse-ul, ca în listă (Vali, 15.12.2026).
+    const numeS = surori.length ? await require("../lib/nume-conturi").incarca().catch(() => null) : null;
+    const contS = (c, x) => (numeS ? numeS.html(c, x.firma_id || n.firma_id) : `<b>${esc(c)}</b>`);
     if (surori.length)
-      corp += `<h3 style="margin:14px 0 6px">Celelalte note ale documentului</h3>${table(["Operațiune", "Debit", "Credit", "Sumă", "Stare", ""], surori.map((x) => [esc(NC.OPERATIUNI[x.operatiune] || x.operatiune), `<b>${esc(x.cont_debit)}</b>`, `<b>${esc(x.cont_credit)}</b>`, money(x.suma), esc(x.stare), `<a href="${BAZA}/${x.id}">deschide</a>`]))}`;
+      corp += `<h3 style="margin:14px 0 6px">Celelalte note ale documentului</h3>${table(["Operațiune", "Debit", "Credit", "Sumă", "Stare", ""], surori.map((x) => [esc(NC.OPERATIUNI[x.operatiune] || x.operatiune), contS(x.cont_debit, x), contS(x.cont_credit, x), money(x.suma), esc(x.stare), `<a href="${BAZA}/${x.id}">deschide</a>`]))}`;
     if (!corp) return "";
     return `<div class="detail-box" data-panou-document style="flex:1 1 420px;min-width:320px;max-width:760px;margin:0">${corp}</div>`;
   };
