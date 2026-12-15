@@ -105,6 +105,7 @@ const egal = (d, a, b) => bine(d + " = " + JSON.stringify(b), JSON.stringify(a) 
 const zlib = require("zlib");
 const PDF = require("./lib/pdf-text");
 const EB = require("./lib/extras-brd");
+const EI = require("./lib/extrase-istoric");
 const F = 98751;
 const FIN = { id: 98752, nume: "Eb Stefania", rol: "financiar" };
 const FISIER = "eb-extras-test.pdf";
@@ -113,6 +114,7 @@ const MOALE = "­"; // „cratima moale" cu care BRD scrie minusul
 
 function curata() {
   q(`DELETE FROM tranzactii_banca WHERE fisier IN ('${FISIER}', 'eb-stricat.pdf', 'eb-altceva.pdf')`);
+  q(`DELETE FROM extrase_banca WHERE cont = '${IBAN}' OR fisier LIKE 'eb-%'`);
   q(`DELETE FROM utilizatori WHERE id = ${FIN.id}`);
   q(`DELETE FROM firme WHERE id = ${F}`);
 }
@@ -248,6 +250,29 @@ function extrasul({ sumaA = "1.139,82", soldFinal = "5.739,31", titlu = "Extras 
   bine("un PDF fără pagini citibile e refuzat cu un mesaj", r.cod === 200 && /PDF/.test(r.corp) && Number(unul("SELECT COUNT(*) FROM tranzactii_banca WHERE fisier = 'eb-altceva.pdf'")) === 0, r.cod + " " + String(r.corp).replace(/<[^>]+>/g, " ").slice(-200));
   r = await cer("get", "/banca", FIN, { query: { importate: "4", propuse: "1", sarite: "2", extras: "Extras BRD EB FIRMA SRL" } });
   bine("pagina Bancă primește PDF, spune cum și arată rezultatul importului", r.cod === 200 && r.corp.includes('accept=".csv,.xls,.xlsx,.pdf"') && r.corp.includes("data-pdf-brd") && r.corp.includes("data-mesaj-import") && r.corp.includes("Extras BRD EB FIRMA SRL"), r.cod);
+
+  console.log("\n── Istoricul extraselor și Drive ───────────────────────────");
+  const ist = q(`SELECT * FROM extrase_banca WHERE cont = '${IBAN}'`);
+  egal("extrasul urcat de două ori rămâne un singur rând în istoric, cu perioada, soldurile și firma lui", ist.map((e) => [e.de_la, e.pana_la, Number(e.sold_initial), Number(e.sold_final), Number(e.tranzactii), Number(e.firma_id), e.banca]), [["2031-12-01", "2031-12-15", 50000, 5739.31, 4, F, "BRD"]]);
+  bine("fără Drive legat, importul rămâne făcut și rândul ține minte de ce fișierul nu e sus", ist[0] && !ist[0].drive_link && /GOOGLE_DRIVE_FOLDER/.test(ist[0].drive_motiv || ""), JSON.stringify(ist[0] && ist[0].drive_motiv));
+  egal("extrasul stricat nu ajunge în istoric", Number(unul("SELECT COUNT(*) FROM extrase_banca WHERE fisier IN ('eb-stricat.pdf', 'eb-altceva.pdf')")), 0);
+  const urcari = [];
+  const driveFals = { cale: async (b) => { urcari.push(["cale", b]); return "dosar1"; }, urca: async (o) => { urcari.push(["urca", o.nume, o.mime, o.parinte, o.continut.length]); return { id: "fis1", link: "https://drive.test/fis1" }; } };
+  const vechiDosar = process.env.GOOGLE_DRIVE_FOLDER;
+  process.env.GOOGLE_DRIVE_FOLDER = "radacina";
+  const dr = await EI.inDrive(ist[0].id, { nume: FISIER, mime: "application/pdf", continut: bun }, driveFals);
+  if (vechiDosar === undefined) delete process.env.GOOGLE_DRIVE_FOLDER; else process.env.GOOGLE_DRIVE_FOLDER = vechiDosar;
+  egal("în Drive fișierul merge în Extrase bancă / firmă / cont / an, cu perioada în nume", [dr.inDrive, urcari[0][1], urcari[1].slice(1, 4)], [true, ["Extrase bancă", "Eb Firma SRL", `BRD ${IBAN} RON`, "2031"], ["Extras BRD RON 2031-12-01 - 2031-12-15.pdf", "application/pdf", "dosar1"]]);
+  egal("…și legătura rămâne pe rând, fără motivul vechi", q(`SELECT drive_link, drive_motiv FROM extrase_banca WHERE id = ${ist[0].id}`).map((e) => [e.drive_link, e.drive_motiv]), [["https://drive.test/fis1", null]]);
+  egal("golurile: zilele dintre început și ieri care nu sunt în niciun extras", EI.goluri([{ de_la: "2026-12-01", pana_la: "2026-12-05" }, { de_la: "2026-12-04", pana_la: "2026-12-08" }, { de_la: "2026-12-11", pana_la: "2026-12-12" }], "2026-12-01", "2026-12-14"), [{ de_la: "2026-12-09", pana_la: "2026-12-10" }, { de_la: "2026-12-13", pana_la: "2026-12-14" }]);
+  egal("un cont acoperit până ieri n-are nimic de urcat; unul fără extrase are toată perioada", [EI.goluri([{ de_la: "2026-11-20", pana_la: "2026-12-14" }], "2026-12-01", "2026-12-14"), EI.goluri([], "2026-12-01", "2026-12-03")], [[], [{ de_la: "2026-12-01", pana_la: "2026-12-03" }]]);
+  egal("soldurile care nu se leagă între două extrase consecutive sunt semnalate", EI.rupturi([{ de_la: "2026-12-01", pana_la: "2026-12-05", sold_initial: 10, sold_final: 20 }, { de_la: "2026-12-06", pana_la: "2026-12-08", sold_initial: 20, sold_final: 5 }, { de_la: "2026-12-09", pana_la: "2026-12-10", sold_initial: 7, sold_final: 9 }]), [{ dupa: "2026-12-08", inainte: "2026-12-09", sold_final: 5, sold_initial: 7 }]);
+  r = await cer("get", "/banca", FIN, { query: { importate: "4", propuse: "0", sarite: "0", drive: "1" } });
+  const bucata = r.corp.slice(r.corp.indexOf("data-extrase-istoric"));
+  bine("pagina arată istoricul pe conturi: perioada, legătura spre Drive și ce mai e de urcat", r.cod === 200 && bucata.includes("data-extrase-cont") && bucata.includes("01.12.2031 – 15.12.2031") && bucata.includes("https://drive.test/fis1") && bucata.includes("data-extrase-lipsa") && r.corp.includes("Fișierul e salvat în Drive"), r.cod);
+  r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-extras.csv", data: Buffer.from("Data,Descriere,Suma\n2031-12-02,Eb proba unu,10.00\n2031-12-04,Eb proba doi,-3.50\n") }] } } });
+  egal("și un extras CSV rămâne în istoric, cu zilele lui", [/importate=2/.test(unde(r)), q("SELECT de_la, pana_la, tranzactii, cont FROM extrase_banca WHERE fisier = 'eb-extras.csv'").map((e) => [e.de_la, e.pana_la, Number(e.tranzactii), e.cont])], [true, [["2031-12-02", "2031-12-04", 2, null]]]);
+  q("DELETE FROM tranzactii_banca WHERE fisier = 'eb-extras.csv'");
 
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
