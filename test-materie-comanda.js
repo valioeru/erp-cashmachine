@@ -13,7 +13,7 @@
 //   • FURNIZORUL vine singur doar când nu e nimic de ales: comanda n-are
 //     furnizor, iar materia e pe stoc de la unul singur. Ajunge și pe linia
 //     clientului, „din producție". Un furnizor deja ales nu se rescrie.
-//   • DIN REȚETĂ: materialele rețetei aflate pe stoc apar ca butoane.
+//   • DIN REȚETĂ: materialele rețetei apar în propunerea de cerut din depozit, cu cantitate (15.12.2026).
 //   • DOAR producția, depozitul și adminul aleg materia primă.
 //   • FIȘA DE LOT o arată, cu furnizorul; fără materie primă, fișa e ca înainte.
 //
@@ -296,8 +296,9 @@ function palet(produs, cant, um, categorie, furnizorId, furnizorText, iesit) {
   // ------------------------------------------------------------------------
   console.log("\n4. Materialele din rețetă, pe stoc");
   cas = caseta((await cer("get", `/productie/${CP_RETETA}`, MIHAI)).corp);
-  bine("apar ca butoane, cu cât e pe stoc", /materie-sugestii[\s\S]*name="materie_produs_id" value="97901"[\s\S]*TMC Carton ondulat CO3 <span class="mic">· 1\.000 buc<\/span>/.test(cas), cas.slice(0, 600));
-  bine("…doar cele care sunt pe stoc", !/name="materie_produs_id" value="97904"/.test(cas));
+  // De la 15.12.2026 materialele rețetei stau în „De cerut din depozit, după rețetă", cu cantitatea propusă (lib/necesar-sugerat.js).
+  bine("apar în propunerea de cerut din depozit, cu cât e pe stoc", /data-materie-propusa[\s\S]*data-propunere="97901"[\s\S]*name="materie_produs_id" value="97901"[\s\S]*TMC Carton ondulat CO3[\s\S]*pe stoc 1\.000 buc/.test(cas), cas.slice(0, 900));
+  bine("…iar cel care nu e pe stoc apare și el, spus pe față", /data-propunere="97904"[\s\S]*nu e pe stoc/.test(cas));
   await pune(CP_RETETA, MIHAI, { body: { materie_produs_id: String(M1) } });
   cas = caseta((await cer("get", `/productie/${CP_RETETA}`, MIHAI)).corp);
   bine("materia deja aleasă nu mai e propusă", !cas.includes("materie-sugestii") && Number(rand(CP_RETETA).materie_produs_id) === M1);
