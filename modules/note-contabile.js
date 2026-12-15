@@ -29,6 +29,16 @@ function stareaGrupei(g, scrise) {
   if (g.validate || g.modificate) return `<span class="badge galben">${g.validate} validate${g.modificate ? ", " + g.modificate + " modificate" : ""} din ${g.note}</span>`;
   return '<span class="badge gri">propuse</span>';
 }
+// Ordinea listei (Vali, 15.12.2026): sus ce e de modificat (roșu, „de verificat"), apoi pe categorii (felul operațiunii,
+// în ordinea din NC.OPERATIUNI), iar în categorie zilele descrescător, cea mai recentă notă prima.
+function inOrdine(randuri, stareHtml, ziua) {
+  const categorii = Object.keys(NC.OPERATIUNI);
+  const loc = (op) => { const i = categorii.indexOf(op); return i < 0 ? categorii.length : i; };
+  return randuri
+    .map((r, i) => ({ r, i, rosu: stareHtml(r).includes('data-stare-nota="de-verificat"') ? 0 : 1, cat: loc(r.operatiune), zi: String(ziua(r) || "") }))
+    .sort((a, b) => a.rosu - b.rosu || a.cat - b.cat || (a.zi < b.zi ? 1 : a.zi > b.zi ? -1 : 0) || a.i - b.i)
+    .map((x) => x.r);
+}
 const BAZA = "/financiar/note-contabile";
 const CT = require("../lib/conta-trimitere");
 
@@ -60,9 +70,9 @@ function register(router) {
     const AFISATE = 3000;
     // Din oficiu notele se văd STRÂNSE PE PRODUS (Vali, 14.12.2026); „pe paleți" arată fiecare mișcare.
     const pePaleti = String(q.vedere || "") === "paleti";
-    const note = pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [];
-    const stranse = pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
     const scrise = await CT.noteScrise().catch(() => new Map());
+    const note = inOrdine(pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [], (n) => stareaNotei(n, scrise), (n) => n.data);
+    const stranse = inOrdine(pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare }), (g) => stareaGrupei(g, scrise), (g) => g.la);
     const rez = await NC.rezumat({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
     const total = rez.suma;
     const centr = rez.centralizator;
@@ -111,7 +121,7 @@ function register(router) {
         <a class="btn small secondary" href="${BAZA}/export.xlsx?${coada}" data-export-xlsx>Descarcă Excel</a> <a class="btn small secondary" href="${BAZA}/export.csv?${coada}">Descarcă CSV</a> <a class="btn small secondary" href="${BAZA}/noua?${FF.coada(f)}">+ Notă scrisă de mână</a></h2>
       ${
         !pePaleti && stranse.length
-          ? `<p style="font-size:13px;color:var(--text-muted);margin:0 0 6px">O linie pe operațiune, produs și pereche de conturi, cu suma tuturor paleților din perioadă. Așa pleacă și în SmartBill Conta. Conturile se schimbă la „pe paleți” sau din regulile de mai jos.</p>` +
+          ? `<p style="font-size:13px;color:var(--text-muted);margin:0 0 6px"><span data-ordine-note>Sus e ce e de verificat (roșu), apoi pe categorii, cu cea mai recentă zi prima.</span> O linie pe operațiune, produs și pereche de conturi, cu suma tuturor paleților din perioadă. Așa pleacă și în SmartBill Conta. Conturile se schimbă la „pe paleți” sau din regulile de mai jos.</p>` +
             table(
               ["Perioada", "Operațiune", "Produs", "Debit", "Credit", "Note", "Sumă", "Stare", ""],
               stranse.map((g) => [

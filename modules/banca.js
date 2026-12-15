@@ -28,6 +28,7 @@ const { rezumatPeLuni, aduna } = require("../lib/rezumat-zile");
 const { send, redirect } = require("../lib/router");
 const { parseFisier, normalizeHeader, parseNumar, parseData } = require("../lib/import-utils");
 const EB = require("../lib/extras-brd");
+const EI = require("../lib/extrase-istoric");
 
 const SUB_TOTAL =
   "(SELECT factura_id, SUM(cantitate * pret_unitar * (1 + COALESCE(cota_tva,0) / 100.0)) AS total FROM facturi_linii GROUP BY factura_id)";
@@ -159,10 +160,42 @@ function register(router) {
       ignorata: '<span class="badge gri">ignorată</span>',
     };
 
+    // Istoricul extraselor, pe conturi: ce e urcat, ce lipsește, unde e fișierul în Drive.
+    const ro = (d) => String(d || "").slice(0, 10).split("-").reverse().join(".");
+    const perioada = (g) => (g.de_la === g.pana_la ? ro(g.de_la) : `${ro(g.de_la)} – ${ro(g.pana_la)}`);
+    const conturi = await EI.peConturi();
+    const istoric = conturi.length
+      ? conturi
+          .map((g) => {
+            const titlu = g.cont ? `${esc(g.firma || "")} · ${esc([g.banca, g.cont, g.valuta].filter(Boolean).join(" "))}` : "Extrase CSV / Excel (fără cont în fișier)";
+            const lipsa = !g.cont
+              ? ""
+              : g.goluri.length || g.rupturi.length
+              ? `<p data-extrase-lipsa style="margin:6px 0"><span class="badge rosu">de urcat</span> ${g.goluri.map((x) => esc(perioada(x))).join(", ")}${
+                  g.rupturi.length ? `${g.goluri.length ? "; " : ""}soldurile nu se leagă între ${g.rupturi.map((x) => `${ro(x.dupa)} și ${ro(x.inainte)}`).join(", ")} — lipsesc tranzacții` : ""
+                }</p>`
+              : `<p data-extrase-la-zi style="margin:6px 0"><span class="badge verde">la zi</span> urcat până la ${ro(g.pana_la)} inclusiv, sold ${money(g.sold)}</p>`;
+            return `<div data-extrase-cont style="margin-top:14px"><h3 style="margin:0 0 4px">${titlu}</h3>${lipsa}${table(
+              ["Perioada", "Sold inițial", "Sold final", "Tranzacții", "Urcat", "Fișier"],
+              g.extrase.map((e) => [
+                esc(perioada(e)),
+                e.sold_initial == null ? "—" : money(e.sold_initial),
+                e.sold_final == null ? "—" : money(e.sold_final),
+                String(e.tranzactii || 0),
+                `<span style="font-size:12px">${esc(String(e.urcat_la || "").slice(0, 16))}${e.urcat_de_nume ? " · " + esc(e.urcat_de_nume) : ""}</span>`,
+                e.drive_link
+                  ? `<a href="${esc(e.drive_link)}" target="_blank" rel="noopener">în Drive</a>`
+                  : `<span style="font-size:12px;color:var(--warn)" title="${esc(e.drive_motiv || "")}">nu e în Drive${e.drive_motiv ? " — " + esc(String(e.drive_motiv).slice(0, 60)) : ""}</span>`,
+              ])
+            )}</div>`;
+          })
+          .join("")
+      : `<p style="font-size:13px;color:var(--text-muted)" data-extrase-gol>Niciun extras urcat încă. După primul, aici apar perioadele urcate pe fiecare cont și ce mai lipsește.</p>`;
+
     const q = ctx.query || {};
     const mesajImport =
       q.importate !== undefined
-        ? `<p class="flash" role="status" data-mesaj-import>${q.extras ? esc(String(q.extras)) + " " : ""}Import terminat: <strong>${Number(q.importate) || 0}</strong> tranzacții noi, din care ${Number(q.propuse) || 0} potrivite singure cu o factură; ${Number(q.sarite) || 0} existau deja și au fost sărite.</p>`
+        ? `<p class="flash" role="status" data-mesaj-import>${q.extras ? esc(String(q.extras)) + " " : ""}Import terminat: <strong>${Number(q.importate) || 0}</strong> tranzacții noi, din care ${Number(q.propuse) || 0} potrivite singure cu o factură; ${Number(q.sarite) || 0} existau deja și au fost sărite.${q.drive === "1" ? " Fișierul e salvat în Drive." : q.drive === "0" ? " <strong>Fișierul nu a ajuns în Drive</strong> — vezi motivul în istoricul de mai jos." : ""}</p>`
         : "";
     const body = `
       ${mesajImport}
@@ -181,6 +214,12 @@ function register(router) {
           <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf" required>
           <button class="btn" type="submit">Importă și potrivește automat</button>
         </form>
+      </div>
+
+      <div class="detail-box" data-extrase-istoric>
+        <h2 style="margin-top:0">Extrase urcate, pe conturi</h2>
+        <p style="font-size:13px;color:var(--text-muted)">Fiecare extras urcat rămâne aici, cu perioada și soldurile lui, iar fișierul se salvează singur în Drive (Extrase bancă / firmă / cont / an). „De urcat” = zilele de la ${ro(EI.START)} până ieri care nu sunt în niciun extras al contului.</p>
+        ${istoric}
       </div>
 
       <form class="filtre perioade" method="get" action="/banca">
@@ -316,6 +355,9 @@ function register(router) {
     let importate = 0;
     let sarite = 0;
     let propuse = 0;
+    let primaZi = null;
+    let ultimaZi = null;
+    let randuriBune = 0;
     for (let r = randHeader + 1; r < rows.length; r++) {
       const row = rows[r];
       if (!row || row.every((c) => String(c ?? "").trim() === "")) continue;
@@ -331,6 +373,10 @@ function register(router) {
         suma = credit - debit;
       }
       if (!suma) continue;
+      const zi = String(data).slice(0, 10);
+      if (!primaZi || zi < primaZi) primaZi = zi;
+      if (!ultimaZi || zi > ultimaZi) ultimaZi = zi;
+      randuriBune++;
 
       const amprenta = crypto.createHash("sha1").update(`${data}|${suma.toFixed(2)}|${normalizeazaText(descriere)}`).digest("hex");
       if (existente.has(amprenta)) {
@@ -372,10 +418,37 @@ function register(router) {
       }
     }
 
+    // Extrasul rămâne în istoric, iar fișierul pleacă în Drive. Dacă Drive nu răspunde, importul rămâne făcut.
+    let driveNota = "";
+    if (randuriBune > 0 || extras) {
+      try {
+        const idExtras = await EI.noteaza({
+          firma_id: firmaExtras,
+          titular: extras ? extras.titular : null,
+          banca: extras ? extras.banca : null,
+          cont: extras ? extras.cont : null,
+          valuta: extras ? extras.valuta : null,
+          de_la: extras ? extras.de : primaZi,
+          pana_la: extras ? extras.la : ultimaZi,
+          sold_initial: extras ? extras.sold_initial : null,
+          sold_final: extras ? extras.sold_final : null,
+          tranzactii: extras ? extras.tranzactii.length : randuriBune,
+          importate,
+          sarite,
+          fisier: file.filename,
+          user: ctx.user,
+        });
+        const d = await EI.inDrive(idExtras, { nume: file.filename, mime: extras ? "application/pdf" : file.type || "application/octet-stream", continut: Buffer.from(file.data) });
+        driveNota = d.inDrive ? "&drive=1" : "&drive=0";
+      } catch (e) {
+        driveNota = "&drive=0";
+      }
+    }
+
     const lei = (n) => Number(n).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const ro = (d) => String(d || "").split("-").reverse().join(".");
     const despre = extras ? `&extras=${encodeURIComponent(`Extras BRD ${extras.titular}, ${ro(extras.de)} – ${ro(extras.la)}: ${extras.tranzactii.length} tranzacții, sold final ${lei(extras.sold_final)} ${extras.valuta}, verificat la ban cu totalurile din extras.`)}` : "";
-    redirect(ctx.res, `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${despre}`);
+    redirect(ctx.res, `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${driveNota}${despre}`);
   });
 
   // ---- Confirmare / respingere --------------------------------------------
