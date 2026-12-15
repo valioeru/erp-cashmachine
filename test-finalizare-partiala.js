@@ -186,6 +186,8 @@ const cp = (id) => q(`SELECT status, receptie_id, trimisa_depozit_la, data_final
 
   q(`INSERT INTO parteneri (id, tip, nume) VALUES (${CLIENT}, 'client', '${PREFIX} Client SRL')`);
   q(`INSERT INTO produse (id, cod, denumire, unitate_masura) VALUES (${P1}, 'TFP-1', '${PREFIX} Punga curier', 'buc'), (${P2}, 'TFP-2', '${PREFIX} Folie', 'kg')`);
+  // Din 15.12.2026 recepția din producție nu se finalizează fără cost: produsele de probă au rețetă cu cost.
+  q(`UPDATE produse SET cost_reteta = 1.5, cost_reteta_lipsa = 0, pret_vanzare = 2 WHERE id IN (${P1}, ${P2})`);
   // Prețul e obligatoriu la intrarea în depozit (11.11.2026; test-pret-intrare.js):
   // produsele de probă au un cost, ca paleții lor să intre.
   q(`UPDATE produse SET cost_reteta = 1.5, cost_reteta_lipsa = 0 WHERE id IN (${P1}, ${P2})`);

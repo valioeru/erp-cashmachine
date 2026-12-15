@@ -171,6 +171,8 @@ function curata() {
   const client = Number(q(`INSERT INTO parteneri (nume, tip) VALUES ('${PREFIX} Client', 'client') RETURNING id`)[0].id);
   const p1 = Number(q("INSERT INTO produse (cod, denumire, unitate_masura) VALUES ('TST-FLUX-P1', 'TEST-FLUX Pungă curier', 'buc') RETURNING id")[0].id);
   const p2 = Number(q("INSERT INTO produse (cod, denumire, unitate_masura) VALUES ('TST-FLUX-P2', 'TEST-FLUX Bandă', 'buc') RETURNING id")[0].id);
+  // Din 15.12.2026 recepția din producție nu se finalizează fără cost: produsele de probă au rețetă cu cost.
+  q(`UPDATE produse SET cost_reteta = 1.5, cost_reteta_lipsa = 0, pret_vanzare = 2 WHERE id IN (${p1}, ${p2})`);
   const comanda = Number(q(`INSERT INTO comenzi (partener_id, numar, data, status) VALUES (${client}, '${PREFIX}-1', '2026-11-05', 'noua') RETURNING id`)[0].id);
   q(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) VALUES (${comanda}, ${p1}, 100, 1), (${comanda}, ${p2}, 50, 2)`);
   const a1 = Number(q(`INSERT INTO aprovizionari (comanda_id, produs_id, cantitate, sursa, status, termen_cerut) VALUES (${comanda}, ${p1}, 100, 'productie', 'ceruta', '2026-11-20') RETURNING id`)[0].id);

@@ -1,5 +1,5 @@
 "use strict";
-// Prețul de intrare obligatoriu la recepție; factura sosită cu alt preț cere o alegere, cu cine și când (Vali, 15.12.2026).
+// Pretul de intrare obligatoriu la receptie
 const path = require("path");
 const fs = require("fs");
 const Module = require("module");
@@ -176,6 +176,18 @@ function factura(doc, linii) {
   egal("prețul vine de pe factura cu numărul de pe recepție", [r.ok, Number(linie(L(R2, PA)).pret_unitar), linie(L(R2, PA)).pret_din, linie(L(R2, PA)).pret_nota], [true, 4.5, "factura", "prețul de pe factura Fact TSTPI-77"]);
   r = await PI.inainteDeFinalizare(R3, ACHIZ);
   egal("returul de la client nu cere preț", r.ok, true);
+  // Din 15.12.2026: și recepția din producție, și cea făcută singură de ERP cer preț; ERP-ul îl propune singur.
+  ex(`UPDATE receptii SET sursa = 'productie' WHERE id = ${R3}`);
+  r = await PI.inainteDeFinalizare(R3, ACHIZ, { cere: false });
+  const lp = linie(L(R3, PB));
+  bine("producție fără cost: se propune ultimul preț de intrare al produsului", r.ok && Number(lp.pret_unitar) === 3 && lp.pret_din === "calculat" && /^calculat: ultimul preț de intrare al produsului, 05\.10\.2098/.test(lp.pret_nota), JSON.stringify([r, lp.pret_unitar, lp.pret_din, lp.pret_nota]));
+  ex(`UPDATE receptii_linii SET pret_unitar = NULL, pret_din = NULL, pret_nota = NULL, pret_acceptat_de = NULL, pret_acceptat_la = NULL WHERE id = ${L(R3, PB)}`);
+  ex(`UPDATE receptii_linii SET pret_unitar = NULL WHERE id = ${L(R1, PB)}`);
+  r = await PI.inainteDeFinalizare(R3, ACHIZ, { cere: false });
+  bine("fără nicio sursă de preț, nici recepția automată nu trece; motivul rămâne pe rând", !r.ok && /ERP-ul n-a găsit cost/.test(r.eroare) && /^fără cost: /.test(String(linie(L(R3, PB)).pret_nota)), JSON.stringify([r, linie(L(R3, PB)).pret_nota]));
+  ex(`UPDATE receptii_linii SET pret_unitar = 3 WHERE id = ${L(R1, PB)}`);
+  ex(`UPDATE receptii_linii SET pret_nota = NULL WHERE id = ${L(R3, PB)}`);
+  ex(`UPDATE receptii SET sursa = 'retur_client' WHERE id = ${R3}`);
 
   console.log("\nFactura cu alt preț:");
   ex(`UPDATE receptii SET stare = 'finalizata', finalizata_la = '2098-10-05 12:00:00', document_extern = 'Fact TSTPI-88' WHERE id = ${R1}`);

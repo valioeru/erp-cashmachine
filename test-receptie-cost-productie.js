@@ -1,5 +1,5 @@
 "use strict";
-// Recepția din producție își primește singură costul pe rând: costul real al comenzii sau cel din rețetă (Vali, 15.12.2026).
+// Costul pe randul receptiei din productie
 const path = require("path");
 const fs = require("fs");
 const Module = require("module");
@@ -175,8 +175,8 @@ const linie = (rec, produs) => q("SELECT pret_unitar, pret_nota FROM receptii_li
   let r = await RCP.completeaza(R1);
   egal("două rânduri rămân fără, unul primește costul", [r.scrise, r.ramase.length], [1, 2]);
   egal("rândul cu rețetă bună are costul din rețetă", linie(R1, PA), [14, "calculat: costul din rețetă"]);
-  egal("rândul fără rețetă rămâne fără preț", linie(R1, PB), [null, null]);
-  egal("rândul cu rețetă pe lot rămâne fără preț", linie(R1, PD), [null, null]);
+  egal("rândul fără rețetă rămâne fără preț, cu motivul scris", linie(R1, PB), [null, "fără cost: produsul n-are rețetă cu cost"]);
+  bine("rândul cu rețetă pe lot rămâne fără preț, cu motivul scris", linie(R1, PD)[0] === null && /^fără cost: costul din rețetă nu stă în picioare/.test(linie(R1, PD)[1]), JSON.stringify(linie(R1, PD)));
   egal("prețul scris de om nu se atinge", linie(R1, PC_), [3.3, null]);
   egal("paletul cu estimare ia costul; cel scris de mână și cel al altui produs rămân", q("SELECT cod, pret_unitar, pret_sursa FROM ct_paleti WHERE cod LIKE 'TSTRCP%' ORDER BY cod").map((p) => [p.cod, Number(p.pret_unitar), p.pret_sursa]), [["TSTRCP-1", 14, "calculat: costul din rețetă"], ["TSTRCP-2", 11, "scris de mână la intrare"], ["TSTRCP-3", 3.6, "estimat: rata de cost a firmei"]]);
   r = await RCP.completeaza(R1);

@@ -200,6 +200,8 @@ const randul = (html, lid) => { const i = html.indexOf(`/gata/receptie/${lid}/ra
   q(`INSERT INTO produse (id, cod, denumire, unitate_masura) VALUES
        (${P1}, 'TIF-1', '${PREFIX} Carton CO3', 'buc'), (${P2}, 'TIF-2', '${PREFIX} Folie jumbo', 'kg'),
        (${P3}, 'TIF-3', '${PREFIX} Banda', 'buc'), (${P4}, 'TIF-4', '${PREFIX} Pungi', 'buc')`);
+  // Din 15.12.2026 recepția din producție nu se finalizează fără cost: produsul făcut de noi are rețetă cu cost.
+  q(`UPDATE produse SET cost_reteta = 1.5, cost_reteta_lipsa = 0, pret_vanzare = 2 WHERE id = ${P4}`);
   q(`INSERT INTO comenzi (id, partener_id, numar, data, status) VALUES (${CMD}, ${CLIENT}, '${PREFIX}-CMD-1', '${azi()}', 'confirmata')`);
   q(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) VALUES (${CMD}, ${P1}, 100, 1)`);
 

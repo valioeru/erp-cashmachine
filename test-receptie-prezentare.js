@@ -301,11 +301,16 @@ const bucata = (html, id, pana) => { const i = html.indexOf(`id="${id}"`); if (i
   bine("…iar paleții stau la „fără loc pe raft”, cu „Pune pe raft”", pal.every((p) => fl.includes(`/stocuri/ct-park/scaner/intrare/palet/${p.id}"`)), fl.slice(0, 300));
 
   const lidB = Number(l2[0].id);
-  bine("cutiile fără preț cer prețul în listă", randul(sec, lidB).includes('<input name="pret" inputmode="decimal" autocomplete="off" required data-pv-pret placeholder="preț / buc"'), (randul(sec, lidB).match(/<form[^>]*\/paleti"[\s\S]{0,700}/) || ["lipsește"])[0]);
+  // Din 15.12.2026 și recepția făcută de Procurement cere preț: fără el rămâne deschisă, iar prețul se scrie pe rândul ei.
+  const recB = Number(rec2[1].id);
+  bine("recepția din Procurement fără preț nu se finalizează singură", unul(`SELECT stare FROM receptii WHERE id = ${recB}`) !== "finalizata", unul(`SELECT stare FROM receptii WHERE id = ${recB}`));
+  r = await cer("post", `/depozit/receptie/${recB}/finalizeaza`, DEP);
+  bine("…nici de mână, cât n-are preț", /Fără preț de intrare/.test(parametri(r).eroare || "") && unul(`SELECT stare FROM receptii WHERE id = ${recB}`) !== "finalizata", unde(r));
+  r = await cer("post", `/depozit/receptie/${recB}/linie/${lidB}`, DEP, { body: { cantitate_primita: "300", conditie: "bun", paleti_nr: "1", paleti_pe: "300", pret_unitar: "1,5" } });
+  r = await cer("post", `/depozit/receptie/${recB}/finalizeaza`, DEP);
+  egal("…cu prețul scris pe rând, se finalizează", unul(`SELECT stare FROM receptii WHERE id = ${recB}`), "finalizata");
   r = await cer("post", `/stocuri/ct-park/gata/receptie/${lidB}/paleti`, DEP, { body: { paleti: "300" } });
-  bine("…fără preț nu se face paletul, iar mesajul spune unde se scrie", /Scrie-l în căsuța de preț a rândului/.test(parametri(r).gata_eroare || "") && Number(unul(`SELECT count(*) FROM ct_paleti WHERE receptie_linie_id = ${lidB}`)) === 0, parametri(r).gata_eroare);
-  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lidB}/paleti`, DEP, { body: { paleti: "300", pret: "1,5" } });
-  egal("…cu prețul scris, paletul se face", q(`SELECT cantitate, pret_unitar, produs_text FROM ct_paleti WHERE receptie_linie_id = ${lidB}`).map((p) => [Number(p.cantitate), Number(p.pret_unitar), p.produs_text]), [[300, 1.5, `${PREFIX} Cutii de carton`]]);
+  egal("…și paletul se face cu prețul recepției", q(`SELECT cantitate, pret_unitar, produs_text FROM ct_paleti WHERE receptie_linie_id = ${lidB}`).map((p) => [Number(p.cantitate), Number(p.pret_unitar), p.produs_text]), [[300, 1.5, `${PREFIX} Cutii de carton`]]);
   const lidC = Number(liniiRec(receptiiCf(O1)[2].id)[0].id);
   r = await cer("post", `/stocuri/ct-park/gata/receptie/${lidC}/paleti`, DEP, { body: { paleti: "2 x 100" } });
   bine("mai mult decât a rămas: întreabă, nu face", /mai erau de pus 100 kg.*bifează „a venit mai mult”/.test(parametri(r).gata_eroare || "") && Number(unul(`SELECT count(*) FROM ct_paleti WHERE receptie_linie_id = ${lidC}`)) === 0, parametri(r).gata_eroare);
@@ -487,8 +492,6 @@ const bucata = (html, id, pana) => { const i = html.indexOf(`id="${id}"`); if (i
   r = await cer("post", `/depozit/receptie/${RF}/linie/${lf0}`, DEP, { body: { cantitate_primita: "0", motiv: "n-a venit" } });
   egal("ce n-a venit (0) n-are nevoie de prezentare", [unul(`SELECT stare FROM receptii_linii WHERE id = ${lf0}`), unul(`SELECT paleti_nr FROM receptii_linii WHERE id = ${lf0}`)], ["respinsa", null]);
   // Prețul de intrare e obligatoriu la recepția de la furnizor (Vali, 15.12.2026; lib/pret-intrare.js).
-  r = await cer("post", `/depozit/receptie/${RF}/finalizeaza`, DEP);
-  bine("fără preț de intrare recepția nu se finalizează", /Fără preț de intrare/.test(parametri(r).eroare || "") && unul(`SELECT stare FROM receptii WHERE id = ${RF}`) !== "finalizata", unde(r));
   pag = await cer("get", `/depozit/receptie/${RF}`, DEP);
   bine("rândul are căsuța de preț", pag.corp.includes(`<input form="lin-${lf}" name="pret_unitar"`));
   r = await cer("post", `/depozit/receptie/${RF}/linie/${lf}`, DEP, { body: { cantitate_primita: "100", conditie: "bun", paleti_nr: "2", paleti_pe: "60", pret_unitar: "1,25" } });
