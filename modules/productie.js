@@ -1070,9 +1070,9 @@ function register(router) {
         esc(a.produs),
         `${a.cantitate} ${esc(a.unitate_masura || "")}`,
         a.comanda_id
-          ? `${esc(a.comanda_numar || "#" + a.comanda_id)}<br><span style="font-size:12px">${esc(a.client || "")}</span>` +
-            (dataClient ? `<br><span style="font-size:11px;color:var(--text-muted)">promis clientului: ${esc(dataClient)}</span>` : "")
-          : "pentru stoc",
+          ? `<span data-filtru="${esc(a.client || a.comanda_numar || "#" + a.comanda_id)}">${esc(a.comanda_numar || "#" + a.comanda_id)}<br><span style="font-size:12px">${esc(a.client || "")}</span>` +
+            (dataClient ? `<br><span style="font-size:11px;color:var(--text-muted)">promis clientului: ${esc(dataClient)}</span>` : "") + "</span>"
+          : '<span data-filtru="pentru stoc">pentru stoc</span>',
         esc(a.termen_cerut || "—"),
         raspunsCelula,
         stare,
@@ -1089,7 +1089,7 @@ function register(router) {
         „Nu putem face deloc" e altceva și se folosește rar — acolo comanda de vânzare rămâne în listă fără nimic în
         spate și trebuie să se ocupe cineva de ea.
       </p>
-      ${table(["Produs", "Cantitate", "Pentru comanda", "Termen cerut", "Răspunsul producției", "Stare", ""], randuri)}
+      ${table(["Produs", "Cantitate", "Pentru comanda", "Termen cerut", "Răspunsul producției", "Stare", ""], randuri, { filtre: "productie-cereri" })}
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Cereri din depozit", active: "/productie/cereri", body }));
   });
