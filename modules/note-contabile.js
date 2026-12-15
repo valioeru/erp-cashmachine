@@ -10,7 +10,25 @@ const FF = require("../lib/filtru-financiar");
 
 const poate = (u) => !!(u && ["admin", "financiar"].includes(u.rol));
 const dataRo = (s) => (/^\d{4}-\d{2}-\d{2}/.test(String(s || "")) ? String(s).slice(0, 10).split("-").reverse().join(".") : "");
-const STARI = { propusa: '<span class="badge gri">propusă</span>', modificata: '<span class="badge galben">modificată</span>', validata: '<span class="badge verde">validată</span>' };
+const STARI = { propusa: '<span class="badge gri">propusă</span>', modificata: '<span class="badge galben">modificată</span>', validata: '<span class="badge albastru">validată</span>' };
+// Culorile stării (Vali, 15.12.2026): „de verificat" roșu deschis, propusă ca până acum, validată albastru deschis,
+// scrisă în SmartBill Conta verde. „De verificat" = nota nu poate pleca așa: n-are valoare ori are un cont de lămurit (473).
+const deLamurit = (d, c) => /^473(\.|$)/.test(String(d || "")) || /^473(\.|$)/.test(String(c || "")) || !String(d || "").trim() || !String(c || "").trim();
+const DE_VERIFICAT = '<span class="badge rosu" data-stare-nota="de-verificat">de verificat</span>';
+function stareaNotei(n, scrise) {
+  if (scrise.has(Number(n.id))) return `<span class="badge verde" data-stare-nota="scrisa" title="Documentul din Conta: ${esc(scrise.get(Number(n.id)) || "")}">scrisă în Conta</span>`;
+  if (!(Math.abs(Number(n.suma)) >= 0.005) || deLamurit(n.cont_debit, n.cont_credit)) return DE_VERIFICAT;
+  return STARI[n.stare] || esc(n.stare);
+}
+function stareaGrupei(g, scrise) {
+  const cate = (g.ids || []).filter((id) => scrise.has(id)).length;
+  if (cate && cate === g.note) return '<span class="badge verde" data-stare-nota="scrisa">scrise în Conta</span>';
+  if (!(Math.abs(g.suma) >= 0.005) || deLamurit(g.cont_debit, g.cont_credit)) return DE_VERIFICAT;
+  if (cate) return `<span class="badge verde" data-stare-nota="scrisa-parte">${cate} din ${g.note} scrise în Conta</span>`;
+  if (g.validate === g.note) return '<span class="badge albastru">validate</span>';
+  if (g.validate || g.modificate) return `<span class="badge galben">${g.validate} validate${g.modificate ? ", " + g.modificate + " modificate" : ""} din ${g.note}</span>`;
+  return '<span class="badge gri">propuse</span>';
+}
 const BAZA = "/financiar/note-contabile";
 const CT = require("../lib/conta-trimitere");
 
@@ -44,6 +62,7 @@ function register(router) {
     const pePaleti = String(q.vedere || "") === "paleti";
     const note = pePaleti ? await NC.lista({ firma: f.firma, de: f.de, la: f.la, operatiune, stare, limita: AFISATE }) : [];
     const stranse = pePaleti ? [] : await NC.peProdus({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
+    const scrise = await CT.noteScrise().catch(() => new Map());
     const rez = await NC.rezumat({ firma: f.firma, de: f.de, la: f.la, operatiune, stare });
     const total = rez.suma;
     const centr = rez.centralizator;
@@ -103,7 +122,7 @@ function register(router) {
                 `<b>${esc(g.cont_credit)}</b>`,
                 g.note,
                 Math.abs(g.suma) >= 0.005 ? money(g.suma) + (g.fara ? `<div style="font-size:11px;color:#b3261e">${g.fara} fără valoare</div>` : "") : '<span class="badge rosu">fără valoare</span>',
-                g.validate === g.note ? '<span class="badge verde">validate</span>' : g.validate || g.modificate ? `<span class="badge galben">${g.validate} validate${g.modificate ? ", " + g.modificate + " modificate" : ""} din ${g.note}</span>` : '<span class="badge gri">propuse</span>',
+                stareaGrupei(g, scrise),
                 g.note === 1 ? `<a class="btn small secondary" href="${BAZA}/${g.prima}?${coada}">Modifică</a>` : `<a class="btn small secondary" href="${BAZA}?${coada}&vedere=paleti" title="Vezi fiecare mișcare">Paleții</a>`,
               ]),
               { filtre: "note-contabile-produs", cauta: true }
@@ -125,7 +144,7 @@ function register(router) {
                 `<b>${esc(n.cont_credit)}</b>`,
                 Math.abs(Number(n.suma)) >= 0.005 ? (Number(n.suma) < 0 ? `<span style="color:#b3261e">${money(n.suma)}</span>` : money(n.suma)) : '<span class="badge rosu">fără valoare</span>',
                 esc(n.firma || "—"),
-                (STARI[n.stare] || esc(n.stare)) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
+                stareaNotei(n, scrise) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
                 `<a class="btn small secondary" href="${BAZA}/${n.id}?${coada}" data-modifica-nota="${n.id}">Modifică</a>`,
               ]),
               { filtre: "note-contabile", cauta: true }
