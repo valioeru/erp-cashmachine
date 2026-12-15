@@ -115,7 +115,7 @@ function curata() {
   q(`DELETE FROM tranzactii_banca WHERE id BETWEEN 98811 AND 98820`);
   q(`DELETE FROM facturi_linii WHERE factura_id IN (${FV}, ${FA})`);
   q(`DELETE FROM facturi WHERE id IN (${FV}, ${FA})`);
-  q(`DELETE FROM conta_conturi WHERE firma_cif = '98801'`);
+  q(`DELETE FROM conta_conturi WHERE firma_cif IN ('98801', '98899')`);
   q(`DELETE FROM banca_conturi_conta WHERE iban = '${IBAN}'`);
   q(`DELETE FROM extrase_banca WHERE cont = '${IBAN}'`);
   q(`DELETE FROM parteneri WHERE id IN (${CL}, ${FZ})`);
@@ -129,6 +129,8 @@ function curata() {
   q(`INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol, activ) VALUES (${FIN.id}, '${FIN.nume}', 'bn${FIN.id}@test.ro', 'x', 'y', '${FIN.rol}', 1)`);
   q(`INSERT INTO parteneri (id, nume, tip, cui) VALUES (${CL}, 'Bn Client SRL', 'client', 'RO98802'), (${FZ}, 'Bn Furnizor SA', 'furnizor', '98803')`);
   q(`INSERT INTO conta_conturi (firma_cif, simbol, denumire, sintetic, partener_cif, adus_la) VALUES ('98801', '4111.00044', 'Bn Client SRL', 0, '98802', '2031-03-01 00:00:00'), ('98801', '401.00888', 'Bn Furnizor SA', 0, '98803', '2031-03-01 00:00:00'), ('98801', '5121.BRD', 'Cont BRD lei', 0, NULL, '2031-03-01 00:00:00'), ('98801', '5121.BCR', 'Banca Comerciala', 0, NULL, '2031-03-01 00:00:00'), ('98801', '5121', 'Conturi la banci in lei', 1, NULL, '2031-03-01 00:00:00')`);
+  // Altă firmă are același simbol pentru alt cont: numele din descriere nu are voie să vină de la ea.
+  q(`INSERT INTO conta_conturi (firma_cif, simbol, denumire, sintetic, partener_cif, adus_la) VALUES ('98899', '5121.BRD', 'CONTUL ALTEI FIRME', 0, NULL, '2031-03-02 00:00:00'), ('98899', '4111.00044', 'CLIENTUL ALTEI FIRME', 0, '111', '2031-03-02 00:00:00')`);
   q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, firma_id, activ) VALUES (${FV}, 'BNF', 7, ${CL}, 'vanzare', '2031-04-02', 'emisa', ${F}, 1)`);
   q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FA}, 'BNZ', 9, ${FZ}, 'achizitie', '2031-04-03', 'emisa', 'BNZ 9', ${F}, 1)`);
   q(`INSERT INTO facturi_linii (factura_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FV}, 'Bn marfa', 1, 1000, 21), (${FA}, 'Bn materie', 1, 500, 21)`);
