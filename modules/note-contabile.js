@@ -458,7 +458,7 @@ function register(router) {
     if (n.sursa_tip === "receptie") {
       const r = await db.prepare("SELECT r.*, p.nume AS partener, p.cui FROM receptii r LEFT JOIN parteneri p ON p.id = r.partener_id WHERE r.id = ?").get(Number(n.sursa_id)).catch(() => null);
       if (r) {
-        const linii = await db.prepare("SELECT COALESCE(NULLIF(TRIM(l.produs_text), ''), pr.denumire) AS produs, l.cantitate_primita, l.cantitate_asteptata, l.um, l.pret_unitar FROM receptii_linii l LEFT JOIN produse pr ON pr.id = l.produs_id WHERE l.receptie_id = ? ORDER BY l.id LIMIT 60").all(r.id).catch(() => []);
+        const linii = await db.prepare("SELECT l.produs_id, COALESCE(NULLIF(TRIM(l.produs_text), ''), pr.denumire) AS produs, l.cantitate_primita, l.cantitate_asteptata, l.um, l.pret_unitar FROM receptii_linii l LEFT JOIN produse pr ON pr.id = l.produs_id WHERE l.receptie_id = ? ORDER BY l.id LIMIT 60").all(r.id).catch(() => []);
         // Recepția fără rânduri (marfa intrată direct pe paleți): arătăm paleții ei, strânși pe produs și preț.
         if (!linii.length)
           for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate_primita, c.um, c.pret_unitar FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1, c.um, c.pret_unitar ORDER BY 1 LIMIT 60").all(r.id).catch(() => []))
@@ -468,11 +468,16 @@ function register(router) {
         // aici? și de ce nu are la intrare?"). La marfa făcută de noi rândul recepției n-are preț: costul e scris
         // pe paleți (din rețetă sau estimat). Unde rândul e gol, se arată costul paleților, cu sursa lui.
         const peNume = new Map();
-        for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate, SUM(COALESCE(c.cantitate_intrare, c.cantitate) * COALESCE(c.pret_unitar, 0)) AS valoare, SUM(CASE WHEN COALESCE(c.pret_unitar, 0) > 0 THEN 0 ELSE 1 END) AS fara, MAX(c.pret_sursa) AS sursa FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1").all(r.id).catch(() => []))
+        for (const x of await db.prepare("SELECT COALESCE(NULLIF(TRIM(c.produs_text), ''), pr.denumire) AS produs, SUM(COALESCE(c.cantitate_intrare, c.cantitate)) AS cantitate, SUM(COALESCE(c.cantitate_intrare, c.cantitate) * COALESCE(c.pret_unitar, 0)) AS valoare, SUM(CASE WHEN COALESCE(c.pret_unitar, 0) > 0 THEN 0 ELSE 1 END) AS fara, MAX(c.pret_sursa) AS sursa, MAX(c.produs_id) AS produs_id FROM ct_paleti c LEFT JOIN produse pr ON pr.id = c.produs_id WHERE c.receptie_id = ? GROUP BY 1").all(r.id).catch(() => [])) {
           peNume.set(String(x.produs || "").trim().toLowerCase(), x);
+          if (x.produs_id) peNume.set("#" + x.produs_id, x);
+        }
+        const faraPretL = linii.filter((l) => !(Number(l.pret_unitar) > 0));
+        const grupeP = [...new Set(peNume.values())];
         for (const l of linii) {
           if (Number(l.pret_unitar) > 0) continue;
-          const p = peNume.get(String(l.produs || "").trim().toLowerCase());
+          // După produs, apoi după nume; un singur rând fără preț și un singur produs pe paleți sunt același lucru.
+          const p = (l.produs_id && peNume.get("#" + l.produs_id)) || peNume.get(String(l.produs || "").trim().toLowerCase()) || (faraPretL.length === 1 && grupeP.length === 1 ? grupeP[0] : null);
           if (!p || !(Number(p.valoare) > 0) || !(Number(p.cantitate) > 0)) continue;
           l.pret_unitar = Number(p.valoare) / Number(p.cantitate);
           l.cantitate_primita = Number(p.cantitate);
