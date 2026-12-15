@@ -176,6 +176,12 @@ function curata() {
   r = await cer("get", "/banca", FIN, { query: { status: "toate", perioada: "custom", de_la: "2031-04-01", pana_la: "2031-04-30" } });
   bine("după alegere întrebarea dispare și propunerile au contul", !r.corp.includes("data-cont-conta") && r.corp.includes("627 = 5121.BRD"), "");
 
+  q(`DELETE FROM banca_conturi_conta WHERE iban = '${IBAN}'`);
+  q(`INSERT INTO conta_conturi (firma_cif, simbol, denumire, sintetic, partener_cif, adus_la) VALUES ('98801', '5124.EUR', 'RO49 AAAA 1B31 0075 9384 0000', 0, NULL, '2031-03-01 00:00:00')`);
+  egal("analiticul din Conta care are IBAN-ul în denumire e ales singur, fără întrebare", BN.contBanca(una(T.com), await BN.context()), "5124.EUR");
+  q(`DELETE FROM conta_conturi WHERE firma_cif = '98801' AND simbol = '5124.EUR'`);
+  await BN.tineMinte(IBAN, "5121.BRD", FIN);
+
   console.log("\n── Potrivirea după CUI și confirmarea ──────────────────────");
   r = await cer("post", "/banca/potriveste-din-nou", FIN, {});
   egal("încasarea de 1.210 se potrivește cu factura clientului după CUI și sumă; plata cu alt nume, tot după CUI", [/potrivite=2/.test(unde(r)), una(T.inc).status, una(T.inc).factura_id, una(T.pla).status, una(T.pla).factura_id, una(T.cui).status], [true, "potrivita", FV, "potrivita", FA, "nepotrivita"]);
