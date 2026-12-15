@@ -997,6 +997,18 @@ function register(router) {
                 : "Cash Machine: numărul fiscal e cel dat de SmartBill."
           }</p>
           ${
+            eWa && ctx.user && ctx.user.rol === "admin" && !String(factura.sursa_import || "").trim() && ["emisa", "platita", "platita_partial"].includes(String(factura.status))
+              ? `<details style="margin-top:8px" data-numar-smartbill><summary style="cursor:pointer;font-size:13px">În SmartBill factura a primit alt număr (doar administratorul)</summary>
+                   <form method="post" action="/facturi/${factura.id}/numar-smartbill" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:8px"
+                         onsubmit="return confirm('Schimb numărul facturii cu cel din SmartBill? Dacă sincronizarea a adus-o deja cu numărul acela, dublura se șterge și tot ce ține de ea trece pe factura asta.')">
+                     <label class="field" style="margin:0"><span>Numărul din SmartBill (seria ${esc(String(factura.serie || ""))})</span><input name="numar" type="number" min="1" step="1" required style="width:150px"></label>
+                     <button class="btn secondary small" type="submit">Pune numărul din SmartBill</button>
+                   </form>
+                   <p style="font-size:12px;color:var(--text-muted);margin:6px 0 0">Pentru factura introdusă de mână în SmartBill cu alt număr decât cel dat de ERP. Rămâne factura de aici, cu produsele ei; cea adusă de sincronizare cu numărul din SmartBill (același client, aceeași sumă) dispare.</p>
+                 </details>`
+              : ""
+          }
+          ${
             eWa && ctx.user && ctx.user.rol === "admin" && factura.status === "ciorna"
               ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px">Seria și numărul următor Warehouse All (doar administratorul)</summary>
                    <form method="post" action="/facturi/contor-wa" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:8px">
@@ -1517,6 +1529,15 @@ function register(router) {
   // redevine facturabilă) și se ajunge iar la întrebarea „total sau parțial".
   // Doar cât e ciornă și n-a plecat în SmartBill. O poate apăsa cine a făcut-o,
   // agentul ei, cine are drepturi de facturare sau administratorul.
+  // Factura Warehouse All a luat în SmartBill alt număr decât cel din ERP și a
+  // venit înapoi ca dublură (lib/factura-renumerotare.js; Vali, 15.12.2026).
+  router.post("/facturi/:id/numar-smartbill", async (ctx) => {
+    const inapoi = (m) => redirect(ctx.res, `/facturi/${ctx.params.id}?mesaj=${encodeURIComponent(m)}`);
+    if (!ctx.user || ctx.user.rol !== "admin") return inapoi("Doar administratorul poate schimba numărul unei facturi.");
+    const r = await require("../lib/factura-renumerotare").aplica(ctx.params.id, (ctx.body || {}).numar, ctx.user);
+    inapoi(r.mesaj);
+  });
+
   // Liniile unei ciorne se pot schimba de mână (Vali, 15.12.2026: factura
   // perioadei Sameday „poate fi și modificată", după răspunsul clientului la
   // raportul de consum). Doar cât e ciornă și n-a plecat în SmartBill; după
