@@ -486,6 +486,13 @@ const bucata = (html, id, pana) => { const i = html.indexOf(`id="${id}"`); if (i
   egal("cu ea, rândul se salvează cu prezentarea", q(`SELECT stare, cantitate_primita, paleti_nr, paleti_pe FROM receptii_linii WHERE id = ${lf}`).map((x) => [x.stare, Number(x.cantitate_primita), Number(x.paleti_nr), Number(x.paleti_pe)]), [["primita", 100, 2, 60]]);
   r = await cer("post", `/depozit/receptie/${RF}/linie/${lf0}`, DEP, { body: { cantitate_primita: "0", motiv: "n-a venit" } });
   egal("ce n-a venit (0) n-are nevoie de prezentare", [unul(`SELECT stare FROM receptii_linii WHERE id = ${lf0}`), unul(`SELECT paleti_nr FROM receptii_linii WHERE id = ${lf0}`)], ["respinsa", null]);
+  // Prețul de intrare e obligatoriu la recepția de la furnizor (Vali, 15.12.2026; lib/pret-intrare.js).
+  r = await cer("post", `/depozit/receptie/${RF}/finalizeaza`, DEP);
+  bine("fără preț de intrare recepția nu se finalizează", /Fără preț de intrare/.test(parametri(r).eroare || "") && unul(`SELECT stare FROM receptii WHERE id = ${RF}`) !== "finalizata", unde(r));
+  pag = await cer("get", `/depozit/receptie/${RF}`, DEP);
+  bine("rândul are căsuța de preț", pag.corp.includes(`<input form="lin-${lf}" name="pret_unitar"`));
+  r = await cer("post", `/depozit/receptie/${RF}/linie/${lf}`, DEP, { body: { cantitate_primita: "100", conditie: "bun", paleti_nr: "2", paleti_pe: "60", pret_unitar: "1,25" } });
+  egal("prețul scris pe rând se ține minte, cu cine l-a scris", q(`SELECT pret_unitar, pret_din, pret_acceptat_de FROM receptii_linii WHERE id = ${lf}`).map((x) => [Number(x.pret_unitar), x.pret_din, x.pret_acceptat_de]), [[1.25, "manual", DEP.nume]]);
   r = await cer("post", `/depozit/receptie/${RF}/finalizeaza`, DEP);
   pag = await cer("get", `/depozit/receptie/${RF}`, DEP);
   bine("după finalizare se vede „2 paleți: 1 × 60 + 40 buc”, sub „Primit”…", pag.corp.includes('<strong>100</strong><div class="mic">2 paleți: 1 × 60 + 40 buc</div>'), (pag.corp.match(/<strong>100<\/strong>[^\n]{0,80}/) || ["lipsește"])[0]);

@@ -82,6 +82,7 @@ require("./modules/schimba-cod").register(router);
 require("./modules/neconform").register(router);
 require("./modules/bon-consum").register(router);
 require("./modules/verificare-cost").register(router);
+require("./modules/pret-intrare").register(router);
 require("./modules/program").register(router);
 // Rutele rețetelor se înregistrează ÎNAINTEA producției: acolo există
 // „/productie/:id", care altfel ar înghiți „/productie/retete" ca pe un id.

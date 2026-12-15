@@ -247,7 +247,7 @@ function curata() {
     const ap = Number(unul("SELECT id FROM aprovizionari WHERE cerut_de='TEST-REC' ORDER BY id DESC LIMIT 1"));
     const rid = await require(path.join(RAD, "modules", "receptie.js")).creeaza(
       { sursa: "furnizor", aprovizionare_id: ap, depozit_id: depozit, anuntata_de: "Vali" },
-      [{ produs_id: produs, cantitate: 20, um: "buc" }]
+      [{ produs_id: produs, cantitate: 20, um: "buc", pret_unitar: 2 }]
     );
     const li = Number(unul("SELECT id FROM receptii_linii WHERE receptie_id = " + rid));
     await cer("/depozit/receptie/:id/linie/:lid", {
