@@ -67,9 +67,14 @@ function inOrdine(randuri, stareHtml, ziua) {
 const BAZA = "/financiar/note-contabile";
 const CT = require("../lib/conta-trimitere");
 
-async function conturiCunoscute() {
-  // Întâi conturile din SmartBill Conta (fără analiticele pe parteneri, care sunt mii), apoi planul general.
-  const conta = await db.prepare("SELECT DISTINCT simbol, denumire FROM conta_conturi WHERE partener_cif IS NULL ORDER BY simbol LIMIT 1500").all().catch(() => []);
+async function conturiCunoscute(firmaId) {
+  // Întâi conturile din SmartBill Conta ALE FIRMEI NOTEI (fiecare firmă are planul ei: același simbol e alt partener
+  // în altă firmă), cu analiticele de clienți, furnizori și bănci, apoi planul general.
+  const firma = Number(firmaId) ? await db.prepare("SELECT cui FROM firme WHERE id = ?").get(Number(firmaId)).catch(() => null) : null;
+  const cif = firma ? String(firma.cui || "").replace(/\D/g, "") : "";
+  const conta = cif
+    ? await db.prepare("SELECT simbol, denumire FROM conta_conturi WHERE firma_cif = ? ORDER BY simbol LIMIT 9000").all(cif).catch(() => [])
+    : await db.prepare("SELECT DISTINCT simbol, denumire FROM conta_conturi WHERE partener_cif IS NULL AND simbol NOT LIKE '%.%' ORDER BY simbol LIMIT 1500").all().catch(() => []);
   const plan = await db.prepare("SELECT simbol, denumire FROM plan_conturi WHERE COALESCE(activ, 1) = 1 ORDER BY simbol").all().catch(() => []);
   const vazute = new Set(conta.map((c) => c.simbol));
   const r = conta.concat(plan.filter((c) => !vazute.has(c.simbol)));
@@ -167,8 +172,8 @@ function register(router) {
                 g.de === g.la ? dataRo(g.de) : `${dataRo(g.de)} – ${dataRo(g.la)}`,
                 esc(NC.OPERATIUNI[g.operatiune] || g.operatiune),
                 g.produs ? esc(g.produs) : `<span style="font-size:12.5px">${esc(g.document || "")}${g.explicatie ? " · " + esc(String(g.explicatie).slice(0, 110)) : ""}</span>`,
-                NCT.html(g.cont_debit),
-                NCT.html(g.cont_credit),
+                NCT.html(g.cont_debit, g.firma_id),
+                NCT.html(g.cont_credit, g.firma_id),
                 g.note,
                 Math.abs(g.suma) >= 0.005 ? money(g.suma) + (g.fara ? `<div style="font-size:11px;color:#b3261e">${g.fara} fără valoare</div>` : "") : '<span class="badge rosu">fără valoare</span>',
                 stareaGrupei(g, scrise, lucru),
@@ -189,8 +194,8 @@ function register(router) {
                 esc(n.document || "—") + (n.factura_id ? `<div style="font-size:11.5px" data-factura-asociata><a href="/facturi/${n.factura_id}">factura ${esc(n.factura_asociata || "#" + n.factura_id)}</a></div>` : ""),
                 esc(NC.OPERATIUNI[n.operatiune] || n.operatiune),
                 `<span style="font-size:12.5px">${esc(n.explicatie || "")}</span>`,
-                NCT.html(n.cont_debit),
-                NCT.html(n.cont_credit),
+                NCT.html(n.cont_debit, n.firma_id),
+                NCT.html(n.cont_credit, n.firma_id),
                 Math.abs(Number(n.suma)) >= 0.005 ? (Number(n.suma) < 0 ? `<span style="color:#b3261e">${money(n.suma)}</span>` : money(n.suma)) : '<span class="badge rosu">fără valoare</span>',
                 esc(n.firma || "—"),
                 stareaNotei(n, scrise, lucru) + (n.modificat_de ? `<div style="font-size:11px;color:var(--text-muted)">${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}</div>` : ""),
@@ -202,7 +207,7 @@ function register(router) {
       }
 
       <h2 id="centralizator" data-centralizator-dupa-note style="margin-top:22px">Centralizator pe conturi</h2>
-      ${centr.length ? table(["Debit", "Credit", "Note", "Sumă"], centr.map((c) => [NCT.html(c.debit), NCT.html(c.credit), c.note, money(c.suma)])) : '<p style="color:var(--text-muted)">Nicio notă în perioada aleasă.</p>'}
+      ${centr.length ? table(["Debit", "Credit", "Note", "Sumă"], centr.map((c) => [NCT.html(c.debit, f.firma), NCT.html(c.credit, f.firma), c.note, money(c.suma)])) : '<p style="color:var(--text-muted)">Nicio notă în perioada aleasă.</p>'}
 
       <details style="margin-top:22px" data-reguli-note${q.reguli ? " open" : ""}>
         <summary style="cursor:pointer;font-weight:600;font-size:16px">Regulile de conturi (pe tip de operațiune și fel de marfă)</summary>
@@ -508,7 +513,7 @@ function register(router) {
       ${ctx.query && ctx.query.eroare ? `<div class="flash" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : ""}
       ${n.id ? `<div class="detail-box" style="max-width:720px"><strong>${esc(NC.OPERATIUNI[n.operatiune] || n.operatiune)}</strong> · ${esc(n.document || "")}<div style="font-size:13px">${esc(n.explicatie || "")}</div>
         <div style="font-size:12px;color:var(--text-muted)">Stare: ${n.stare}${n.modificat_de ? ` · ${esc(n.modificat_de)}, ${esc(String(n.modificat_la || "").slice(0, 16))}` : ""}. O notă modificată sau validată nu mai e recalculată de ERP.</div></div>` : ""}
-      ${await conturiCunoscute()}
+      ${await conturiCunoscute(n.firma_id || (firme.find((x) => x.implicita) || firme[0] || {}).id)}
       <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start" data-nota-cu-document>
       <div style="flex:1 1 480px;min-width:300px;max-width:720px">
       <form class="form" method="post" action="${actiune}" style="max-width:720px">

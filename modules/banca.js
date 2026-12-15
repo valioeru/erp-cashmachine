@@ -189,10 +189,10 @@ function register(router) {
     };
     const celulaNota = (t) => {
       const n = noteBanca.get(Number(t.id));
-      if (n) return `<a href="/financiar/note-contabile/${n.id}" data-nota-banca="${n.id}">${NCT.html(n.cont_debit)} = ${NCT.html(n.cont_credit)}</a>`;
+      if (n) return `<a href="/financiar/note-contabile/${n.id}" data-nota-banca="${n.id}">${NCT.html(n.cont_debit, t.firma_id || CB.implicita)} = ${NCT.html(n.cont_credit, t.firma_id || CB.implicita)}</a>`;
       if (t.status === "ignorata") return "—";
       const p = BN.propune(t, CB, null);
-      const cuTitlu = (c) => (c ? `<span title="${esc(NCT.nume(c))}">${esc(c)}</span>` : "?");
+      const cuTitlu = (c) => (c ? `<span title="${esc(NCT.nume(c, t.firma_id || CB.implicita))}">${esc(c)}</span>` : "?");
       return `<span style="font-size:12px;color:var(--text-muted)" data-nota-propusa>${cuTitlu(p.debit)} = ${cuTitlu(p.credit)}</span>`;
     };
 
