@@ -301,6 +301,9 @@ function puneZi(data, linii, cuComanda) {
   egal("după ea nu mai rămâne nimic de facturat", (await FP.restDeFacturat("2098-06-01", "2098-06-15")).total, 0);
   // Validarea facturii din raport nu cere ieșirea din depozit pe comenzile zilnice.
   bine("factura din raport poartă perioada ei", unul("SELECT din_raport_consum FROM facturi WHERE id = ?", [fid3]) === "2098-06-01");
+  // Rândul fără produs (consumabil nelegat la facturare) își ia produsul după ce consumabilul e legat.
+  ex(`UPDATE facturi_linii SET produs_id = NULL, denumire = (SELECT denumire FROM consumabile_produse WHERE produs_id = ${P1} LIMIT 1) WHERE factura_id = ${fid3} AND produs_id = ${P1}`);
+  egal("rândul fără produs se leagă înainte de SmartBill", [await FP.leagaLiniile(fid3), Number(unul("SELECT COUNT(*) FROM facturi_linii WHERE factura_id = ? AND produs_id = ?", [fid3, P1])), unul("SELECT denumire FROM facturi_linii WHERE factura_id = ? AND produs_id = ?", [fid3, P1])], [1, 1, "TSTFP Plic C5"]);
   rp = await cer("post", `/facturi/${fid2}/linii`, ADMIN, { body: { nou_den: "X", nou_cant: "1", nou_pret: "1" } });
   egal("factura emisă nu se mai modifică", Number(unul("SELECT COUNT(*) FROM facturi_linii WHERE factura_id = ?", [fid2])), 2);
 
