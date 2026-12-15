@@ -2008,6 +2008,7 @@ function register(router) {
               : `<p style="color:var(--danger);margin:2px 0" data-fara-adrese>Clientul n-are nicio adresă de email pe fișă. Scrie adresa lui Dragoș mai jos${partener ? ` (și pune-o pe <a href="/parteneri/${partener.id}">fișa clientului</a>, ca să fie aici data viitoare)` : ""}.</p>`
           }
         </div>
+        ${adrese.length && !adrese.some((a) => a.bifat) ? `<p style="color:var(--warn);margin:2px 0 8px;font-size:13px" data-fara-dragos>Dragoș nu e printre contactele clientului: bifează adresa bună sau scrie-o mai jos${partener ? ` (și pune-l pe <a href="/parteneri/${partener.id}">fișa clientului</a>, ca să fie bifat data viitoare)` : ""}.</p>` : ""}
         <label class="field"><span>Altă adresă (opțional; mai multe, despărțite prin virgulă)</span><input name="catre_text" type="text" autocomplete="off" placeholder="nume@firma.ro" value="${esc(String(q.catre_text || ""))}"></label>
         <label class="field"><span>Subiect</span><input name="subiect" required maxlength="200" value="${esc(prop.subiect)}"></label>
         <label class="field"><span>Text</span><textarea name="corp" rows="12" required>${esc(prop.corp)}</textarea></label>
