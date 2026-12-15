@@ -104,7 +104,7 @@ function textRezervare(z, um) {
 const pretRo = (v) => (Number(v) || 0).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: (Number(v) || 0) < 1 ? 4 : 2 });
 const leiRo = (v) => (Number(v) || 0).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " lei";
 
-function celule(r, ctx, inapoi, poateRez, vedeTot, preturi) {
+function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime) {
   const user = ctx.user;
   // Prețul de vânzare din nomenclator (Vali, 18.11.2026: „să afișeze prețul
   // de vânzare inclusiv în stoc la zi, pe o coloană nouă"). Îl vede oricine
@@ -136,9 +136,13 @@ function celule(r, ctx, inapoi, poateRez, vedeTot, preturi) {
   // stoc la zi preț la fiecare produs"): media ponderată a mărfii din stoc și
   // valoarea ei. Doar pentru cine are Depozitul — agentul nu vede coloana.
   const laPaletiFaraPret = `/stocuri/ct-park/paleti?fara_pret=1&q=${encodeURIComponent(String(r.denumire || "").slice(0, 80))}`;
+  // Fără stoc: ultimul preț cu care a intrat marfa și data lui.
+  const ultim = ultime && r.produs_id ? ultime.get(Number(r.produs_id)) : null;
   const pret =
     r.stoc <= SP.EPS
-      ? "—"
+      ? ultim && ultim.pret > 0
+        ? `<span data-ultim-pret>${pretRo(ultim.pret)} lei${r.um ? " / " + esc(r.um) : ""}</span>${mic("ultima intrare" + (ultim.data ? ", " + dataRo(ultim.data) : ""))}`
+        : "—"
       : r.pret
         ? `${pretRo(r.pret)} lei${r.um ? " / " + esc(r.um) : ""}${mic("valoare " + leiRo(r.valoare))}${
             r.faraPret > SP.EPS ? mic(`${cu(r.faraPret, r.um)} fără preț — <a href="${esc(laPaletiFaraPret)}">pune-l</a>`, "color:var(--warn,#b5760b)") : ""
@@ -406,7 +410,8 @@ async function pagina(ctx, opt) {
   }
 
   const cap = ["Produs", "Categorie nomenclator", "Categorie", "În stoc", ...(vedeTot ? ["Preț intrare"] : []), "Disponibil", "Preț vânzare", "Stare", "Promis pe comenzi", "Rezervat", "Urmează să intre", "Sosire"];
-  const randuri = vizibile.map((r) => celule(r, ctx, inapoi, poateRez, vedeTot, preturi));
+  const ultime = vedeTot && vizibile.some((r) => r.stoc <= SP.EPS) ? await SP.ultimulPretIntrare() : null;
+  const randuri = vizibile.map((r) => celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime));
   // Lista din care se alege categoria din nomenclator: cele folosite deja.
   const listaCategorii = poateCategorii(user)
     ? `<datalist id="categorii-nomenclator">${(await SC.categoriiNomenclator()).map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`
