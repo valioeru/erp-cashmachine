@@ -564,14 +564,44 @@
     const nr = (v) => (v == null || v === "" ? "" : String(v));
     const anulat = (d) => d.sdIsAnulled === true || /anulat/i.test(String(d.status || ""));
     const bune = docs.filter((d) => !anulat(d) && /factur|bon/i.test(String(d.docType || "")));
+    // Rândurile pe produse (Vali, 15.12.2026: „vreau și aici detalii produse"). Raportul dă doar
+    // totalurile; rândurile stau pe pagina documentului, într-un JSON pus în pagină de server
+    // (loadAcquisition({ products: JSON.parse(window.htmlDecode('…')) })). Pagina se citește cu GET,
+    // nu se deschide și nu se salvează nimic. ERP-ul le pune în locul rândului „Conform document"
+    // (lib/facturi-furnizori-linii.js). `{ faraLinii: true }` sare peste pasul ăsta.
+    const liniiDoc = {};
+    let cuLinii = 0, faraLinii = 0;
+    if (!(o && o.faraLinii)) {
+      const citeste = async (d) => {
+        try {
+          const r = await fetch(`/achizitii/editare/cheltuiala/${d.docId}/`, { credentials: "same-origin" });
+          const t = await r.text();
+          const m = /products:\s*JSON\.parse\(window\.htmlDecode\('((?:[^'\\]|\\.)*)'\)\)/.exec(t);
+          if (!m) return;
+          const el = document.createElement("textarea");
+          el.innerHTML = m[1];
+          const p = JSON.parse(el.value.replace(/\\(["'\\])/g, "$1"));
+          const l = (Array.isArray(p) ? p : []).map((x) => ({ denumire: String(x.description || ""), cantitate: x.quantity, net: x.total_without_vat, tva: x.total_vat })).filter((x) => x.denumire.trim());
+          if (l.length) liniiDoc[d.docId] = l;
+        } catch (e) {
+          /* documentul rămâne fără rânduri: factura intră oricum, cu totalul ei */
+        }
+      };
+      const cuId = bune.filter((d) => d.docId);
+      for (let i = 0; i < cuId.length; i += 5) await Promise.all(cuId.slice(i, i + 5).map(citeste));
+      cuLinii = Object.keys(liniiDoc).length;
+      faraLinii = bune.length - cuLinii;
+    }
     const randuri = bune.map((d) => ({
+      linii: liniiDoc[d.docId] || undefined,
+      categorie: d.category || undefined,
       antet: ANTET_FURNIZORI,
       celule: [d.supplierName, d.supplierCif, d.docTypeAndSerieAndNo || d.nrDoc, d.docDate, d.dueDate,
                nr(d.totalWithoutVat), nr(d.totalVat), nr(d.totalWithVat), d.currency || "RON", nr(d.totalWithVatRon), d.status || ""].map((x) => (x == null ? "" : String(x))),
       firma,
     }));
-    const rezumat = { firma, de, pana, in_raport: total, aduse: docs.length, de_trimis: randuri.length, sarite: docs.length - randuri.length };
-    if (o && o.uscat) return Object.assign(rezumat, { primele: randuri.slice(0, 3).map((x) => x.celule) });
+    const rezumat = { firma, de, pana, in_raport: total, aduse: docs.length, de_trimis: randuri.length, sarite: docs.length - randuri.length, cu_linii: cuLinii, fara_linii: faraLinii };
+    if (o && o.uscat) return Object.assign(rezumat, { primele: randuri.slice(0, 3).map((x) => x.celule), linii_exemplu: (randuri.find((x) => x.linii) || {}).linii });
     await trimite("facturi_furnizori", randuri, `sincronizare ${firma} — facturi furnizori ${zile} zile`);
     return rezumat;
   };
