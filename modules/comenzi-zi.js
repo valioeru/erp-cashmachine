@@ -1928,6 +1928,8 @@ function register(router) {
     const cuGrija = [];
     if (r.faraComanda.length) cuGrija.push(`Zile fără comanda zilei (marfa lor intră pe factură, ca în raport, dar n-au comandă în ERP): ${r.faraComanda.map((z) => dataRo(z.data)).join(", ")}.`);
     if (rest.facturat > 0.005 && rest.total > 0.005) cuGrija.push(`Din raportul de ${FP.lei(r.total)} lei s-au facturat ${FP.lei(rest.facturat)} lei. Mai sunt de facturat ${FP.lei(rest.total)} lei.`);
+    const fărăCod = FP.nelegate(r);
+    if (fărăCod.length) cuGrija.push(`Fără legătură la nomenclator: ${fărăCod.join(", ")}. Factura nu pleacă în SmartBill fără codul produsului — leagă-le din „Comenzi la zi” (legarea la nomenclator), apoi trimite factura.`);
     if (rest.nepotrivit > 0.005) cuGrija.push(`Pe factura deja făcută sunt ${FP.lei(rest.nepotrivit)} lei care nu se regăsesc în raport (alt produs sau alt preț). Verifică factura veche înainte de a o valida pe cea nouă.`);
     if (st && st.email_la && nr(st.raport_total) && Math.abs(nr(st.raport_total) - r.total) > 0.005) cuGrija.push(`Raportul trimis avea totalul ${FP.lei(st.raport_total)} lei; acum e ${FP.lei(r.total)} lei (s-au urcat sau s-au schimbat zile de atunci). Trimite-l din nou înainte de factură.`);
     const butonFactura =

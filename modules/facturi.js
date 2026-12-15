@@ -1884,6 +1884,7 @@ function register(router) {
   // `cod_generat` — iar produsul fără niciunul pleacă cu P-<id>, ca pe aviz și
   // pe etichete (lib/scan.js). Linia fără produs rămâne fără cod.
   async function liniiPentruSmartBill(facturaId) {
+    await require("../lib/facturare-perioada").leagaLiniile(facturaId).catch((e) => console.error("[facturi] legarea rândurilor din raport:", e.message));
     const linii = await db
       .prepare(
         `SELECT fl.*, p.unitate_masura,
