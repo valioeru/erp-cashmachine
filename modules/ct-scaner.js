@@ -215,6 +215,7 @@ ${flash}
 ${corp}
 </main>
 <script>${SCRIPT}</script>
+${ctx.user ? require("../lib/anunturi").inPagina() + require("../lib/vorbe").script() : ""}
 </body>
 </html>`;
   send(ctx.res, 200, dateleInText(html));

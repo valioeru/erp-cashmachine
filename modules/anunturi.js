@@ -66,6 +66,21 @@ function register(router) {
         <div style="color:var(--text-muted);font-size:13px;margin-top:6px">${popup
           ? "Dacă sunt prea multe, scoate bifa: nu mai sare nimic peste pagină, iar mesajele se adună aici."
           : "Pop-up-urile sunt oprite. Mesajele noi le găsești aici; lângă „Notificări”, sus, vezi câte sunt necitite."}</div>
+        <div data-notificari-browser style="margin-top:10px;font-size:13px"></div>
+        <script>
+        (function () {
+          var z = document.querySelector("[data-notificari-browser]");
+          function arata() {
+            if (!window.Notification) { z.textContent = "Browserul acesta nu arată notificări în afara paginii: mesajele apar când revii în ERP."; return; }
+            var p = Notification.permission;
+            if (p === "granted") { z.textContent = "Mesajele îți apar și când lucrezi în alt program sau în altă filă (notificare pe ecran)."; return; }
+            if (p === "denied") { z.textContent = "Notificările pe ecran sunt blocate pentru ERP în browser: le pornești din lacătul de lângă adresă → Notificări → Permite."; return; }
+            z.innerHTML = '<button type="button" class="btn small">Arată-mi mesajele și când lucrez în alt program</button>';
+            z.firstChild.onclick = function () { Notification.requestPermission().then(arata); };
+          }
+          arata();
+        })();
+        </script>
       </div>
       <p style="margin:12px 0 0"><a class="btn small" href="/notificari/mesaj" data-spre-mesaj>Trimite un mesaj colegilor</a></p>
       <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin:14px 0 8px">
