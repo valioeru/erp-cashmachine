@@ -892,6 +892,8 @@ function register(router) {
               </label>
               <label class="field"><span>Cantitate necesară</span><input type="number" step="0.0001" name="cantitate" value="1" required></label>
               <button type="submit" class="btn small">Adaugă în rețetă</button>
+              <p class="mic" style="margin:6px 0 0">Variante de materie primă (alta în locul unei componente, aleasă la intrarea în producție):
+                <a href="/productie/retete/${produs.id}#variante">pe pagina rețetei</a>.</p>
             </form>`
           : ""
       }

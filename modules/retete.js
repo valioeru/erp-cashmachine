@@ -24,6 +24,7 @@ const { send, redirect } = require("../lib/router");
 const FC = require("../lib/furnizor-comanda");
 // Scrierea rețetelor, cu istoric (Vali, 27.11.2026; lib/retete.js).
 const RT = require("../lib/retete");
+const RV = require("../lib/retete-variante");
 
 // „#123 · Denumire [COD]" din lista de ales → 123. Fără # nu se ia: un nume
 // care începe cu o cifră ar alege alt produs decât cel citit de om.
@@ -361,13 +362,35 @@ function register(router) {
          <button class="btn small secondary" type="submit">Salvează</button>
        </form>`;
     const cuReteta = (await produseCuReteta()).filter((x) => Number(x.id) !== Number(p.id));
+    // Variantele de materie primă ale fiecărui rând (lib/retete-variante.js).
+    const variante = await RV.aleProdusului(p.id);
+    const optiuniProduse = candidati
+      .map((c) => `<option value="${c.id}">${c.cod ? esc(c.cod) + " - " : ""}${esc(c.denumire)}${um(c) ? " · " + esc(um(c)) : ""}</option>`)
+      .join("");
+    const celulaVariante = (l) => {
+      const v = variante.get(Number(l.componenta_id)) || [];
+      return `${v
+        .map(
+          (x) => `<div class="mic" data-varianta="${x.id}" style="display:flex;gap:6px;align-items:center;margin-top:3px">
+             <span>sau <a href="/produse/${x.produs_id}">${esc(x.denumire)}</a>${x.cod ? " · " + esc(x.cod) : ""} — ${
+               x.cantitate == null ? "aceeași cantitate" : esc(RT.scrisCantitate(x.cantitate)) + (um({ unitate_masura: x.um, denumire: x.denumire }) ? " " + esc(um({ unitate_masura: x.um, denumire: x.denumire })) : "")
+             }</span>
+             <form method="post" action="/productie/retete/${p.id}/varianta/${x.id}/scoate" class="inline-form" onsubmit="return confirm('Scoți varianta?')"><button class="link-btn danger" type="submit">scoate</button></form>
+           </div>`
+        )
+        .join("")}`;
+    };
     const istoric = await RT.istoric(p.id, 300);
     const cumAVenit = (h) => RT.SURSE[h.sursa] || h.sursa || "";
     const ceSaSchimbat = (h) =>
       h.fel === "dezlegat"
         ? esc(h.nota || "")
         : `${esc(h.componenta_nume || "#" + h.componenta_id)}: ${
-            h.fel === "adaugat"
+            h.fel === "varianta_adaugata"
+              ? `adăugată ca variantă${h.cantitate_noua != null ? `, <strong>${esc(RT.scrisCantitate(h.cantitate_noua))}</strong>` : ""}`
+              : h.fel === "varianta_scoasa"
+                ? "scoasă dintre variante"
+            : h.fel === "adaugat"
               ? `adăugată, <strong>${esc(RT.scrisCantitate(h.cantitate_noua))}</strong>`
               : h.fel === "scos"
                 ? `scoasă (era ${esc(RT.scrisCantitate(h.cantitate_veche))})`
@@ -437,6 +460,9 @@ function register(router) {
 
       <h2>Din ce e făcută o bucată de ${esc(p.denumire)}</h2>
       <p class="explic">
+        Fiecare componentă poate avea <strong>variante de materie primă</strong> (<a href="#variante">adaugă mai jos</a>): alte materii care pot
+        ține locul ei. Care se folosește se alege pe comanda de producție, la „De cerut din depozit”. Costul și forecastul se
+        socotesc pe componenta de bază.
         Cantitățile sunt <strong>pe o singură bucată</strong> de produs finit. Costul fiecărei componente se ia din
         rețeta ei, dacă e și ea făcută de noi, altfel din prețul ei de achiziție. Ce n-are cost apare pe roșu și nu
         se pune la total — un cost parțial e o limită de jos, nu o cifră finală.
@@ -449,7 +475,7 @@ function register(router) {
                 .slice()
                 .sort((a, b) => b.cost - a.cost)
                 .map((l) => [
-                  `<a href="/productie/retete/${l.componenta_id}">${esc(l.denumire)}</a>`,
+                  `<a href="/productie/retete/${l.componenta_id}">${esc(l.denumire)}</a>${celulaVariante(l)}`,
                   celulaCantitate(l),
                   esc(um({ unitate_masura: l.um, denumire: l.denumire })),
                   l.cost_unitar > 0 ? bani4(l.cost_unitar) : `<span style="color:var(--danger)">fără cost</span>`,
@@ -538,6 +564,26 @@ function register(router) {
         </label>
         <div class="form-actions"><button class="btn" type="submit">Adaugă în rețetă</button></div>
       </form>
+
+      ${
+        d.linii.length
+          ? `<h2 id="variante">Adaugă o variantă de materie primă</h2>
+      <p class="explic">O altă materie care poate ține locul unei componente (alt furnizor, alt grad, reciclat în loc de virgin).
+        Pe comanda de producție alegi care din ele se cere din depozit.</p>
+      <form class="form" method="post" action="/productie/retete/${p.id}/varianta" style="max-width:640px" data-varianta-noua>
+        <label class="field"><span>În locul componentei</span>
+          <select name="componenta_id" required>${d.linii.map((l) => `<option value="${l.componenta_id}">${esc(l.denumire)}</option>`).join("")}</select>
+        </label>
+        <label class="field"><span>Varianta</span>
+          <select name="varianta_id" required data-cautabil>${optiuniProduse}</select>
+        </label>
+        <label class="field"><span>Cantitate pe o bucată de produs finit</span>
+          <input name="cantitate" inputmode="decimal" placeholder="gol = aceeași cu a componentei">
+        </label>
+        <div class="form-actions"><button class="btn" type="submit">Adaugă varianta</button></div>
+      </form>`
+          : ""
+      }
 
       <h2>Ia rețeta de la alt produs</h2>
       <p class="explic">
@@ -783,6 +829,22 @@ function register(router) {
           : ""
       }`;
     send(ctx.res, 200, layout({ user: ctx.user, title: `Necesar comanda ${c.numar || c.id}`, active: "/productie", body }));
+  });
+
+  // Variantele de materie primă (lib/retete-variante.js).
+  router.post("/productie/retete/:id/varianta", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const produsId = Number(ctx.params.id);
+    const b = ctx.body || {};
+    const r = await RV.adauga(produsId, b.componenta_id, b.varianta_id, String(b.cantitate == null ? "" : b.cantitate).trim(), ctx.user);
+    const m = r.ok ? `„${r.nume}” e acum variantă pentru „${r.baza}”. Se alege pe comanda de producție.` : r.eroare;
+    return redirect(ctx.res, `/productie/retete/${produsId}?${r.ok ? "ok" : "eroare"}=${encodeURIComponent(m)}`);
+  });
+  router.post("/productie/retete/:id/varianta/:vid/scoate", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const produsId = Number(ctx.params.id);
+    const r = await RV.scoate(produsId, ctx.params.vid, ctx.user);
+    return redirect(ctx.res, `/productie/retete/${produsId}?${r.ok ? "ok" : "eroare"}=${encodeURIComponent(r.ok ? `Varianta „${r.nume}” a fost scoasă.` : r.eroare)}`);
   });
 
   router.post("/productie/retete/:id/sterge", async (ctx) => {
