@@ -194,7 +194,7 @@ async function sectiune(user, query) {
         <td style="min-width:220px"><strong>${esc(p.denumire)}</strong>
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
             <a class="btn small" href="${esc(p.iesire)}">${p.destinatie === "comanda" ? "Scoate la client →" : p.destinatie === "fulfillment" ? "Scoate în fulfillment →" : "Scoate →"}</a>
-            <a class="btn small secondary" data-pregatit-pe-raft="${p.id}" href="/stocuri/ct-park/scaner/intrare/palet/${p.id}" title="Paletul rămâne alocat; îi alegi doar locul pe raft">${p.adrese ? "Mută pe alt loc" : "Pune pe raft · rămâne rezervat"}</a>
+            <a class="btn small secondary" data-pregatit-pe-raft="${p.id}" href="/stocuri/ct-park/scaner/intrare/palet/${p.id}" title="Îl pui înapoi pe raft: nu mai e pregătit pentru ieșire; îl scoți din nou, tot sau o parte, când e cazul">${p.adrese ? "Mută pe alt loc" : "Înapoi pe raft"}</a>
             ${p.adrese ? "" : `<form method="post" action="/stocuri/ct-park/gata/palet/${p.id}/renunta" class="inline-form" style="margin:0"
                   onsubmit="return confirm('Desfaci paletul ${esc(p.cod)}? Cantitatea lui se întoarce în lista de alocat.')">
               <button class="btn small secondary" type="submit">Renunță</button>

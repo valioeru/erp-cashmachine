@@ -489,7 +489,16 @@ function register(router) {
     if (r.eroare) {
       return redirect(ctx.res, `${CALE}/intrare/palet/${parseInt(ctx.params.id, 10) || 0}${q(Object.assign({}, tine, { lat: nr(b.lat) > 1 ? nr(b.lat) : "", loc: loc.join(","), eroare: r.eroare }))}`);
     }
-    const mesaj = r.mutare ? `${r.palet.cod} s-a mutat de pe ${r.de_la} pe ${r.unde}.` : `${r.palet.cod} e pe ${r.unde}. Scanează următorul palet.`;
+    // Un palet „pregătit pentru ieșire” pus pe raft se întoarce pe stoc: nu mai e
+    // pregătit; când e cazul se scoate din nou, tot sau o parte (cerut de Vali, 16.12.2026).
+    const pid = parseInt(ctx.params.id, 10) || 0;
+    const plan = await db.prepare("SELECT iesire_plan FROM ct_paleti WHERE id = ?").get(pid).catch(() => null);
+    if (plan && plan.iesire_plan) {
+      await db.prepare("UPDATE ct_paleti SET iesire_plan = NULL, iesire_comanda_id = NULL WHERE id = ?").run(pid);
+      console.log(`[ct-scaner] ${r.palet.cod} pus pe raft de ${(ctx.user && ctx.user.nume) || "?"}: nu mai e pregătit pentru ieșire (era ${plan.iesire_plan})`);
+    }
+    const pePlan = plan && plan.iesire_plan ? " Nu mai e pregătit pentru ieșire: îl scoți din nou, tot sau o parte, când e cazul." : "";
+    const mesaj = (r.mutare ? `${r.palet.cod} s-a mutat de pe ${r.de_la} pe ${r.unde}.` : `${r.palet.cod} e pe ${r.unde}. Scanează următorul palet.`) + pePlan;
     redirect(ctx.res, `${CALE}/intrare${q(Object.assign({}, tine, { ok: mesaj }))}`);
   });
 
