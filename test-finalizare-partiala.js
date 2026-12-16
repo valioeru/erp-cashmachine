@@ -525,8 +525,24 @@ const cp = (id) => q(`SELECT status, receptie_id, trimisa_depozit_la, data_final
   egal("pe un rând respins recepția nu se schimbă, orice s-ar pune pe palet", [primit(linieRec(pp[1].id)), (await sit(CP_PRIMIT)).linii.map((l) => l.trimis)], [100, [490]]);
   pag = await cer("get", "/productie", MIHAI, { query: { q: PREFIX, status: "toate" } });
   bine("în listă, sub stare: ce a primit depozitul din cele patru trimiteri", /nota-partial[^>]*title="Plecat în depozit prin 4 finalizări parțiale[^"]*">parțial: 490 buc în depozit/.test(rand(CP_PRIMIT)), rand(CP_PRIMIT).slice(-220));
+  // Prețul salvat pe o recepție anterioară a comenzii (Vali, 16.12.2026: „la finalizări parțiale ale
+  // aceleiași comenzi să păstreze ca sugestie prețul salvat anterior").
+  q(`UPDATE receptii_linii SET pret_unitar = 2.4 WHERE id = ${linieRec(pp[0].id)}`);
+  q(`UPDATE receptii_linii SET pret_unitar = 2.75 WHERE id = ${linieRec(pp[3].id)}`);
   r = await cer("post", "/productie/stare", MIHAI, { body: { comanda_id: String(CP_PRIMIT), status: "finalizata" } });
   egal("la „Finalizată” pleacă restul socotit din ce a primit depozitul: 510", randuri(cp(CP_PRIMIT).receptie_id), [[P1, 510, "buc", null]]);
+
+  console.log("\n10d. Prețul salvat la recepția anterioară a aceleiași comenzi, ca sugestie");
+  const pretRest = q(`SELECT pret_unitar, pret_nota FROM receptii_linii WHERE receptie_id = ${cp(CP_PRIMIT).receptie_id}`)[0];
+  egal("recepția restului vine cu prețul de pe ultima recepție a comenzii care avea preț (2,75), marcat ca propus", [Number(pretRest.pret_unitar), /^calculat: prețul salvat la recepția anterioară a comenzii \(/.test(pretRest.pret_nota)], [2.75, true]);
+  const SC_PRET = require(path.join(RAD, "lib", "stadiu-comanda.js"));
+  const sug = await SC_PRET.cuPretulAnterior(CP_PRIMIT, [{ produs_id: P1 }, { produs_id: P1, pret_unitar: 9 }, { produs_id: 1 }, { produs_text: "fără produs" }]);
+  egal("un preț deja pus nu se atinge; alt produs sau rând fără produs rămâne fără sugestie", sug.map((x) => x.pret_unitar == null ? null : Number(x.pret_unitar)), [2.75, 9, null, null]);
+  q(`UPDATE receptii SET stare = 'anulata' WHERE id IN (${cp(CP_PRIMIT).receptie_id}, ${pp[3].id})`);
+  egal("recepțiile anulate nu dau prețul: se ia cel dinainte (1,5, purtat mai departe de la prima recepție)", Number((await SC_PRET.cuPretulAnterior(CP_PRIMIT, [{ produs_id: P1 }]))[0].pret_unitar), 1.5);
+  q(`UPDATE receptii SET stare = 'anulata' WHERE id = ${pp[2].id}`);
+  egal("…nici rândul respins de depozit: se sare la prima recepție (2,4)", Number((await SC_PRET.cuPretulAnterior(CP_PRIMIT, [{ produs_id: P1 }]))[0].pret_unitar), 2.4);
+  q(`UPDATE receptii SET stare = 'finalizata' WHERE id IN (${pp[2].id}, ${pp[3].id})`);
 
   // ------------------------------------------------------------------------
   console.log("\n11. În browser: alegerea din listă deschide pagina, fără să schimbe starea");
