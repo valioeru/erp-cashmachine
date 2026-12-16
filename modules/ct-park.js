@@ -1901,6 +1901,7 @@ async function iesireIntreaga(user, b) {
         creatDeId: user ? user.id : null,
         sursa: "depozit",
         observatii: String(b.observatii || "").trim() || null,
+        ...optiuniAviz(b),
       });
       if (iesiriNoi.length)
         await db.prepare(`UPDATE ct_iesiri SET aviz_id = ? WHERE id IN (${iesiriNoi.map(() => "?").join(",")})`).run(aviz.id, ...iesiriNoi);
@@ -1911,6 +1912,14 @@ async function iesireIntreaga(user, b) {
     }
   }
   return { scoase, comanda: null };
+}
+
+// Avizul ieșirii pe comandă (Vali, 16.12.2026): firma care emite (Cash Machine sau Warehouse All) și,
+// dacă omul alege, un aviz deja emis aceluiași client pe care se pune marfa scoasă acum — așa o parte
+// dintr-o comandă pleacă pe același aviz cu o parte din alta. Fără alegere: aviz nou, de la Cash Machine.
+function optiuniAviz(b) {
+  const AV = require("../lib/aviz");
+  return { firma: AV.firmaEmitenta(b && b.firma).cheie, adaugaLa: nr(b && b.aviz_existent) || null };
 }
 
 // Ieșirea unei părți dintr-un palet: pe fiecare linie cât pleacă și cât
@@ -2051,6 +2060,7 @@ async function iesirePartiala(user, id, b) {
         creatDeId: user ? user.id : null,
         sursa: "depozit",
         observatii: obs,
+        ...optiuniAviz(b),
       });
       await db.prepare("UPDATE ct_iesiri SET aviz_id = ? WHERE id = ?").run(aviz.id, iesireId);
       return { mesaj, aviz, comanda, paletGol: v.paletGol, iesireId };
@@ -2200,6 +2210,7 @@ async function iesirePeComanda(user, b) {
       creatDeId: user ? user.id : null,
       sursa: "depozit",
       observatii: String(b.observatii || "").trim() || null,
+      ...optiuniAviz(b),
     });
     if (iesiriNoi.length)
       await db.prepare(`UPDATE ct_iesiri SET aviz_id = ? WHERE id IN (${iesiriNoi.map(() => "?").join(",")})`).run(aviz.id, ...iesiriNoi);
@@ -4741,6 +4752,34 @@ function register(router) {
       comandaAleasa && (destAleasa === "comanda" || !destAleasa) && String(ctx.query.toti || "") !== "1" && !cauta
         ? await ceSeIaPeComanda(comandaAleasa)
         : null;
+    // Avizul ieșirii pe comandă: firma care îl emite și, opțional, un aviz deja emis clientului pe care
+    // se adaugă marfa (modules/avize.js, adaugaPeAviz) — o parte dintr-o comandă cu o parte din alta.
+    let campuriAviz = "";
+    if (comandaAleasa) {
+      const AV = require("../lib/aviz");
+      const cc = await db.prepare("SELECT partener_id FROM comenzi WHERE id = ?").get(comandaAleasa).catch(() => null);
+      const deja = cc ? await require("./avize").deCompletat(cc.partener_id) : [];
+      const firmaDe = (k) => (AV.FIRME_EMITENTE.find((f) => f.cheie === k) || {}).eticheta || "";
+      campuriAviz = `<div class="detail-box" id="camp-aviz" data-camp-aviz style="margin:8px 0;max-width:760px">
+          <strong style="font-size:14px">Avizul</strong>
+          ${AV.alegeFirma("cm")}
+          ${
+            deja.length
+              ? `<label class="field"><span>Pune marfa pe</span>
+                   <select name="aviz_existent" data-aviz-existent>
+                     <option value="">aviz nou</option>
+                     ${deja
+                       .map(
+                         (a) =>
+                           `<option value="${a.id}">avizul deja emis ${esc(a.serie)} ${esc(String(a.numar))} din ${esc(String(a.data || "").slice(8, 10) + "." + String(a.data || "").slice(5, 7))}${a.firma ? " · " + esc(firmaDe(a.firma)) : ""}${a.comanda_numar ? " · comanda " + esc(a.comanda_numar) : ""}</option>`
+                       )
+                       .join("")}
+                   </select>
+                   <span class="ajutor">Același client: marfa scoasă acum se adaugă pe avizul ales (o parte din comanda asta cu o parte din alta), cu firma lui. Altfel se emite un aviz nou, de la firma aleasă mai sus.</span></label>`
+              : ""
+          }
+        </div>`;
+    }
     const cant3 = (v) => rot3(v).toLocaleString("ro-RO", { maximumFractionDigits: 3 });
     const blocPeComanda = peComanda
       ? (() => {
@@ -4863,6 +4902,7 @@ function register(router) {
         </div>
 
         <label class="field"><span>Observații (opțional)</span><input name="observatii" placeholder="ex. ridicat de Cargus, AWB 123"></label>
+        ${campuriAviz}
 
         ${
           // Butonul de scoatere stă SUS, deasupra listei, și rămâne la vedere

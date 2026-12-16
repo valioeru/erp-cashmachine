@@ -192,7 +192,8 @@ const LINII = [{ produs_id: PR, denumire: "Tlv folie", cod: "TLV-1", um: "buc", 
   r = await cer("get", "/avize/nou", ADMIN);
   bine("formularul are blocul „Livrare la”, care se completează la alegerea clientului", r.cod === 200 && r.corp.includes("data-aviz-livrare") && r.corp.includes('name="livrare_adresa"') && r.corp.includes('name="livrare_contact"') && r.corp.includes('name="livrare_telefon"'), r.cod);
   r = await cer("get", "/avize/nou", ADMIN, { query: { comanda: String(K1) } });
-  bine("„Fă aviz” de pe comandă vine cu livrarea comenzii gata scrisă", /name="livrare_adresa" value="Turda, Str. Fabricii 3"/.test(r.corp) && /name="livrare_contact" value="Dan Turda"/.test(r.corp));
+  // De la 16.12.2026 avizul comenzii se face doar la livrare (ieșirea din depozit), nu din comandă.
+  bine("„aviz din comandă” trimite la ieșirea din depozit pe comanda aceea", r.cod === 302 && (r.antet.Location || r.antet.location) === `/stocuri/ct-park/iesire?destinatie=comanda&comanda_id=${K1}`, JSON.stringify(r.antet));
   r = await cer("post", "/avize", ADMIN, { body: { partener_id: String(P1), "produs[]": ["TLV-1 — Tlv folie"], "um[]": ["buc"], "cantitate[]": ["2"], livrare_adresa: "Turda, Str. Fabricii 3", livrare_contact: "Dan Turda", livrare_telefon: "0744 333 333", livrare_email: "" } });
   const A5 = Number((unde(r).match(/\/avize\/(\d+)/) || [])[1]);
   egal("avizul de mână poartă ce s-a ales în formular", A5 ? aviz(A5) : unde(r), ["Turda, Str. Fabricii 3", "Dan Turda", "0744 333 333"]);

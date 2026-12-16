@@ -2145,9 +2145,6 @@ function register(router) {
     const PFM = require("./proforme");
     const proforme = await PFM.aleComenzii(comanda.id);
     const poateProforma = await PFM.poateEmite(ctx.user, comanda.id).catch(() => false);
-    // Avizul din comandă: cine are Avizele, sau agentul clientului (modules/avize.js).
-    const AVZ = require("./avize");
-    const poateAviz = require("../lib/auth").areAvize(ctx.user) || (await AVZ.eClientulLui(ctx.user, comanda.partener_id).catch(() => false));
 
     // Cum stă comanda față de stoc — aceeași socoteală pe care o vede și
     // depozitul, ca agentul să nu întrebe pe telefon „a venit marfa?”.
@@ -2552,9 +2549,11 @@ function register(router) {
             : ""
         }
         ${
-          poateAviz && comanda.status !== "anulata" && linii.length
-            ? `<a class="btn secondary" href="/avize/nou?comanda=${comanda.id}" data-fa-aviz>Fă aviz de însoțire</a>`
-            : ""
+          // Avizul nu se mai face din comandă, ci doar la livrare (Vali, 16.12.2026). Aici doar se
+          // deschid avizele deja emise la ieșirea din depozit, ca să poată fi tipărite din nou.
+          (livratCuAviz && livratCuAviz.avize ? livratCuAviz.avize : [])
+            .map((a) => `<a class="btn secondary" href="/avize/${Number(a.id)}" target="_blank" data-vezi-aviz="${Number(a.id)}" title="Deschide avizul ca să-l tipărești din nou">Avizul ${esc(a.serie || "")} ${esc(String(a.numar))}</a>`)
+            .join(" ")
         }
         <a class="btn secondary" href="/comenzi/${comanda.id}/tipar" target="_blank" data-tipar-comanda>Tipărește comanda</a>
         <a class="btn secondary" href="/comenzi/${comanda.id}/tipar?pdf=1" target="_blank" data-pdf-comanda>Salvează PDF</a>

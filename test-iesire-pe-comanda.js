@@ -140,6 +140,7 @@ function curata() {
   let r = await cer("get", "/stocuri/ct-park/iesire", OM, { query: { destinatie: "comanda", comanda_id: String(K1) } });
   bine("pagina cu comanda aleasă arată paleții ei și nu pe cel cu altă marfă", r.cod === 200 && r.corp.includes("IPC-VECHI") && r.corp.includes("IPC-NOU") && r.corp.includes("IPC-BANDA") && !r.corp.includes("IPC-ALT") && r.corp.includes(`data-iesire-pe-comanda="${K1}"`), r.cod);
   bine("…cu câmpul de cantitate completat (40 pe paletul nou) și semnul că e ieșire pe comandă", r.corp.includes(`name="ia_${nou.id}_${nou.l}" value="40"`) && r.corp.includes('name="pe_comanda" value="1"') && r.corp.includes("Scoate marfa și fă avizul"), "");
+  bine("…cu alegerea firmei care emite avizul (Cash Machine implicit) și fără avize de completat încă", r.corp.includes("data-camp-aviz") && r.corp.includes('name="firma" value="cm" checked') && r.corp.includes('name="firma" value="wa"') && !r.corp.includes("data-aviz-existent"));
   r = await cer("get", "/stocuri/ct-park/iesire", OM, { query: { destinatie: "comanda", comanda_id: String(K1), toti: "1" } });
   bine("„arată toți paleții” aduce lista întreagă, ca înainte", r.corp.includes("IPC-ALT") && !r.corp.includes('data-iesire-pe-comanda="'), "");
   r = await cer("get", "/stocuri/ct-park/iesire", OM, { query: {} });
@@ -152,19 +153,28 @@ function curata() {
   r = await cer("post", "/stocuri/ct-park/iesire", OM, { body: corp({ paleti: [String(nou.id)] }) });
   egal("bifat fără cantitate: refuzat, nimic scos", [/eroare=/.test(unde(r)), (await WH.stocPeProduse()).get(FOLIE)], [true, 200]);
 
-  r = await cer("post", "/stocuri/ct-park/iesire", OM, { body: corp({ paleti: [String(vechi.id), String(nou.id), String(banda.id)], [`ia_${vechi.id}_${vechi.l}`]: "100", [`ia_${nou.id}_${nou.l}`]: "40", [`ia_${banda.id}_${banda.l}`]: "20", [`ia_${alt.id}_${alt.l}`]: "70" }) });
+  r = await cer("post", "/stocuri/ct-park/iesire", OM, { body: corp({ paleti: [String(vechi.id), String(nou.id), String(banda.id)], [`ia_${vechi.id}_${vechi.l}`]: "100", [`ia_${nou.id}_${nou.l}`]: "40", [`ia_${banda.id}_${banda.l}`]: "20", [`ia_${alt.id}_${alt.l}`]: "70", firma: "wa" }) });
   bine("scoaterea duce la aviz", /^\/stocuri\/ct-park\/aviz\/\d+\?paleti=/.test(unde(r)), unde(r));
   egal("paletul vechi, golit, a ieșit din depozit; cel nou a rămas cu 60, banda cu 30; paletul nebifat e neatins", [Boolean(unul(`SELECT data_iesire FROM ct_paleti WHERE id = ${vechi.id}`)), unul(`SELECT data_iesire FROM ct_paleti WHERE id = ${nou.id}`), Number(unul(`SELECT cantitate FROM ct_palet_linii WHERE id = ${nou.l}`)), Number(unul(`SELECT cantitate FROM ct_paleti WHERE id = ${nou.id}`)), Number(unul(`SELECT cantitate FROM ct_palet_linii WHERE id = ${banda.l}`)), Number(unul(`SELECT cantitate FROM ct_palet_linii WHERE id = ${alt.l}`))], [true, null, 60, 60, 30, 70]);
   const avize = q(`SELECT id FROM avize WHERE comanda_id = ${K1}`);
   const linii = q(`SELECT cantitate FROM avize_linii WHERE aviz_id = ${avize[0] ? avize[0].id : 0} ORDER BY cantitate`);
   egal("un singur aviz pentru tot: 20 de bandă și 140 de folie (cele două paleți adunați)", [avize.length, linii.map((l) => Number(l.cantitate))], [1, [20, 140]]);
+  egal("…emis de firma aleasă la ieșire (Warehouse All)", unul(`SELECT firma FROM avize WHERE id = ${avize[0].id}`), "wa");
   egal("toate cele trei ieșiri poartă avizul și comanda", q(`SELECT i.aviz_id, i.comanda_id, i.partiala FROM ct_iesiri i JOIN ct_paleti p ON p.id = i.palet_id WHERE p.cod LIKE 'IPC-%' ORDER BY i.id`).map((i) => [Number(i.aviz_id) === Number(avize[0].id), Number(i.comanda_id), Number(i.partiala)]), [[true, K1, 0], [true, K1, 1], [true, K1, 1]]);
   egal("comanda, cu toată marfa ieșită, a trecut pe gata de livrare", unul(`SELECT status FROM comenzi WHERE id = ${K1}`), "gata_livrare");
   const y = await CT.ceSeIaPeComanda(K1);
     egal("deschisă din nou (acum e „gata de livrare”), comanda își vede tot paleții, dar nu mai propune nimic de luat", y.randuri.map((r) => [r.cod, r.propus]), [["IPC-BANDA", 0], ["IPC-NOU", 0]]);
 
-  r = await cer("post", "/stocuri/ct-park/iesire", OM, { body: { destinatie: "comanda", pe_comanda: "1", comanda_id: String(K2), paleti: [String(nou.id)], [`ia_${nou.id}_${nou.l}`]: "10" } });
+  // A doua comandă a aceluiași client pleacă pe același aviz (Vali, 16.12.2026: „poți combina o parte
+  // dintr-o comandă cu o parte din alta").
+  r = await cer("get", "/stocuri/ct-park/iesire", OM, { query: { destinatie: "comanda", comanda_id: String(K2) } });
+  bine("la a doua comandă a clientului se poate alege avizul deja emis", r.corp.includes("data-aviz-existent") && r.corp.includes(`<option value="${avize[0].id}">avizul deja emis`) && r.corp.includes("comanda IPC-1"));
+  r = await cer("post", "/stocuri/ct-park/iesire", OM, { body: { destinatie: "comanda", pe_comanda: "1", comanda_id: String(K2), paleti: [String(nou.id)], [`ia_${nou.id}_${nou.l}`]: "10", aviz_existent: String(avize[0].id) } });
   egal("a doua comandă ia 10 de pe același palet: rămân 50, paletul stă pe loc", [/aviz\//.test(unde(r)), Number(unul(`SELECT cantitate FROM ct_palet_linii WHERE id = ${nou.l}`)), unul(`SELECT data_iesire FROM ct_paleti WHERE id = ${nou.id}`)], [true, 50, null]);
+  egal("…pe același aviz, fără număr nou: rândul ei separat, cu comanda ei, iar în cap ambele comenzi", [unde(r).startsWith(`/stocuri/ct-park/aviz/${avize[0].id}?`), q(`SELECT cantitate, comanda_id FROM avize_linii WHERE aviz_id = ${avize[0].id} ORDER BY id`).map((l) => [Number(l.cantitate), Number(l.comanda_id)]), unul(`SELECT comanda_numar FROM avize WHERE id = ${avize[0].id}`), Number(unul(`SELECT COUNT(*) FROM avize WHERE comanda_id = ${K2}`))], [true, [[140, K1], [20, K1], [10, K2]], "IPC-1, IPC-2", 0]);
+  egal("…și ieșirea comenzii a doua poartă avizul comun", Number(unul(`SELECT aviz_id FROM ct_iesiri WHERE comanda_id = ${K2} ORDER BY id DESC LIMIT 1`)), Number(avize[0].id));
+  const LA = require(path.join(RAD, "lib", "livrat-aviz.js"));
+  egal("livrat cu aviz, pe fiecare comandă din avizul comun", [(await LA.stare(K1)).linii.map((l) => [l.livrat, l.ramas]), (await LA.stare(K2)).linii.map((l) => [l.livrat, l.ramas])], [[[140, 0], [20, 0]], [[10, 0]]]);
 
   r = await cer("post", "/stocuri/ct-park/iesire", OM, { body: { destinatie: "productie", paleti: [String(alt.id)] } });
   egal("ieșirea obișnuită, cu paletul întreg, merge ca înainte", [/etichete\?paleti=/.test(unde(r)), Boolean(unul(`SELECT data_iesire FROM ct_paleti WHERE id = ${alt.id}`))], [true, true]);

@@ -180,20 +180,46 @@ const text = (h) => String(h).replace(/<style[\s\S]*?<\/style>/g, " ").replace(/
   r = await cer("/avize/contor", { metoda: "post", user: AGENT, body: { serie: "AVT", urmator: "900" } });
   egal("… și nu schimbă contorul", contor(), ["AVT", "706"]);
 
-  console.log("\n── „Fă aviz” din comandă ────────────────────────────────────");
+  // Vali, 16.12.2026: „aviz din comandă să nu se mai scoată, ci doar de la livrare"; „pune doar vizualizare
+  // pe aviz deja creat din livrare, ca să poată fi printat din nou"; „poți combina o parte dintr-o comandă
+  // cu o parte din alta"; firma (Cash Machine sau Warehouse All) se alege.
+  console.log("\n── Avizul comenzii: doar din livrare, pe comandă doar de văzut ──");
   r = await cer("/comenzi/:id", { user: AGENT, params: { id: "978001" } });
-  bine("pagina comenzii lui are „Fă aviz de însoțire”", r.corp.includes('href="/avize/nou?comanda=978001" data-fa-aviz'));
-  bine("… pe comanda altui client nu", !(await cer("/comenzi/:id", { user: AGENT, params: { id: "978002" } })).corp.includes("data-fa-aviz"));
-  bine("… pe cea anulată nu", !(await cer("/comenzi/:id", { user: AGENT, params: { id: "978003" } })).corp.includes("data-fa-aviz"));
-  bine("… cine are bifa „Avize” îl are pe orice comandă", (await cer("/comenzi/:id", { user: CUBIFA, params: { id: "978002" } })).corp.includes("data-fa-aviz"));
+  bine("pagina comenzii nu mai are „Fă aviz”", !r.corp.includes("data-fa-aviz") && !r.corp.includes("/avize/nou?comanda="));
+  bine("…dar are avizul deja emis pe ea, de deschis și tipărit din nou", r.corp.includes(`href="/avize/${a1}" target="_blank" data-vezi-aviz="${a1}"`) && /Avizul AVT 701</.test(r.corp), (r.corp.match(/data-vezi-aviz[^<]*</) || [""])[0]);
+  bine("comanda fără aviz n-are niciun buton de aviz", !(await cer("/comenzi/:id", { user: CUBIFA, params: { id: "978003" } })).corp.includes("data-vezi-aviz"));
   r = await cer("/avize/nou", { user: AGENT, query: { comanda: "978001" } });
-  bine("formularul vine cu clientul, numărul comenzii și linia ei, cu unitatea și cantitatea", r.corp.includes('name="comanda_numar" list="aviz-comenzi" value="AV-CMD-1"') && r.corp.includes('value="AV-1 — Pungă curier AV"') && r.corp.includes('name="cantitate[]" value="1500,5"') && r.corp.includes('name="um[]" value="buc"') && /name="partener_id"[^>]*value="97801"|value="97801"[^>]*name="partener_id"/.test(r.corp), (r.corp.match(/<input[^>]*partener_id[^>]*>/) || [""])[0]);
-  r = await cer("/avize/nou", { user: AGENT, query: { comanda: "978002" } });
-  bine("comanda altui client: formular gol, cu explicația", /Comanda nu e a unui client de-al tău/.test(r.corp) && !r.corp.includes('value="AV-CMD-2"'));
-  r = await cer("/avize/nou", { user: CUBIFA, query: { comanda: "978002" } });
-  bine("cine are bifa primește formularul completat (unitatea produsului, când linia n-are)", r.corp.includes('list="aviz-comenzi" value="AV-CMD-2"') && r.corp.includes('name="um[]" value="buc"') && r.corp.includes('name="cantitate[]" value="10"'));
-  r = await cer("/avize/nou", { user: AGENT, query: { comanda: "999999999" } });
-  bine("comandă care nu există: formularul obișnuit", r.cod === 200 && r.corp.includes("Aviz de însoțire nou"));
+  egal("adresa veche „aviz din comandă” trimite la ieșirea din depozit pe comandă", [r.cod, locatie(r)], [302, "/stocuri/ct-park/iesire?destinatie=comanda&comanda_id=978001"]);
+  r = await cer("/avize/nou", { user: AGENT });
+  bine("avizul de mână, fără comandă, rămâne în meniul Avize", r.cod === 200 && r.corp.includes("Aviz de însoțire nou"));
+
+  console.log("\n── Mai multe comenzi pe același aviz, firma aleasă ──────────");
+  const LA = require(path.join(RAD, "lib", "livrat-aviz.js"));
+  const AV = require(path.join(RAD, "lib", "aviz.js"));
+  const AVZ = require(path.join(RAD, "modules", "avize.js"));
+  exec("INSERT INTO comenzi (id, partener_id, numar, data, status, agent_id, creata_de, moneda) VALUES (978004, 97801, 'AV-CMD-4', '2026-12-10', 'in_stoc_depozit', 97812, 97812, 'RON'), (978005, 97801, 'AV-CMD-5', '2026-12-12', 'in_stoc_depozit', 97812, 97812, 'RON')");
+  exec("INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar, um) VALUES (978004, 97821, 50, 0.4, 'buc'), (978005, 97821, 30, 0.4, 'buc')");
+  const linie = (c) => [{ produs_id: 97821, denumire: "Pungă curier AV", cod: "AV-1", um: "buc", cantitate: c }];
+  const pW = await AVZ.emite({ partenerId: 97801, comandaId: 978004, comandaNumar: "AV-CMD-4", linii: linie(20), sursa: "depozit", firma: "wa", creatDe: "Depozit" });
+  egal("aviz de la Warehouse All, doar cu 20 din AV-CMD-4: rândul își ține comanda", [q("SELECT firma FROM avize WHERE id = ?", [pW.id])[0].firma, q("SELECT cantitate, comanda_id FROM avize_linii WHERE aviz_id = ?", [pW.id]).map((x) => [nr(x.cantitate), nr(x.comanda_id)])], ["wa", [[20, 978004]]]);
+  egal("…AV-CMD-4 rămâne cu 30 de livrat", (await LA.stare(978004)).linii.map((l) => [l.livrat, l.ramas]), [[20, 30]]);
+  egal("avizele clientului de completat la ieșire: cel de azi e printre ele", (await AVZ.deCompletat(97801)).map((x) => Number(x.id)).includes(pW.id), true);
+  const plus = await AVZ.emite({ partenerId: 97801, comandaId: 978005, comandaNumar: "AV-CMD-5", linii: linie(30), sursa: "depozit", adaugaLa: pW.id });
+  egal("AV-CMD-5 pusă pe același aviz: fără număr nou, un rând în plus, cu comanda lui, numerele amândurora în cap", [plus.id, plus.adaugat, q("SELECT cantitate, comanda_id FROM avize_linii WHERE aviz_id = ? ORDER BY id", [pW.id]).map((x) => [nr(x.cantitate), nr(x.comanda_id)]), q("SELECT comanda_numar FROM avize WHERE id = ?", [pW.id])[0].comanda_numar], [pW.id, true, [[20, 978004], [30, 978005]], "AV-CMD-4, AV-CMD-5"]);
+  egal("…fiecare comandă își scade livratul ei", [(await LA.stare(978004)).linii.map((l) => [l.livrat, l.ramas]), (await LA.stare(978005)).linii.map((l) => [l.livrat, l.ramas]), (await LA.stare(978005)).totLivrat], [[[20, 30]], [[30, 0]], true]);
+  await AVZ.emite({ partenerId: 97801, comandaId: 978004, comandaNumar: "AV-CMD-4", linii: linie(5), sursa: "depozit", adaugaLa: pW.id });
+  egal("încă 5 din AV-CMD-4 pe același aviz: se adună la rândul ei, nu se dublează numărul", [q("SELECT cantitate, comanda_id FROM avize_linii WHERE aviz_id = ? ORDER BY id", [pW.id]).map((x) => [nr(x.cantitate), nr(x.comanda_id)]), q("SELECT comanda_numar FROM avize WHERE id = ?", [pW.id])[0].comanda_numar], [[[25, 978004], [30, 978005]], "AV-CMD-4, AV-CMD-5"]);
+  r = await cer("/comenzi/:id", { user: AGENT, params: { id: "978005" } });
+  bine("pe pagina lui AV-CMD-5 se vede avizul comun, de deschis", r.corp.includes(`data-vezi-aviz="${pW.id}"`));
+  let er = null;
+  try { await AVZ.emite({ partenerId: 97802, comandaId: 978002, linii: linie(1), sursa: "depozit", adaugaLa: pW.id }); } catch (e) { er = e.message; }
+  bine("pe avizul altui client nu se poate pune", /altui client/.test(er || ""), er);
+  exec(`UPDATE avize SET anulat = 1 WHERE id = ${pW.id}`);
+  er = null;
+  try { await AVZ.emite({ partenerId: 97801, comandaId: 978004, linii: linie(1), sursa: "depozit", adaugaLa: pW.id }); } catch (e) { er = e.message; }
+  bine("…nici pe unul anulat", /anulat/.test(er || ""), er);
+  egal("avizul anulat nu mai e de completat și nu mai numără livrat", [(await AVZ.deCompletat(97801)).map((x) => Number(x.id)).includes(pW.id), await LA.stare(978005)], [false, null]);
+  egal("agregarea ține separat același produs din două comenzi", AV.agrega([{ produs_id: 1, denumire: "X", um: "buc", cantitate: 2, comanda_id: 10 }, { produs_id: 1, denumire: "X", um: "buc", cantitate: 3, comanda_id: 11 }, { produs_id: 1, denumire: "X", um: "buc", cantitate: 1, comanda_id: 10 }]).map((l) => [l.cantitate, l.comanda_id]), [[3, 10], [3, 11]]);
 
   curata();
   exec(`UPDATE setari_app SET valoare = '${contorVechi[0]}' WHERE cheie = 'aviz_serie'`);

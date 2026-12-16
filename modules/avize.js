@@ -82,7 +82,56 @@ async function contor(firma) {
 // `livrare` = { adresa, contact, telefon }, aleasă în formular. Fără ea
 // (avizul scos din depozit) se ia livrarea comenzii, iar dacă nu e, cea
 // obișnuită a clientului — și se poate schimba de pe foaia avizului.
-async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, creatDeId, sursa, delegat, transport, observatii, firma, livrare }) {
+// Marfa scoasă acum pusă pe un aviz deja emis aceluiași client (Vali, 16.12.2026: „poți combina o parte
+// dintr-o comandă cu o parte din alta"). Fiecare rând își ține comanda (avize_linii.comanda_id), deci
+// livratul se scade din comanda lui (lib/livrat-aviz.js). Rândul cu același produs, aceeași unitate și
+// aceeași comandă se adună la cel existent. Numărul comenzii se adaugă în capul avizului.
+async function adaugaPeAviz(avizId, { partenerId, comandaId, comandaNumar, linii }) {
+  const a = await db.prepare("SELECT id, serie, numar, partener_id, comanda_id, comanda_numar, COALESCE(anulat, 0) AS anulat FROM avize WHERE id = ?").get(nr(avizId)).catch(() => null);
+  if (!a) throw new Error("Avizul ales nu mai există.");
+  if (Number(a.anulat) === 1) throw new Error(`Avizul ${a.serie} ${a.numar} e anulat: marfa nu se mai poate pune pe el.`);
+  if (Number(a.partener_id) !== nr(partenerId)) throw new Error(`Avizul ${a.serie} ${a.numar} e al altui client.`);
+  const curate = AV.agrega((linii || []).map((l) => Object.assign({}, l, { comanda_id: nr(l.comanda_id) || nr(comandaId) || null })));
+  if (!curate.length) throw new Error("N-a plecat nimic de pus pe aviz.");
+  const avute = await db.prepare("SELECT id, produs_id, denumire, um, comanda_id, cantitate, paleti FROM avize_linii WHERE aviz_id = ?").all(a.id);
+  for (const l of curate) {
+    const com = nr(l.comanda_id) || null;
+    const acelasi = avute.find(
+      (x) =>
+        (l.produs_id ? Number(x.produs_id) === Number(l.produs_id) : !x.produs_id && String(x.denumire).toLowerCase() === String(l.denumire).toLowerCase()) &&
+        String(x.um || "").toLowerCase() === String(l.um || "").toLowerCase() &&
+        (nr(x.comanda_id) || nr(a.comanda_id) || null) === com
+    );
+    if (acelasi) {
+      const paleti = [...new Set(String(acelasi.paleti || "").split(",").map((x) => x.trim()).filter(Boolean).concat(l.paleti))].join(", ") || null;
+      await db.prepare("UPDATE avize_linii SET cantitate = ?, paleti = ? WHERE id = ?").run(Math.round((Number(acelasi.cantitate) + l.cantitate) * 1000) / 1000, paleti, acelasi.id);
+    } else {
+      await db
+        .prepare("INSERT INTO avize_linii (aviz_id, produs_id, denumire, cod, um, cantitate, paleti, comanda_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(a.id, l.produs_id || null, l.denumire, l.cod || null, l.um || null, l.cantitate, l.paleti.join(", ") || null, com);
+    }
+  }
+  const numar = String(comandaNumar || "").trim();
+  const avea = String(a.comanda_numar || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (numar && !avea.includes(numar)) await db.prepare("UPDATE avize SET comanda_numar = ? WHERE id = ?").run(avea.concat([numar]).join(", "), a.id);
+  console.log(`[avize] ${a.serie} ${a.numar}: adăugat de pe comanda ${numar || "#" + nr(comandaId)}`);
+  return { id: Number(a.id), serie: a.serie, numar: Number(a.numar), adaugat: true };
+}
+
+// Avizele de pe care se poate alege la ieșire, ca marfa să plece pe același aviz: ale clientului,
+// neanulate, din ultimele 3 zile.
+async function deCompletat(partenerId) {
+  return db
+    .prepare(
+      `SELECT id, serie, numar, data, firma, comanda_numar FROM avize
+        WHERE partener_id = ? AND COALESCE(anulat, 0) = 0 AND data >= ? ORDER BY id DESC LIMIT 10`
+    )
+    .all(nr(partenerId), (() => { const d = new Date(aziRo() + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 3); return d.toISOString().slice(0, 10); })())
+    .catch(() => []);
+}
+
+async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, creatDeId, sursa, delegat, transport, observatii, firma, livrare, adaugaLa }) {
+  if (nr(adaugaLa)) return adaugaPeAviz(adaugaLa, { partenerId, comandaId, comandaNumar, linii });
   const { f: FE, cSerie, cUrmator } = cheiContor(firma);
   const curate = AV.agrega(linii);
   if (!curate.length) throw new Error("Avizul n-are nicio linie cu produs și cantitate.");
@@ -157,11 +206,11 @@ async function emite({ partenerId, comandaId, comandaNumar, linii, creatDe, crea
   const valori = [];
   const semne = curate
     .map((l) => {
-      valori.push(rand.id, l.produs_id || null, l.denumire, l.cod || null, l.um || null, l.cantitate, l.paleti.join(", ") || null);
-      return "(?, ?, ?, ?, ?, ?, ?)";
+      valori.push(rand.id, l.produs_id || null, l.denumire, l.cod || null, l.um || null, l.cantitate, l.paleti.join(", ") || null, nr(l.comanda_id) || nr(comandaId) || null);
+      return "(?, ?, ?, ?, ?, ?, ?, ?)";
     })
     .join(", ");
-  await db.prepare(`INSERT INTO avize_linii (aviz_id, produs_id, denumire, cod, um, cantitate, paleti) VALUES ${semne}`).run(...valori);
+  await db.prepare(`INSERT INTO avize_linii (aviz_id, produs_id, denumire, cod, um, cantitate, paleti, comanda_id) VALUES ${semne}`).run(...valori);
   console.log(`[avize] ${rand.serie} ${rand.numar} (${FE.eticheta}) pentru ${p.nume} (${sursa || "manual"}) de ${creatDe || "?"}`);
   return { id: Number(rand.id), serie: rand.serie, numar: Number(rand.numar) };
 }
@@ -434,35 +483,13 @@ function register(router) {
     send(ctx.res, 200, layout({ user: ctx.user, title: "Aviz nou", active: "/avize", body }));
   }
 
-  // „Fă aviz" de pe pagina comenzii: /avize/nou?comanda=<id> vine cu clientul,
-  // numărul comenzii și liniile ei gata scrise; omul le îndreaptă și emite.
-  async function valoriDinComanda(ctx) {
-    const id = nr(ctx.query && ctx.query.comanda);
-    if (!id) return null;
-    const c = await db.prepare("SELECT id, numar, partener_id, status, livrare_adresa, livrare_contact, livrare_telefon FROM comenzi WHERE id = ?").get(id).catch(() => null);
-    if (!c) return null;
-    if (!areAvize(ctx.user) && !(await eClientulLui(ctx.user, c.partener_id))) return { eroare: "Comanda nu e a unui client de-al tău: poți face avize doar pentru clienții tăi." };
-    const linii = await db
-      .prepare(
-        `SELECT cl.cantitate, cl.um, pr.denumire, pr.unitate_masura, COALESCE(NULLIF(TRIM(pr.cod), ''), pr.cod_generat) AS cod
-           FROM comenzi_linii cl JOIN produse pr ON pr.id = cl.produs_id WHERE cl.comanda_id = ? ORDER BY cl.id`
-      )
-      .all(c.id);
-    return {
-      valori: {
-        partener_id: c.partener_id,
-        comanda_numar: String(c.numar || "").trim(),
-        livrare_adresa: c.livrare_adresa || "",
-        livrare_contact: c.livrare_contact || "",
-        livrare_telefon: c.livrare_telefon || "",
-        linii: linii.map((l) => ({ produs: (l.cod ? l.cod + " — " : "") + l.denumire, um: String(l.um || l.unitate_masura || ""), cantitate: String(Number(l.cantitate)).replace(".", ",") })),
-      },
-    };
-  }
-
+  // Avizul unei comenzi nu se mai face din comandă (Vali, 16.12.2026: „aviz din comandă să nu se mai
+  // scoată, ci doar de la livrare"): se emite la ieșirea din depozit, cu ce pleacă efectiv. Adresa veche
+  // /avize/nou?comanda=<id> trimite acolo. Avizul de mână, fără comandă, rămâne în meniul Avize.
   router.get("/avize/nou", async (ctx) => {
-    const d = await valoriDinComanda(ctx);
-    await formular(ctx, d ? { eroare: d.eroare, valori: d.valori } : undefined);
+    const id = nr(ctx.query && ctx.query.comanda);
+    if (id) return redirect(ctx.res, `/stocuri/ct-park/iesire?destinatie=comanda&comanda_id=${id}`);
+    await formular(ctx);
   });
 
   // Produsul scris în căsuță: „COD — Denumire” din listă, codul singur, sau
@@ -685,4 +712,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, emite, citeste, contor, aziRo, awbAviz, eClientulLui, poateVedea };
+module.exports = { register, emite, deCompletat, citeste, contor, aziRo, awbAviz, eClientulLui, poateVedea };
