@@ -121,7 +121,7 @@ const idDinLocatie = (r) => Number((String(locatie(r)).match(/\/(\d+)(\?|$)/) ||
 const curat = (h) => String(h).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 (async () => {
-  egal("cele patru variante, cu vorbele lui Vali", LM.OPTIUNI, [["agent", "Livrează agentul de vânzări"], ["client", "Ridică clientul"], ["intern", "Trimitem noi, cu transport intern"], ["tert", "Trimitem noi, cu transportator terț"]]);
+  egal("cele patru variante, cu vorbele lui Vali, plus Pall-Ex și Sameday (16.12.2026)", LM.OPTIUNI, [["agent", "Livrează agentul de vânzări"], ["client", "Ridică clientul"], ["intern", "Trimitem noi, cu transport intern"], ["tert", "Trimitem noi, cu transportator terț"], ["pallex", "Trimitem cu Pall-Ex (paleți)"], ["sameday", "Trimitem cu Sameday (curier)"]]);
   egal("ce nu e una din ele nu se ia; nealesul se scrie „nespecificat”", [LM.valid("tert"), LM.valid(" agent "), LM.valid("curier"), LM.valid(null), LM.text({ livrare_mod: "client" }), LM.text({ livrare_mod: "" }), LM.text(null)], ["tert", "agent", "", "", "Ridică clientul", "nespecificat", "nespecificat"]);
 
   curata();
@@ -134,7 +134,7 @@ const curat = (h) => String(h).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").tri
   console.log("\n── Comanda nouă ─────────────────────────────────────────────");
   let r = await cer("/comenzi/nou");
   const cutie = (h) => (String(h).match(/<fieldset class="field" data-livrare-mod[\s\S]*?<\/fieldset>/) || [""])[0];
-  bine("formularul întreabă cum se face livrarea, cu cele patru variante, obligatoriu, nimic ales dinainte", curat(cutie(r.corp)) === "Cum se face livrarea? Livrează agentul de vânzări Ridică clientul Trimitem noi, cu transport intern Trimitem noi, cu transportator terț" && (cutie(r.corp).match(/name="livrare_mod" value="(agent|client|intern|tert)" required>/g) || []).length === 4, cutie(r.corp).slice(0, 400));
+  bine("formularul întreabă cum se face livrarea, cu cele patru variante, obligatoriu, nimic ales dinainte", curat(cutie(r.corp)) === "Cum se face livrarea? Livrează agentul de vânzări Ridică clientul Trimitem noi, cu transport intern Trimitem noi, cu transportator terț Trimitem cu Pall-Ex (paleți) Trimitem cu Sameday (curier)" && (cutie(r.corp).match(/name="livrare_mod" value="(agent|client|intern|tert|pallex|sameday)" required>/g) || []).length === 6, cutie(r.corp).slice(0, 400));
   const inainte = q("SELECT id FROM comenzi WHERE partener_id = ?", [CLIENT]).length;
   r = await cer("/comenzi", { metoda: "post", body: corp() });
   bine("fără alegere comanda nu se plasează; formularul revine cu motivul și cu ce era scris", q("SELECT id FROM comenzi WHERE partener_id = ?", [CLIENT]).length === inainte && r.corp.includes("Alege cum se face livrarea") && /name="livrare_partiala" value="nu" required checked/.test(r.corp), curat(r.corp).slice(0, 200));
