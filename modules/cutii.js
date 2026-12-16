@@ -390,10 +390,31 @@ function register(router) {
       culori: camp("q_culori", a.print_culori),
       lot: camp("q_lot", a.lot),
     };
-    const rapid = r.unTip(cerut);
-    const celalalt = r.unTip(Object.assign({}, cerut, {
+    // Cartonul ales: din stoc (FIFO) sau dintr-o listă de prețuri (lib/carton-cutii.js; Vali, 16.12.2026).
+    // Formatul plăcii vine cu el, dacă omul n-a scris altul.
+    const CC = require("../lib/carton-cutii");
+    const surse = await CC.optiuni(Number(a.curs) || 0).catch((e) => { console.error("[cutii] cartoane:", e.message); return { stoc: [], liste: [] }; });
+    const cheieCarton = String(q.q_carton || "");
+    const dinSursa = cheieCarton ? (surse.stoc || []).concat(surse.liste || []).find((x) => x.cheie === cheieCarton) : null;
+    if (dinSursa && dinSursa.lungime_mm && dinSursa.latime_mm && (q.q_lung === undefined || q.q_lung === "")) {
+      cerut.placa_lung = dinSursa.lungime_mm;
+      cerut.placa_lat = dinSursa.latime_mm;
+    }
+    const m2Lot = (cerut.placa_lung / 1000) * (cerut.placa_lat / 1000) * cerut.placi * cerut.lot;
+    const ales = cheieCarton ? CC.pretAles(surse, cheieCarton, { curs: Number(a.curs) || 0, m2Lot }) : null;
+    const rC = ales ? calculeaza(Object.assign({}, a, { pret_carton: ales.pret_carton }), tipuri) : r;
+    const rapid = rC.unTip(cerut);
+    const celalalt = rC.unTip(Object.assign({}, cerut, {
       linie: cerut.linie === "autoformare" ? "lipire" : "autoformare",
     }));
+    const nrCarton = (v, z) => Number(v).toLocaleString("ro-RO", { maximumFractionDigits: z });
+    const optCarton = `<option value="">prețul din asumpții — ${esc(nrCarton(a.pret_carton, 2))} €/1000 m²</option>
+      ${(surse.stoc || []).length ? `<optgroup label="Din stoc (FIFO)">${surse.stoc
+        .map((x) => `<option value="${x.cheie}"${x.cheie === cheieCarton ? " selected" : ""} data-lung="${x.lungime_mm || ""}" data-lat="${x.latime_mm || ""}">${esc(x.g.denumire)}${x.tip ? " · " + esc(x.tip) : ""} — pe stoc ${esc(nrCarton(x.g.stoc, 0))} ${esc(x.g.um || "")}</option>`)
+        .join("")}</optgroup>` : ""}
+      ${(surse.liste || []).length ? `<optgroup label="Din listele de prețuri ale furnizorilor">${surse.liste
+        .map((x) => `<option value="${x.cheie}"${x.cheie === cheieCarton ? " selected" : ""} data-lung="${x.lungime_mm || ""}" data-lat="${x.latime_mm || ""}">${esc(x.c.furnizor)} — ${esc(String(x.c.denumire).slice(0, 60))}${x.tip ? " · " + esc(x.tip) : ""} — ${esc(nrCarton(x.c.pret_m2, 4))} ${esc(x.c.moneda)}/m²${x.lungime_mm ? ` (${nrCarton(x.lungime_mm, 0)}×${nrCarton(x.latime_mm, 0)})` : ""}</option>`)
+        .join("")}</optgroup>` : ""}`;
     const marjaRapid = q.q_marja === undefined || q.q_marja === "" ? 25 : numar(q.q_marja);
 
     const optLinie = (ales) =>
@@ -403,6 +424,9 @@ function register(router) {
       <form method="get" action="/calculator/cutii" class="form" style="max-width:1100px;margin-bottom:6px">
         <div class="pungi-rapid">
           <label class="field"><span>Client / denumire</span><input type="text" name="q_nume" value="${esc(cerut.nume)}"></label>
+          <label class="field" style="grid-column:1 / -1"><span>Carton</span><select name="q_carton" data-carton-cutii
+            onchange="var o=this.options[this.selectedIndex],f=this.form;if(o.getAttribute('data-lung')){f.q_lung.value=o.getAttribute('data-lung');f.q_lat.value=o.getAttribute('data-lat');}">${optCarton}</select>
+            <span class="ajutor">Din stoc: prețul paleților din CT-Park, de la cel intrat cel mai demult (FIFO), pentru câte plăci cere lotul. Din liste: listele de prețuri urcate pe furnizor (Parteneri → furnizorul → „Liste de prețuri”). Formatul plăcii se completează din carton.</span></label>
           <label class="field"><span>Flux de producție</span><select name="q_linie">${optLinie(cerut.linie)}</select></label>
           <label class="field"><span>Lungime placă <span class="mic">mm</span></span><input type="number" step="any" name="q_lung" value="${esc(String(cerut.placa_lung))}"></label>
           <label class="field"><span>Lățime placă <span class="mic">mm</span></span><input type="number" step="any" name="q_lat" value="${esc(String(cerut.placa_lat))}"></label>
@@ -419,6 +443,15 @@ function register(router) {
       </form>`;
 
     const rapidRez = `
+      ${
+        ales
+          ? `<div class="detail-box" data-carton-ales style="margin:0 0 8px;border-left:4px solid var(--primary)${ales.lipsaStoc ? ";border-color:var(--warn)" : ""}">
+               Carton: <strong>${esc(ales.eticheta)}</strong> — <strong>${esc(nrCarton(ales.pret_carton, 2))} €/1000 m²</strong>
+               <div class="mic">${esc(ales.detalii)}</div></div>`
+          : cheieCarton
+            ? `<div class="flash flash-rosu" data-carton-fara-pret>Cartonul ales n-are preț folosibil (paleți fără preț sau curs lipsă); calculul e făcut cu prețul din asumpții.</div>`
+            : ""
+      }
       <div class="pungi-rezultat">
         <div class="pungi-mare">
           <span class="mic">Cost / cutie — ${esc(rapid.etichetaLinie)}</span>
