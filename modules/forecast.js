@@ -117,6 +117,16 @@ async function pagina(ctx, dinDepozit) {
     return x.furnizoriStoc.length ? `<span class="mic">pe stoc de la: ${esc(x.furnizoriStoc.join(", "))}</span>` : "—";
   };
 
+  // Codul: nou sau vechi. Cel vechi e galben și își colorează tot rândul (stilul de jos).
+  const codCelula = (x) => (x.codVechi ? '<span class="badge galben fc-cod-vechi">cod vechi</span>' : '<span class="mic">cod nou</span>');
+  const tipCelula = (x) => esc(x.tip || "—");
+  // Cea mai nouă comandă de client în curs care cere articolul (direct sau prin rețete).
+  const ultimaComanda = (x) => {
+    const u = x.ultimaComanda;
+    if (!u || !u.data) return '<span style="color:var(--text-muted)">—</span>';
+    return `${dataRo(u.data)}<div class="mic">${u.comanda_id ? `<a href="/comenzi/${u.comanda_id}">${esc(u.document)}</a>` : esc(u.document)}${u.client ? " · " + esc(u.client) : ""}</div>`;
+  };
+
   const legaturaComanda = (x) =>
     `/procurement/comenzi/noua?linii=${x.produs_id}:${pentruAdresa(x.deComandat)}${x.furnizor && x.furnizor.id ? "&furnizor=" + x.furnizor.id : ""}`;
 
@@ -128,6 +138,9 @@ async function pagina(ctx, dinDepozit) {
       x.marfa ? "" : '<div class="mic" style="color:var(--warn,#b5760b)">fără categorie și fără gestiune — poate fi un serviciu</div>'
     }${x.inactiv ? '<div class="mic" style="color:var(--warn,#b5760b)">scos din catalog</div>' : ""}`,
     esc(x.categorie || x.gestiune || "—"),
+    tipCelula(x),
+    codCelula(x),
+    ultimaComanda(x),
     cant(x.consumLuna, x.um),
     x.inCurs > 0 ? cant(x.inCurs, x.um) : "—",
     stocCelula(x),
@@ -230,12 +243,13 @@ async function pagina(ctx, dinDepozit) {
     ${atentionari.map((a) => `<div class="detail-box" style="border-left:4px solid var(--warn);margin-bottom:8px;font-size:13px">${a}</div>`).join("")}
 
     <h2 style="margin-top:18px">De cumpărat</h2>
-    <p class="explic">Materia primă și marfa de revânzare. Cele mai grabnice sus. Bifează ce vrei să comanzi și apasă butonul de sub tabel:
+    <p class="explic">Materia primă, consumabilele și marfa de revânzare. Sus sunt cele cerute de comenzile de clienți cele mai noi, apoi cele mai grabnice;
+      <span class="badge galben">cod vechi</span> stă la coadă, pe galben. Fiecare coloană are filtru (▾) și căutare în cap. Bifează ce vrei să comanzi și apasă butonul de sub tabel:
       se deschide o comandă nouă la furnizor, cu produsele și cantitățile puse.</p>
     ${table(
-      ['<input type="checkbox" id="fc-toate" aria-label="bifează tot ce e de comandat">', "Articol", "Categorie", "Consum / lună", "Comenzi în curs", "Stoc", "Pe drum", "Stocul ajunge până la", `De comandat (${r.zile} zile)`, "Stare", "Ultimul furnizor"],
+      ['<input type="checkbox" id="fc-toate" aria-label="bifează tot ce e de comandat">', "Articol", "Categorie", "Tip", "Cod", "Ultima comandă client", "Consum / lună", "Comenzi în curs", "Stoc", "Pe drum", "Stocul ajunge până la", `De comandat (${r.zile} zile)`, "Stare", "Ultimul furnizor"],
       randuri,
-      { filtre: "forecast-comandat" }
+      { filtre: "forecast-comandat", cauta: true }
     )}
     ${
       r.deCumparat.length
@@ -250,7 +264,7 @@ async function pagina(ctx, dinDepozit) {
     <p class="explic">De aici vine cererea de materie primă: produsele cu rețetă din care trebuie făcut mai mult decât există.
       „De făcut” = comenzile în curs + consumul pe ${r.zile} de zile − stoc − ce e deja în producție (dar nu mai puțin decât producția planificată și neîncepută).</p>
     ${table(
-      ["Produs", "Consum / lună", "Comenzi în curs", "Stoc", "În producție", "Planificat, neînceput", `De făcut (${r.zile} zile)`],
+      ["Produs", "Tip", "Cod", "Consum / lună", "Comenzi în curs", "Stoc", "În producție", "Planificat, neînceput", `De făcut (${r.zile} zile)`],
       r.deProdus.slice(0, 200).map((x) => [
         `<a href="/produse/${x.produs_id}">${esc(x.denumire)}</a>${x.cod ? ` <span class="mic">(${esc(x.cod)})</span>` : ""}${
           x.inactiv ? '<div class="mic" style="color:var(--warn,#b5760b)">scos din catalog</div>' : ""
@@ -259,6 +273,8 @@ async function pagina(ctx, dinDepozit) {
             ? `<div class="mic" style="color:var(--danger,#b3261e)">rețetă de verificat — pare pe lot; materia primă nu e socotită · <a href="/productie/retete/${x.produs_id}">vezi rețeta</a></div>`
             : ""
         }`,
+        tipCelula(x),
+        codCelula(x),
         cant(x.consumLuna, x.um),
         x.inCurs > 0
           ? `${cant(x.inCurs, x.um)}<div class="mic">${x.documente
@@ -270,7 +286,8 @@ async function pagina(ctx, dinDepozit) {
         x.inProductie > 0 ? cant(x.inProductie, x.um) : "—",
         x.neinceput > 0 ? cant(x.neinceput, x.um) : "—",
         `<strong>${cant(x.deFacut, x.um)}</strong>`,
-      ])
+      ]),
+      { filtre: "forecast-de-facut", cauta: true }
     )}
     ${r.deProdus.length > 200 ? `<p class="mic">Se arată primele 200 din ${r.deProdus.length}.</p>` : ""}
 
@@ -278,6 +295,9 @@ async function pagina(ctx, dinDepozit) {
       table[data-filtre="forecast-comandat"] td { vertical-align: top; }
       table[data-filtre="forecast-comandat"] td:nth-child(2) { min-width: 220px; white-space: normal; }
       table[data-filtre="forecast-comandat"] th { white-space: normal; vertical-align: bottom; }
+      table[data-filtre="forecast-de-facut"] td { vertical-align: top; }
+      /* Codul vechi: tot rândul pe galben (Vali, 16.12.2026). */
+      table[data-filtre^="forecast-"] tr:has(.fc-cod-vechi) td { background: #fff6cc; }
     </style>
     <script>
     // Bifele: comanda la furnizor se deschide cu produsele și cantitățile puse.

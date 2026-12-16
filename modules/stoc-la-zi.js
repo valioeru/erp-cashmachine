@@ -36,6 +36,7 @@ const ARATA = {
   rezervat: { eticheta: "Rezervate", potrivit: (r) => r.rezervari.length > 0 },
   promis: { eticheta: "Promise pe comenzi", potrivit: (r) => r.promis > SP.EPS },
   intra: { eticheta: "Urmează să intre", potrivit: (r) => r.intrari.length > 0 },
+  comandat: { eticheta: "Comandate, nesosite", potrivit: (r) => r.stoc <= SP.EPS && r.intrari.some((i) => i.fel === "furnizor") },
 };
 
 const cant = (v) => (Number(v) || 0).toLocaleString("ro-RO", { maximumFractionDigits: 3 });
@@ -104,7 +105,13 @@ function textRezervare(z, um) {
 const pretRo = (v) => (Number(v) || 0).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: (Number(v) || 0) < 1 ? 4 : 2 });
 const leiRo = (v) => (Number(v) || 0).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " lei";
 
-function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime) {
+// Comandat la furnizor, încă nesosit, fără nimic pe stoc acum (Vali, 16.12.2026:
+// „în Stoc la zi să fie și produsele deja comandate … nesosite, cu altă
+// culoare"). Rândul se colorează în albastru (stilul din pagină) și spune dacă
+// produsul a mai fost vreodată în depozit sau vine pentru prima oară.
+const comandatNesosit = (r) => r.stoc <= SP.EPS && r.intrari.some((i) => i.fel === "furnizor");
+
+function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime, fostPeStoc) {
   const user = ctx.user;
   // Prețul de vânzare din nomenclator (Vali, 18.11.2026: „să afișeze prețul
   // de vânzare inclusiv în stoc la zi, pe o coloană nouă"). Îl vede oricine
@@ -122,7 +129,12 @@ function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime) {
     (r.loturi.length && r.loturi.length <= 3 ? mic("lot " + esc(r.loturi.join(", "))) : r.loturi.length > 3 ? mic(`${r.loturi.length} loturi`) : "") +
     // Furnizorii de pe paleți: doar pentru cine are Depozitul (rândul îi are
     // numai atunci — lib/stoc-produse.js).
-    (r.furnizori.length ? mic("furnizor: " + esc(r.furnizori.join(", "))) : "");
+    (r.furnizori.length ? mic("furnizor: " + esc(r.furnizori.join(", "))) : "") +
+    (comandatNesosit(r)
+      ? `<div style="margin-top:3px"><span class="badge sz-comandat">comandat, nesosit${
+          fostPeStoc && r.produs_id && !fostPeStoc.has(Number(r.produs_id)) ? " · n-a mai fost în stoc" : ""
+        }</span></div>`
+      : "");
 
   const inStoc =
     r.stoc > SP.EPS
@@ -411,7 +423,24 @@ async function pagina(ctx, opt) {
 
   const cap = ["Produs", "Categorie nomenclator", "Categorie", "În stoc", ...(vedeTot ? ["Preț intrare"] : []), "Disponibil", "Preț vânzare", "Stare", "Promis pe comenzi", "Rezervat", "Urmează să intre", "Sosire"];
   const ultime = vedeTot && vizibile.some((r) => r.stoc <= SP.EPS) ? await SP.ultimulPretIntrare() : null;
-  const randuri = vizibile.map((r) => celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime));
+  // Care dintre produsele comandate și nesosite au mai stat vreodată pe un palet.
+  let fostPeStoc = null;
+  const deVerificat = [...new Set(vizibile.filter(comandatNesosit).map((r) => Number(r.produs_id)).filter((x) => x > 0))];
+  if (deVerificat.length) {
+    fostPeStoc = new Set();
+    try {
+      const lista = deVerificat.join(",");
+      for (const x of await db
+        .prepare(
+          `SELECT DISTINCT produs_id FROM ct_palet_linii WHERE produs_id IN (${lista})
+           UNION SELECT DISTINCT produs_id FROM ct_paleti WHERE produs_id IN (${lista})`
+        )
+        .all()) fostPeStoc.add(Number(x.produs_id));
+    } catch (e) {
+      fostPeStoc = null; // fără istoric: rândul spune doar „comandat, nesosit"
+    }
+  }
+  const randuri = vizibile.map((r) => celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime, fostPeStoc));
   // Lista din care se alege categoria din nomenclator: cele folosite deja.
   const listaCategorii = poateCategorii(user)
     ? `<datalist id="categorii-nomenclator">${(await SC.categoriiNomenclator()).map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`
@@ -422,7 +451,8 @@ async function pagina(ctx, opt) {
     <h1 style="margin:6px 0 2px">Stoc la zi</h1>
     <p style="margin:0 0 8px;color:var(--text-muted);font-size:13px;max-width:980px">
       Ce e acum în CT-Park, pe produse: cât e pe stoc, cât e deja promis pe comenzile clienților, cât e rezervat de agenți
-      și cât e liber. Lângă fiecare produs scrie și ce urmează să intre: comenzile la furnizori (cu data cerută) și
+      și cât e liber. Produsele comandate la furnizor, încă nesosite și fără stoc acum, sunt pe albastru.
+      Lângă fiecare produs scrie și ce urmează să intre: comenzile la furnizori (cu data cerută) și
       producția, cu clientul pentru care se face. ${poateRez ? "Butonul „Rezervă” ține marfa 3 zile pe numele unui client." : ""}
     </p>
     ${cutieMesaj(q)}
@@ -459,6 +489,9 @@ async function pagina(ctx, opt) {
          intermediare”): fac loc coloanei de preț fără să împingă tabelul
          afară din ecran. */
       table[data-filtre^="stoc-la-zi"] td:nth-child(2), table[data-filtre^="stoc-la-zi"] td:nth-child(3) { white-space: normal; min-width: 92px; }
+      /* Comandat la furnizor, nesosit, fără stoc: tot rândul albastru deschis. */
+      table[data-filtre^="stoc-la-zi"] tr:has(.sz-comandat) td { background: #e8f1fd; }
+      .badge.sz-comandat { background: #cfe2fb; color: #1d4f91; }
     </style>
     ${
       vizibile.length

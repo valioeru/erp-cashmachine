@@ -308,6 +308,29 @@ const celule = (tr) => (tr.match(/<td>[\s\S]*?<\/td>/g) || []).map((c) => c.repl
     stoc: [stocDe(1, 1000, "buc"), stocDe(2, 20, "buc"), stocDe(3, 10, "buc"), stocDe(4, 10, "buc", [deLaFurnizor(100, "buc")]), stocDe(5, 5, "buc")],
   });
   egal("ordinea: întâi ce lipsește acum, apoi ce ține doar cu ce e pe drum, apoi ce se termină mai repede, la urmă ce e acoperit", r.deCumparat.map((x) => x.denumire[0] + ":" + x.stare), ["C:lipsa", "D:pe_drum", "E:de_comandat", "B:de_comandat", "A:acoperit"]);
+  // Cererea din 16.12.2026: codurile vechi la coadă, iar sus ce cer comenzile de clienți cele mai noi.
+  const NOU = { cod_familie_id: 7, cod_vechi_exceptat: 0, nascut_la: null };
+  const VECHIUL = { cod_familie_id: null, cod_vechi_exceptat: 0, nascut_la: null };
+  const P9c = prod([
+    [1, "A fara comanda", "buc", undefined, NOU], [2, "B comanda veche", "buc", undefined, NOU], [3, "C comanda noua", "buc", undefined, NOU],
+    [4, "D vechi, lipseste", "buc", undefined, VECHIUL], [5, "E trecut bun de om", "buc", undefined, { cod_familie_id: null, cod_vechi_exceptat: 1, nascut_la: null }],
+    [6, "F facut ieri", "buc", undefined, { cod_familie_id: null, cod_vechi_exceptat: 0, nascut_la: "2026-11-10" }], [7, "G facut de mult", "buc", undefined, { cod_familie_id: null, cod_vechi_exceptat: 0, nascut_la: "2026-09-01" }],
+    [10, "Produs finit", "buc", undefined, NOU], [11, "M materie prin reteta", "kg", undefined, NOU], [12, "Produs finit cu stoc", "buc", undefined, NOU], [13, "N materie neceruta", "kg", undefined, NOU],
+  ]);
+  const c9c = (cid, pid, cant, data) => ({ comanda_id: cid, numar: "C" + cid, partener_id: cid, client: "Client " + cid, produs_id: pid, cantitate: cant, data });
+  r = socoteste({
+    produse: P9c,
+    retete: [{ produs_id: 10, componenta_id: 11, cantitate: 2 }, { produs_id: 12, componenta_id: 13, cantitate: 2 }],
+    vanzari: [1, 2, 3, 4, 5, 6, 7, 13].map((id) => ({ produs_id: id, cantitate: 90 })),
+    comenzi: [c9c(21, 2, 5, "2026-11-01"), c9c(22, 3, 5, "2026-11-09"), c9c(23, 3, 5, "2026-11-03"), c9c(24, 4, 500, "2026-11-10"), c9c(25, 10, 10, "2026-11-10 08:15:00"), c9c(26, 12, 10, "2026-11-11")],
+    stoc: [stocDe(12, 1000, "buc")],
+  });
+  egal("codul vechi: fără familie, netrecut „E bun așa” și făcut de peste 30 de zile; restul sunt noi", r.deCumparat.filter((x) => x.codVechi).map((x) => x.produs_id).sort(), [4, 7]);
+  egal("ordinea: sus ce cer comenzile de clienți cele mai noi, apoi cele fără comandă după grabă, la coadă codurile vechi", r.deCumparat.map((x) => x.denumire[0]), ["M", "C", "B", "A", "E", "F", "N", "D", "G"]);
+  egal("ultima comandă a unui articol: cea mai nouă dintre cele în curs, cu numărul și clientul ei", rand(r, 3).ultimaComanda, { data: "2026-11-09", comanda_id: 22, document: "C22", client: "Client 22" });
+  egal("…coboară prin rețetă la materia primă, doar dacă produsul chiar e de făcut (cel acoperit din stoc nu cere nimic)", [rand(r, 11).ultimaComanda.data, rand(r, 11).ultimaComanda.comanda_id, rand(r, 13).ultimaComanda, rand(r, 1).ultimaComanda], ["2026-11-10", 25, null, null]);
+  egal("„De făcut în producție” poartă tipul și codul, cu vechile la coadă", [facut(r, 10).codVechi, facut(r, 10).tip], [false, ""]);
+  egal("produsele care nu-și spun familia (date vechi) nu se marchează pe ghicite", socoteste({ produse: P9, vanzari: [1].map((id) => ({ produs_id: id, cantitate: 90 })) }).deCumparat.map((x) => x.codVechi), [false]);
   const P9b = prod([[1, "Marfa cu categorie", "buc", "Benzi"], [2, "Servicii de montaj", "buc", ""], [3, "Cu gestiune", "buc", "", { gestiune: "Materie prima" }], [4, "Cu tip de depozit", "buc", "", { categorie_depozit: "materie primă" }], [5, "Fara nimic, dar pe stoc", "buc", ""], [6, "Transport - Transport", "buc", "Categorie"]]);
   const v9 = [1, 2, 3, 4, 5, 6].map((id) => ({ produs_id: id, cantitate: 90 }));
   r = socoteste({ produse: P9b, vanzari: v9, stoc: [stocDe(5, 3, "buc")] });
@@ -491,12 +514,23 @@ const celule = (tr) => (tr.match(/<td>[\s\S]*?<\/td>/g) || []).map((c) => c.repl
   const rg = randPagina(corp, GRANULA);
   const cg = celule(rg);
   bine("rândul granulei: articolul, cu codul și pentru ce e", /TFC Granula LDPE \(TFC-GRAN\)/.test(cg[1]) && /pentru: TFC Folie extrudata 100%/.test(cg[1]), cg[1]);
-  egal("…categoria, stocul și ce e pe drum, cu comanda și data ei", [cg[2], cg[5], cg[6]], ["diverse", "100 kg", `200 kg ${PREFIX}-CF1 · 20.11.2026`]);
-  egal("…consumul pe lună, comenzile în curs și până când ajunge stocul", [cg[3], cg[4], cg[7]], ["315 kg", "52,50 kg", "16.11.2026 în 5 zile cu ce e pe drum: 05.12.2026"]);
-  egal("…de comandat și starea", [cg[8], cg[9]], ["67,50 kg comandă →", "de comandat"]);
+  egal("…categoria, stocul și ce e pe drum, cu comanda și data ei", [cg[2], cg[8], cg[9]], ["diverse", "100 kg", `200 kg ${PREFIX}-CF1 · 20.11.2026`]);
+  egal("…consumul pe lună, comenzile în curs și până când ajunge stocul", [cg[6], cg[7], cg[10]], ["315 kg", "52,50 kg", "16.11.2026 în 5 zile cu ce e pe drum: 05.12.2026"]);
+  egal("…de comandat și starea", [cg[11], cg[12]], ["67,50 kg comandă →", "de comandat"]);
   contine("…cu legătura care deschide comanda la furnizor cu produsul, cantitatea și furnizorul, și cu bifa", rg, ['href="/procurement/comenzi/noua?linii=9710003:67.5&amp;furnizor=9710111">comandă →</a>', 'class="fc-bifa" data-linie="9710003:67.5" data-furnizor="9710111"']);
-  contine("…ultimul furnizor, cu prețul și data", cg[10], [`${PREFIX} Furnizor SRL`, "5,5 RON / kg", "02.11.2026"]);
+  contine("…ultimul furnizor, cu prețul și data", cg[13], [`${PREFIX} Furnizor SRL`, "5,5 RON / kg", "02.11.2026"]);
   bine("…comanda la furnizor de pe rând duce la comanda ei", rg.includes(`href="/procurement/comenzi/${CF1}">${PREFIX}-CF1</a>`));
+  // Cererea din 16.12.2026: tipul (materie primă, consumabile…), codul nou/vechi și ultima comandă de client.
+  contine("capul tabelului are Tip, Cod și Ultima comandă client, cu filtre și căutare", corp, ['data-filtre="forecast-comandat" data-cauta', ">Tip</th>", ">Cod</th>", ">Ultima comandă client</th>", 'data-filtre="forecast-de-facut" data-cauta']);
+  egal("…granula: fără tip pus în depozit, cod nou (produs făcut de curând)", [cg[3], cg[4]], ["—", "cod nou"]);
+  bine("…și ultima comandă de client care o cere prin rețete, cu data și legătura ei", /^\d{2}\.\d{2}\.\d{4} /.test(cg[5]) && rg.includes(`href="/comenzi/${O1}">${PREFIX}-C1</a>`), cg[5]);
+  q(`UPDATE produse SET nascut_la = '2026-01-01', cod_familie_id = NULL, cod_vechi_exceptat = 0, categorie_depozit = 'consumabile' WHERE id = ${BANDA}`);
+  const corpVechi = (await cer("/procurement/forecast", ADMIN)).corp;
+  egal("banda: tipul ei din depozit (materie primă, consumabile, produse finite…)", celule(randPagina(corpVechi, BANDA))[3], "consumabile");
+  contine("banda, cu cod vechi: marcată cu galben", randPagina(corpVechi, BANDA), ['<span class="badge galben fc-cod-vechi">cod vechi</span>']);
+  bine("…și e ultimul rând din „De cumpărat”", (() => { const t = corpVechi.slice(corpVechi.indexOf('data-filtre="forecast-comandat"'), corpVechi.indexOf("De făcut în producție")); return t.lastIndexOf('href="/produse/' + BANDA + '"') > t.lastIndexOf('href="/produse/' + GRANULA + '"') && t.lastIndexOf('href="/produse/' + BANDA + '"') > t.lastIndexOf('href="/produse/' + CUTIE + '"'); })());
+  contine("rândul cu cod vechi e pe galben", corpVechi, ['tr:has(.fc-cod-vechi) td { background: #fff6cc; }']);
+  q(`UPDATE produse SET nascut_la = to_char(now(), 'YYYY-MM-DD'), categorie_depozit = NULL WHERE id = ${BANDA}`);
   const rr = randPagina(corp, ROLA);
   contine("stocul în altă unitate e spus pe rând", rr, ["mai sunt 12 rola — altă unitate, nu intră în socoteală"]);
   contine("cutia, cu stoc pentru peste un an: fără bifă, „acoperit”", randPagina(corp, CUTIE), ["peste un an", '<span class="badge verde">acoperit</span>'], ["fc-bifa", "comandă →"]);
@@ -511,7 +545,7 @@ const celule = (tr) => (tr.match(/<td>[\s\S]*?<\/td>/g) || []).map((c) => c.repl
   pg = await cer("/procurement/forecast", ADMIN, { zile: "60", istoric: "180", toate: "1" });
   contine("alegerile se țin: 60 de zile, 180 de istoric, cu toate articolele", pg.corp, ['<option value="60" selected>', '<option value="180" selected>', 'name="toate" value="1" checked', "consumul pe 60 de zile", "De comandat (60 zile)"]);
   contine("…și apare serviciul, cu semn", randPagina(pg.corp, SERVICIU), ["fără categorie și fără gestiune — poate fi un serviciu"]);
-  bine("…iar cifrele sunt ale istoricului ales (cu factura din 13.08), nu ale celui din oficiu", !celule(randPagina(pg.corp, GRANULA))[3].startsWith("315 kg") && /kg$/.test(celule(randPagina(pg.corp, GRANULA))[3]), celule(randPagina(pg.corp, GRANULA))[3]);
+  bine("…iar cifrele sunt ale istoricului ales (cu factura din 13.08), nu ale celui din oficiu", !celule(randPagina(pg.corp, GRANULA))[6].startsWith("315 kg") && /kg$/.test(celule(randPagina(pg.corp, GRANULA))[6]), celule(randPagina(pg.corp, GRANULA))[6]);
   pg = await cer("/procurement/forecast", ADMIN, { zile: "7", istoric: "abc" });
   contine("alegeri care nu există: rămân cele din oficiu", pg.corp, ['<option value="30" selected>', '<option value="90" selected>']);
   pg = await cer("/depozit/forecast", ADMIN);

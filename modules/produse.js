@@ -781,7 +781,7 @@ function register(router) {
       )
       .all(produs.id);
 
-    const toateProdusele = await db.prepare("SELECT id, denumire FROM produse WHERE id != ? AND activ = 1 ORDER BY denumire").all(produs.id);
+    const toateProdusele = await db.prepare("SELECT id, denumire, COALESCE(NULLIF(TRIM(cod), ''), cod_generat) AS cod FROM produse WHERE id != ? AND activ = 1 AND fuzionat_in IS NULL ORDER BY denumire").all(produs.id);
     const caracteristici = await db
       .prepare("SELECT * FROM produse_caracteristici WHERE produs_id = ? AND activ = 1 ORDER BY ordine, id")
       .all(produs.id);
@@ -888,7 +888,7 @@ function register(router) {
         toateProdusele.length
           ? `<form method="post" action="/produse/${produs.id}/reteta" class="form" style="max-width:480px">
               <label class="field"><span>Adaugă componentă</span>
-                <select name="componenta_id" required>${toateProdusele.map((p) => `<option value="${p.id}">${esc(p.denumire)}</option>`).join("")}</select>
+                <select name="componenta_id" required data-cautabil>${toateProdusele.map((p) => `<option value="${p.id}">${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}</option>`).join("")}</select>
               </label>
               <label class="field"><span>Cantitate necesară</span><input type="number" step="0.0001" name="cantitate" value="1" required></label>
               <button type="submit" class="btn small">Adaugă în rețetă</button>
