@@ -797,6 +797,14 @@ async function ruleaza() {
   bine("eticheta nouă a țintei e trimisă la tipar", Number(unul(`SELECT COUNT(*) FROM ct_tipar WHERE url LIKE '%paleti=${TINTA}%'`)) === 1);
   const pgVechi = await cer("get", `/stocuri/ct-park/palet/${SURSA}`, DEPOZIT);
   bine("pagina sursei spune că marfa e pe alt palet, nu că a ieșit", /data-palet-contopit/.test(pgVechi.corp) && pgVechi.corp.includes(`/stocuri/ct-park/palet/${TINTA}`));
+  // Un palet pregătit pentru ieșire, pus înapoi pe raft: nu mai e pregătit.
+  const GATA_P = 97894;
+  q(`INSERT INTO ct_paleti (id, cod, produs_id, cantitate, um, lot, categorie, data_intrare, pret_unitar, iesire_plan, iesire_comanda_id) VALUES (${GATA_P}, 'CT-TSC-GATA', ${P3}, 7, 'kg', 'L-G', 'materie primă', '2026-12-16', 5, 'comanda', 123)`);
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, cantitate, um, lot, pret_unitar) VALUES (${GATA_P}, ${P3}, 7, 'kg', 'L-G', 5)`);
+  const locG = Number(unul(`SELECT l.id FROM ct_locuri l WHERE l.rand_id = ${RAND} AND NOT EXISTS (SELECT 1 FROM ct_ocupari o WHERE o.loc_id = l.id) ORDER BY l.id DESC LIMIT 1`));
+  const rG = await cer("post", `${BAZA}/intrare/palet/${GATA_P}`, DEPOZIT, { body: { locuri: String(locG) } });
+  const g = q(`SELECT iesire_plan, iesire_comanda_id FROM ct_paleti WHERE id = ${GATA_P}`)[0];
+  bine("pregătit pentru ieșire, pus înapoi pe raft: nu mai e pregătit, iar mesajul o spune", !g.iesire_plan && !g.iesire_comanda_id && locurilePaletului(GATA_P).length === 1 && /Nu mai e pregătit pentru ieșire/.test(parametri(rG).ok || ""), unde(rG));
   const rDin = await cer("post", `${BAZA}/intrare/palet/${SURSA}/pe-palet`, DEPOZIT, { body: { tinta: String(TINTA) } });
   bine("a doua oară: refuzat, ținta rămâne la 150", /a ieșit/.test(parametri(rDin).eroare || "") && Number(unul(`SELECT cantitate FROM ct_palet_linii WHERE palet_id = ${TINTA}`)) === 150, unde(rDin));
 }

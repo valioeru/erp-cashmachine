@@ -423,10 +423,11 @@ const ziPlus = (n) => new Date(Date.parse(azi() + "T00:00:00Z") + n * 86400000).
   {
     // Pus pe raft, paletul rămâne rezervat pentru ieșire, cu adresa locului.
     const locR = locLiber([loc1.id, loc2.id, loc3.id]);
-    q(`INSERT INTO ct_ocupari (palet_id, loc_id) VALUES (${gC.id}, ${locR.id})`); // ca după scaner (testat în test-ct-scaner)
-    const rR = { cod: 302, antet: {} };
+    // Pus înapoi pe raft prin scaner, paletul nu mai e pregătit (testat în test-ct-scaner).
+    // Aici: un palet pregătit care stă totuși pe raft apare cu locul lui.
+    q(`INSERT INTO ct_ocupari (palet_id, loc_id) VALUES (${gC.id}, ${locR.id})`);
     const dupa = (await GP.pregatite()).find((g) => g.id === gC.id) || {};
-    egal("pus pe raft: rămâne la „Pregătite”, tot pentru client, cu locul scris", [dupa.destinatie, dupa.comanda_id, dupa.adrese], ["comanda", CMD_SPLIT, locR.adresa]);
+    egal("pregătit și pe raft: în listă cu locul scris", [dupa.destinatie, dupa.comanda_id, dupa.adrese], ["comanda", CMD_SPLIT, locR.adresa]);
     const pagR = await cer("get", "/stocuri/ct-park/intrare", DEP);
     bine("…iar pe pagină scrie „pe <loc>” și butonul devine „Mută pe alt loc”, fără „Renunță” la el", pagR.corp.includes(`pe <strong>${locR.adresa}</strong>`) && pagR.corp.includes("Mută pe alt loc") && !pagR.corp.includes(`/stocuri/ct-park/gata/palet/${gC.id}/renunta`));
     q(`DELETE FROM ct_ocupari WHERE palet_id = ${gC.id}`);
