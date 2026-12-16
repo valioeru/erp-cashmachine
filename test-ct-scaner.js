@@ -171,6 +171,7 @@ function curata() {
   q(`DELETE FROM ct_iesiri WHERE palet_id IN (${p})`);
   q(`DELETE FROM avize WHERE partener_id = ${CLIENT}`);
   q(`DELETE FROM ct_ocupari WHERE palet_id IN (${p}) OR loc_id IN (SELECT id FROM ct_locuri WHERE rand_id = ${RAND})`);
+  q(`DELETE FROM ct_palet_adaugari WHERE palet_id IN (${p})`);
   q(`DELETE FROM ct_palet_linii WHERE palet_id IN (${p})`);
   q(`DELETE FROM ct_paleti WHERE id IN (${p})`);
   q(`DELETE FROM ct_locuri WHERE rand_id = ${RAND}`);
@@ -260,7 +261,7 @@ async function ruleaza() {
   // Recepția din producție, încă nenumărată: 600 buc de P2.
   q(`INSERT INTO comenzi_productie (id, numar, produs_id, tip_produs, cantitate, um, status, data_initiere, client_text) VALUES (${CP}, '${PREFIX}-CP-1', ${P2}, '${PREFIX} Pungă curier', '600', 'buc', 'finalizata', '${azi()}', '${PREFIX} Client SRL')`);
   const REC_P = Number(unul(`INSERT INTO receptii (numar, sursa, comanda_productie_id, data, stare) VALUES ('${PREFIX}-REC-P', 'productie', ${CP}, '${azi()}', 'asteptata') RETURNING id`));
-  const RL_P = Number(unul(`INSERT INTO receptii_linii (receptie_id, produs_id, cantitate_asteptata, um, stare) VALUES (${REC_P}, ${P2}, 600, 'buc', 'de_primit') RETURNING id`));
+  const RL_P = Number(unul(`INSERT INTO receptii_linii (receptie_id, produs_id, cantitate_asteptata, um, stare, pret_unitar) VALUES (${REC_P}, ${P2}, 600, 'buc', 'de_primit', 0.5) RETURNING id`));
   // Cererea depozitului, gata în producție: 90 buc de P3.
   q(`INSERT INTO aprovizionari (id, comanda_id, produs_id, cantitate, sursa, status, creata_la) VALUES (${A_GATA}, NULL, ${P3}, 90, 'productie', 'gata', '${azi()}')`);
 
@@ -406,6 +407,7 @@ async function ruleaza() {
   bine("loc ocupat: eroare, fără palet și recepția rămâne nenumărată", /stă deja altă marfă/.test(parametri(e4).eroare || "") && nrP2() === 0 && unul(`SELECT stare FROM receptii WHERE id = ${REC_P}`) === "asteptata", unde(e4));
   bine("eroarea păstrează ce a scris omul", parametri(e4).cant === "250" && parametri(e4).loc === String(L(1, 1, 1)), unde(e4));
   const okP = await peRand(`r${RL_P}`, { actiune: "loc", cant: "250", locuri: String(L(2, 2, 1)) });
+  if (process.env.DBG) console.log("DBG okP", unde(okP));
   const palP = q(`SELECT id, cod, cantitate, receptie_linie_id, categorie FROM ct_paleti WHERE produs_id = ${P2} ORDER BY id`);
   egal("un palet de 250, legat de rândul recepției, ca produs finit", [palP.length, Number(palP[0] && palP[0].cantitate), Number(palP[0] && palP[0].receptie_linie_id), palP[0] && palP[0].categorie], [1, 250, RL_P, "produse finite"]);
   const PP = Number(palP[0].id);
@@ -686,7 +688,7 @@ async function ruleaza() {
   q(`INSERT INTO produse (id, cod, denumire, unitate_masura) VALUES (${P4}, '${PREFIX}-P4', '${PREFIX} Sac menaj', 'buc')`);
   q(`UPDATE produse SET pret_achizitie = 2 WHERE id = ${P4}`);
   const receptieNoua = (numar, sursa, stare) => Number(unul(`INSERT INTO receptii (numar, sursa, partener_id, data, stare, finalizata_la) VALUES ('${PREFIX}-${numar}', '${sursa}', ${sursa === "furnizor" ? FURNIZOR : "NULL"}, '${azi()}', '${stare}', ${stare === "finalizata" ? "'" + azi() + " 09:00:00'" : "NULL"}) RETURNING id`));
-  const linieNoua = (rid, anuntat, primit) => Number(unul(`INSERT INTO receptii_linii (receptie_id, produs_id, cantitate_asteptata, cantitate_primita, um, stare, conditie) VALUES (${rid}, ${P4}, ${anuntat}, ${primit == null ? "NULL" : primit}, 'buc', '${primit == null ? "de_primit" : "primita"}', ${primit == null ? "NULL" : "'bun'"}) RETURNING id`));
+  const linieNoua = (rid, anuntat, primit) => Number(unul(`INSERT INTO receptii_linii (receptie_id, produs_id, cantitate_asteptata, cantitate_primita, um, pret_unitar, stare, conditie) VALUES (${rid}, ${P4}, ${anuntat}, ${primit == null ? "NULL" : primit}, 'buc', 0.4, '${primit == null ? "de_primit" : "primita"}', ${primit == null ? "NULL" : "'bun'"}) RETURNING id`));
   const paletiRand = (lid) => q(`SELECT cantitate, cantitate_intrare FROM ct_paleti WHERE receptie_linie_id = ${lid} ORDER BY id`).map((p) => [Number(p.cantitate), Number(p.cantitate_intrare)]);
   const primitPe = (lid) => Number(unul(`SELECT cantitate_primita FROM receptii_linii WHERE id = ${lid}`));
   const miscariRec = (numar) => q(`SELECT cantitate FROM miscari_stoc WHERE produs_id = ${P4} AND document_ref = '${PREFIX}-${numar}' ORDER BY id`).map((x) => Number(x.cantitate));
@@ -767,4 +769,34 @@ async function ruleaza() {
   const c2 = await peRand(`c${A_GATA}`, { actiune: "paleti", cant: String(cerereInainte.ramas + 5), confirma_peste: String(cerereInainte.ramas + 5) });
   const cerereDupa = await GP.cerere(A_GATA);
   egal("…confirmat: paletul se face, iar din cerere nu mai rămâne nimic", [/E cu 5 buc peste cât era de pus/.test(parametri(c2).ok || ""), cerereDupa.pus - cerereInainte.pus, cerereDupa.ramas], [true, cerereInainte.ramas + 5, 0]);
+
+  // ------------------------------------------------------------------------
+  console.log("\n9. Pune marfa direct pe un palet de pe raft, cu același produs");
+  const TINTA = 97891, SURSA = 97892, ALT = 97893;
+  const locTinta = Number(unul(`SELECT l.id FROM ct_locuri l WHERE l.rand_id = ${RAND} AND NOT EXISTS (SELECT 1 FROM ct_ocupari o WHERE o.loc_id = l.id) ORDER BY l.id DESC LIMIT 1`));
+  q(`INSERT INTO ct_paleti (id, cod, produs_id, cantitate, um, lot, categorie, data_intrare, pret_unitar) VALUES (${TINTA}, 'CT-TSC-TINTA', ${P3}, 100, 'kg', 'L-T', 'materie primă', '2026-12-01', 4)`);
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, cantitate, um, lot, pret_unitar) VALUES (${TINTA}, ${P3}, 100, 'kg', 'L-T', 4)`);
+  q(`INSERT INTO ct_ocupari (palet_id, loc_id) VALUES (${TINTA}, ${locTinta})`);
+  q(`INSERT INTO ct_paleti (id, cod, produs_id, cantitate, um, lot, categorie, data_intrare, pret_unitar) VALUES (${SURSA}, 'CT-TSC-SURSA', ${P3}, 50, 'kg', 'L-S', 'materie primă', '2026-12-16', 5)`);
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, cantitate, um, lot, pret_unitar) VALUES (${SURSA}, ${P3}, 50, 'kg', 'L-S', 5)`);
+  q(`INSERT INTO ct_paleti (id, cod, produs_id, cantitate, um, lot, categorie, data_intrare, pret_unitar) VALUES (${ALT}, 'CT-TSC-ALT', ${P3}, 10, 'buc', 'L-A', 'materie primă', '2026-12-16', 5)`);
+  q(`INSERT INTO ct_palet_linii (palet_id, produs_id, cantitate, um, lot, pret_unitar) VALUES (${ALT}, ${P3}, 10, 'buc', 'L-A', 5)`);
+  const pgS = await cer("get", `${BAZA}/intrare/palet/${SURSA}`, DEPOZIT);
+  bine("pagina paletului fără loc arată paletul de pe raft cu același produs", pgS.cod === 200 && /data-contopire/.test(pgS.corp) && pgS.corp.includes("CT-TSC-TINTA") && pgS.corp.includes(`/intrare/palet/${SURSA}/pe-palet`));
+  const pgA = await cer("get", `${BAZA}/intrare/palet/${ALT}`, DEPOZIT);
+  bine("altă unitate de măsură (buc față de kg): nu i se propune ținta", pgA.cod === 200 && !pgA.corp.includes("CT-TSC-TINTA"));
+  const rA = await cer("post", `${BAZA}/intrare/palet/${ALT}/pe-palet`, DEPOZIT, { body: { tinta: String(TINTA) } });
+  bine("…și dacă o trimite cineva tot, e refuzat", /aceeași unitate/.test(parametri(rA).eroare || "") && Number(unul(`SELECT cantitate FROM ct_palet_linii WHERE palet_id = ${TINTA}`)) === 100, unde(rA));
+  const rS = await cer("post", `${BAZA}/intrare/palet/${SURSA}/pe-palet`, DEPOZIT, { body: { tinta: String(TINTA) } });
+  bine("pus pe palet: mesaj de bine", /CT-TSC-TINTA/.test(parametri(rS).ok || ""), unde(rS));
+  const lt = q(`SELECT cantitate, pret_unitar FROM ct_palet_linii WHERE palet_id = ${TINTA}`)[0];
+  egal("ținta are 150 kg, la prețul mediu ponderat", [Number(lt.cantitate), Math.round(Number(lt.pret_unitar) * 10000) / 10000], [150, Math.round(((100 * 4 + 50 * 5) / 150) * 10000) / 10000]);
+  const sr = q(`SELECT cantitate, cantitate_intrare, contopit_in, data_iesire IS NOT NULL AS iesit FROM ct_paleti WHERE id = ${SURSA}`)[0];
+  egal("sursa: 0 pe ea, ține minte cu cât a intrat și pe ce palet a fost pusă", [Number(sr.cantitate), Number(sr.cantitate_intrare), Number(sr.contopit_in), String(sr.iesit).startsWith("t")], [0, 50, TINTA, true]);
+  egal("adăugarea e în istoricul țintei, cu lotul sursei", unul(`SELECT observatii FROM ct_palet_adaugari WHERE palet_id = ${TINTA}`), "din paletul CT-TSC-SURSA, lot L-S");
+  bine("eticheta nouă a țintei e trimisă la tipar", Number(unul(`SELECT COUNT(*) FROM ct_tipar WHERE url LIKE '%paleti=${TINTA}%'`)) === 1);
+  const pgVechi = await cer("get", `/stocuri/ct-park/palet/${SURSA}`, DEPOZIT);
+  bine("pagina sursei spune că marfa e pe alt palet, nu că a ieșit", /data-palet-contopit/.test(pgVechi.corp) && pgVechi.corp.includes(`/stocuri/ct-park/palet/${TINTA}`));
+  const rDin = await cer("post", `${BAZA}/intrare/palet/${SURSA}/pe-palet`, DEPOZIT, { body: { tinta: String(TINTA) } });
+  bine("a doua oară: refuzat, ținta rămâne la 150", /a ieșit/.test(parametri(rDin).eroare || "") && Number(unul(`SELECT cantitate FROM ct_palet_linii WHERE palet_id = ${TINTA}`)) === 150, unde(rDin));
 }

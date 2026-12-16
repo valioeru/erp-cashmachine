@@ -419,6 +419,18 @@ const ziPlus = (n) => new Date(Date.parse(azi() + "T00:00:00Z") + n * 86400000).
   bine("…și cel pentru fulfillment", /destinatie=fulfillment/.test(gF.iesire || ""), gF.iesire);
   pag = await cer("get", "/stocuri/ct-park/intrare", DEP);
   bine("pe pagină: secțiunea cu butoanele de ieșire și „Renunță”", pag.corp.includes('id="pregatite"') && pag.corp.includes("Scoate la client →") && pag.corp.includes("Scoate în fulfillment →") && pag.corp.includes(`action="/stocuri/ct-park/gata/palet/${gF.id}/renunta"`));
+  bine("„Pregătite”: fiecare are „Pune pe raft”, care duce la scaner", pag.corp.includes(`href="/stocuri/ct-park/scaner/intrare/palet/${gC.id}"`) && /data-pregatit-pe-raft/.test(pag.corp));
+  {
+    // Pus pe raft, paletul rămâne rezervat pentru ieșire, cu adresa locului.
+    const locR = locLiber([loc1.id, loc2.id, loc3.id]);
+    q(`INSERT INTO ct_ocupari (palet_id, loc_id) VALUES (${gC.id}, ${locR.id})`); // ca după scaner (testat în test-ct-scaner)
+    const rR = { cod: 302, antet: {} };
+    const dupa = (await GP.pregatite()).find((g) => g.id === gC.id) || {};
+    egal("pus pe raft: rămâne la „Pregătite”, tot pentru client, cu locul scris", [dupa.destinatie, dupa.comanda_id, dupa.adrese], ["comanda", CMD_SPLIT, locR.adresa]);
+    const pagR = await cer("get", "/stocuri/ct-park/intrare", DEP);
+    bine("…iar pe pagină scrie „pe <loc>” și butonul devine „Mută pe alt loc”, fără „Renunță” la el", pagR.corp.includes(`pe <strong>${locR.adresa}</strong>`) && pagR.corp.includes("Mută pe alt loc") && !pagR.corp.includes(`/stocuri/ct-park/gata/palet/${gC.id}/renunta`));
+    q(`DELETE FROM ct_ocupari WHERE palet_id = ${gC.id}`);
+  }
   r = await cer("post", `/stocuri/ct-park/gata/palet/${gF.id}/renunta`, DEP);
   bine("„Renunță” desface paletul de fulfillment", /s-a desfăcut/.test(parametri(r).gata_ok || "") && !unul(`SELECT id FROM ct_paleti WHERE id = ${gF.id}`), unde(r));
   egal("…iar cantitatea lui e din nou de alocat", await ramasS(), 50);
