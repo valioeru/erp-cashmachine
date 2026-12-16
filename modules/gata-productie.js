@@ -194,10 +194,11 @@ async function sectiune(user, query) {
         <td style="min-width:220px"><strong>${esc(p.denumire)}</strong>
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
             <a class="btn small" href="${esc(p.iesire)}">${p.destinatie === "comanda" ? "Scoate la client →" : p.destinatie === "fulfillment" ? "Scoate în fulfillment →" : "Scoate →"}</a>
-            <form method="post" action="/stocuri/ct-park/gata/palet/${p.id}/renunta" class="inline-form" style="margin:0"
+            <a class="btn small secondary" data-pregatit-pe-raft="${p.id}" href="/stocuri/ct-park/scaner/intrare/palet/${p.id}" title="Paletul rămâne alocat; îi alegi doar locul pe raft">${p.adrese ? "Mută pe alt loc" : "Pune pe raft · rămâne rezervat"}</a>
+            ${p.adrese ? "" : `<form method="post" action="/stocuri/ct-park/gata/palet/${p.id}/renunta" class="inline-form" style="margin:0"
                   onsubmit="return confirm('Desfaci paletul ${esc(p.cod)}? Cantitatea lui se întoarce în lista de alocat.')">
               <button class="btn small secondary" type="submit">Renunță</button>
-            </form>
+            </form>`}
             <form method="post" action="/stocuri/ct-park/gata/palet/${p.id}/pe-stoc" class="inline-form" style="margin:0"
                   onsubmit="return confirm('Paletul ${esc(p.cod)} rămâne pe stoc în depozit și nu mai pleacă? Îi dai apoi loc pe raft.')">
               <button class="btn small secondary" type="submit" data-pe-stoc="${p.id}">Întoarce pe stoc</button>
@@ -213,7 +214,7 @@ async function sectiune(user, query) {
                 ? "în producție"
                 : esc(p.destinatie)
         }<div class="mic" style="color:var(--text-muted)">din ${esc(p.din)}</div></td>
-        <td>${linkDaca(user, `/stocuri/ct-park/palet/${p.id}`, p.cod || "#" + p.id)}<div class="mic" style="color:var(--text-muted)">fără loc pe raft</div></td>
+        <td>${linkDaca(user, `/stocuri/ct-park/palet/${p.id}`, p.cod || "#" + p.id)}<div class="mic" style="color:var(--text-muted)">${p.adrese ? "pe <strong>" + esc(p.adrese) + "</strong>" : "fără loc pe raft"}</div></td>
       </tr>`;
 
   // Paletul are deja etichetă; îi lipsește doar locul. Se pune cu pagina de

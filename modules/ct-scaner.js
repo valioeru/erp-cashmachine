@@ -465,6 +465,7 @@ function register(router) {
         <input type="hidden" name="lat" value="${esc(String(cate))}">
         <button class="sc-ok" type="submit"${alese.length ? "" : " disabled"}>${alese.length ? `EFECTUEAZĂ — ${mutare ? "mută" : "pune"} pe ${esc(alese.map((l) => l.adresa).join(" + "))}` : "Scanează sau alege locul"}</button>
       </form>
+      ${mutare ? "" : await blocContopire(p, sursa)}
       <div class="sc-t">${mutare ? "Unde încape" : "Unde îl pui"}</div>
       ${blocPropuneri(propuneri, (x) => aici({ loc: x.join(",") }), loc)}
       ${blocAlegeLiber(await SC.toateLocurile(), `${CALE}/intrare/palet/${p.id}`, { sursa: sursa === "toate" ? "" : sursa, lat: mutare || cate === 1 ? "" : cate, loc: loc.join(",") }, p.id)}
@@ -490,6 +491,35 @@ function register(router) {
     }
     const mesaj = r.mutare ? `${r.palet.cod} s-a mutat de pe ${r.de_la} pe ${r.unde}.` : `${r.palet.cod} e pe ${r.unde}. Scanează următorul palet.`;
     redirect(ctx.res, `${CALE}/intrare${q(Object.assign({}, tine, { ok: mesaj }))}`);
+  });
+
+  // Pune marfa paletului pe un palet din raft cu același produs (lib/ct-scaner.js contopeste).
+  async function blocContopire(p, sursa) {
+    const tinte = await SC.tintePentruContopire(p).catch(() => []);
+    if (!tinte.length) return "";
+    const sus = p.linii[0] || {};
+    return `<div class="sc-t" data-contopire>Sau pune marfa pe un palet din raft cu același produs</div>
+      <p class="sc-mic">Cele ${esc(cant(sus.cantitate, sus.um))} trec pe paletul ales; ${esc(p.cod)} iese din depozit (eticheta lui nu se mai folosește). Prețul face media.</p>
+      ${tinte
+        .map(
+          (x) => `<form method="post" action="${CALE}/intrare/palet/${p.id}/pe-palet" style="margin:0 0 6px">
+          <input type="hidden" name="tinta" value="${Number(x.id)}"><input type="hidden" name="sursa" value="${esc(sursa)}">
+          <button class="sc-rand" type="submit" style="width:100%;text-align:left" onclick="return confirm('Pui ${esc(cant(sus.cantitate, sus.um))} de pe ${esc(p.cod)} pe ${esc(x.cod)}?')">
+            <strong>${esc(x.cod)}</strong> · pe <strong>${esc(x.adrese || "")}</strong> · are ${esc(cant(x.cantitate, x.um))}${x.lot ? " · lot " + esc(x.lot) : ""}<br>
+            <span class="sc-mic">după: ${esc(cant(nr(x.cantitate) + nr(sus.cantitate), x.um))} · intrat ${esc(String(x.data_intrare || "").slice(0, 10))}</span>
+          </button></form>`
+        )
+        .join("")}`;
+  }
+  router.post(`${CALE}/intrare/palet/:id/pe-palet`, async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
+    const b = ctx.body || {};
+    const sursa = eSursa(b.sursa);
+    const tine = { sursa: sursa === "toate" ? "" : sursa };
+    const r = await SC.contopeste(ctx.user, ctx.params.id, b.tinta);
+    if (r.eroare) return redirect(ctx.res, `${CALE}/intrare/palet/${parseInt(ctx.params.id, 10) || 0}${q(Object.assign({}, tine, { eroare: r.eroare }))}`);
+    await SC.laTipar("etichete", `Eticheta paletului ${r.tinta.cod} (după ce s-a pus ${r.sursa.cod} pe el)`, `/stocuri/ct-park/etichete?paleti=${r.tinta.id}`, ctx.user).catch(() => null);
+    redirect(ctx.res, `${CALE}/intrare${q(Object.assign({}, tine, { ok: `${cant(r.cantitate, r.um)} de pe ${r.sursa.cod} sunt acum pe ${r.tinta.cod}${r.unde ? " (" + r.unde + ")" : ""}: are ${cant(r.total, r.um)}. Eticheta nouă e la „De tipărit”.` }))}`);
   });
 
   // ---- Intrare: marfa fără palet → cantitate → loc → Efectuează -------------------

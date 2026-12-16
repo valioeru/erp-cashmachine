@@ -4130,7 +4130,12 @@ function register(router) {
       ${formularPret}
       ${formularCorect}
       <div class="detail-box">
-        <h1 style="margin-top:0">${esc(p.cod)} ${p.data_iesire ? '<span class="badge gri">scoasă</span>' : '<span class="badge verde">în depozit</span>'}</h1>
+        <h1 style="margin-top:0">${esc(p.cod)} ${Number(p.contopit_in) ? '<span class="badge gri">pus pe alt palet</span>' : p.data_iesire ? '<span class="badge gri">scoasă</span>' : '<span class="badge verde">în depozit</span>'}</h1>
+        ${
+          Number(p.contopit_in)
+            ? `<div class="flash" data-palet-contopit style="margin:8px 0">Marfa de pe acest palet a fost pusă pe <a href="/stocuri/ct-park/palet/${Number(p.contopit_in)}">paletul #${Number(p.contopit_in)}</a>${p.contopit_la ? " pe " + esc(String(p.contopit_la)) : ""}${p.contopit_de ? " de " + esc(p.contopit_de) : ""}. Nu e o ieșire din depozit: marfa e acolo.</div>`
+            : ""
+        }
         <div class="detail-grid">
           <div><div class="k">Marfă</div>${
             p.produs_id
