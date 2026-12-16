@@ -378,6 +378,7 @@ async function ruleaza() {
   bine("un palet de un loc nu se mută pe două", /ține 1 loc/.test(parametri(rDoua).eroare || "") && locurilePaletului(PA).join() === A(1, 2, 1), unde(rDoua));
   // Paletul lat: două locuri lipite.
   const ppLat = (await cer("get", `${BAZA}/intrare/palet/${PB}`, DEPOZIT, { query: { lat: "2" } })).corp;
+  bine("scanerul arată și mesajele colegilor (pop-up) și vorbele în glumă", ppLat.includes('fetch("/anunturi/ale-mele"') && ppLat.includes("data-vorba"));
   const propusLat = (ppLat.match(/class="sc-propus" href="[^"]*loc=([\d%C,]+)/) || [])[1];
   const idsLat = decodeURIComponent(propusLat || "").split(",").map(Number);
   const lipite = q(`SELECT rand_id, nivel, camp, pozitie FROM ct_locuri WHERE id IN (${idsLat.join(",") || 0}) ORDER BY pozitie`);

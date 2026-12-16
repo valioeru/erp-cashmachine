@@ -211,7 +211,7 @@ const aleMele = async (user) => { const r = await cer("get", "/anunturi/ale-mele
 
   console.log("\n── În pagină ────────────────────────────────────────────────");
   const pag = R.layout({ user: AGENT, title: "Comenzi", active: "/comenzi", body: "<p>x</p>" });
-  bine("orice pagină a omului autentificat aduce anunțurile, la încărcare și apoi o dată pe minut", pag.includes('fetch("/anunturi/ale-mele"') && pag.includes("setInterval(intreaba, 60000)") && pag.includes("Am văzut") && pag.includes("anunt-fundal"));
+  bine("orice pagină a omului autentificat aduce anunțurile, la încărcare și apoi la 15 secunde", pag.includes('fetch("/anunturi/ale-mele"') && pag.includes("setInterval(intreaba, 15000)") && pag.includes("Am văzut") && pag.includes("anunt-fundal"));
   bine("pagina fără om autentificat nu întreabă nimic", !R.layout({ user: null, title: "x", active: "/", body: "" }).includes("/anunturi/ale-mele"));
   const sc = AN.inPagina();
   bine("textele anunțului se pun ca text, niciodată ca HTML", !/innerHTML|insertAdjacentHTML|document\.write/.test(sc) && (sc.match(/textContent/g) || []).length >= 5);
