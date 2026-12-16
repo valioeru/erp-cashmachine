@@ -1589,13 +1589,17 @@ function register(router) {
     }
     const celulaMarja = (c) => {
       const moneda = String(c.moneda || "RON").toUpperCase();
-      const m = MJ.marja(liniiMarja.get(Number(c.id)) || [], moneda === "RON" ? 1 : Number(c.curs_bnr) > 0 ? Number(c.curs_bnr) : null);
+      const m = require("../lib/transport-comanda").marjaCuTransport(MJ.marja(liniiMarja.get(Number(c.id)) || [], moneda === "RON" ? 1 : Number(c.curs_bnr) > 0 ? Number(c.curs_bnr) : null), c);
       if (!m.stiuta) return `<span data-marja="necunoscuta" style="font-size:12px;color:var(--text-muted)" title="${esc(m.motiv || "")}">necunoscută</span>`;
       const t = MJ.treapta(m.pct);
       const pct = m.pct.toLocaleString("ro-RO", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
       return `<span data-marja="${t.cheie}" data-filtru="${m.pct.toFixed(1)}"><span class="badge ${t.culoare}">${pct}%</span>
         <div style="font-size:12px;${t.culoare === "rosu" ? "color:var(--danger);font-weight:600" : "color:var(--text-muted)"}">${esc(t.text)}</div>${
           m.faraCost ? `<div style="font-size:11px;color:var(--text-muted)">fără ${m.faraCost === 1 ? "un produs" : m.faraCost + " produse"} fără cost</div>` : ""
+        }${
+          m.transport
+            ? `<div data-marja-transport style="font-size:11px;color:var(--text-muted)" title="Marja fără transport: ${m.transport.pctFara.toFixed(1)}%">cu transport ${m.transport.cost.toLocaleString("ro-RO", { maximumFractionDigits: 2 })} lei${m.transport.refacturat ? ", refacturat +" + require("../lib/transport-comanda").PROCENT + "%" : ""}</div>`
+            : ""
         }${
           m.reteteDeVerificat
             ? `<div data-reteta-de-verificat style="font-size:11px;color:var(--warn,#b5760b)" title="Rețeta are o componentă fără preț sau iese mult sub prețul de intrare al produsului. Marja e socotită cu prețul de intrare sau de achiziție, nu cu rețeta.">${m.reteteDeVerificat === 1 ? "o rețetă" : m.reteteDeVerificat + " rețete"} cu componentă fără preț — de verificat</div>`
@@ -1725,6 +1729,7 @@ function register(router) {
             </label>`
           ).join("")}
         </fieldset>
+        ${require("../lib/transport-comanda").campuri(v)}
         <label class="field" data-upa style="display:flex;align-items:center;gap:8px;border:1px solid var(--border,#ddd);border-radius:8px;padding:10px 12px">
           <input type="checkbox" name="upa" value="1"${Number(v.upa) === 1 ? " checked" : ""} style="width:auto">
           <span>Factura va fi pe <strong>unitate protejată (UPA)</strong> — pleacă pe seria UPA, cu mențiunea ei. Nebifat: seria normală.</span>
@@ -1908,6 +1913,8 @@ function register(router) {
       mostre: String(ctx.body.mostre || "") === "1" ? "1" : "",
       stoc_ca: ctx.body.stoc_ca,
       livrare_mod: require("../lib/livrare-mod").valid(ctx.body.livrare_mod),
+      transport_cost: ctx.body.transport_cost,
+      transport_refacturat: String(ctx.body.transport_refacturat || "") === "1" ? 1 : 0,
       // „Livrare la", cum a venit din formular: se întoarce cu omul la o eroare.
       livrare_adresa: ctx.body.livrare_adresa,
       livrare_tine_minte: ctx.body.livrare_tine_minte,
@@ -2004,9 +2011,15 @@ function register(router) {
     // Cum se face livrarea (Vali, 18.11.2026; lib/livrare-mod.js): se alege acum, la plasare.
     if (!valori.livrare_mod) {
       return await formularComandaNoua(ctx, {
-        eroare: "Alege cum se face livrarea: o livrează agentul, o ridică clientul, o trimitem cu transport intern sau cu transportator terț.",
+        eroare: "Alege cum se face livrarea: o livrează agentul, o ridică clientul, o trimitem cu transport intern, cu transportator terț, cu Pall-Ex sau cu Sameday.",
         valori,
       });
+    }
+    // Costul transportului din cotație (Vali, 16.12.2026; lib/transport-comanda.js).
+    const transportCitit = require("../lib/transport-comanda").citeste(ctx.body);
+    {
+      const e = require("../lib/transport-comanda").eroare(valori.livrare_mod, transportCitit);
+      if (e) return await formularComandaNoua(ctx, { eroare: e, valori });
     }
     if (!valori.branding) {
       return await formularComandaNoua(ctx, {
@@ -2063,6 +2076,7 @@ function register(router) {
     // Bifa de unitate protejată: factura făcută din comandă pleacă pe seria UPA (lib/upa.js).
     if (valori.upa) await db.prepare("UPDATE comenzi SET upa = 1 WHERE id = ?").run(comandaId);
     await db.prepare("UPDATE comenzi SET livrare_mod = ? WHERE id = ?").run(valori.livrare_mod, comandaId);
+    await require("../lib/transport-comanda").salveaza(comandaId, valori.livrare_mod, transportCitit, ctx.user);
     await db
       .prepare("UPDATE comenzi SET livrare_adresa = ?, livrare_contact = ?, livrare_telefon = ?, livrare_email = ? WHERE id = ?")
       .run(livrareLa.valori.livrare_adresa || null, livrareLa.valori.livrare_contact || null, livrareLa.valori.livrare_telefon || null, livrareLa.valori.livrare_email || null, comandaId);
@@ -2304,6 +2318,7 @@ function register(router) {
           }</div>
           <div><div class="k">Branding</div>${BR.eticheta(comanda)}</div>
           <div data-livrare-mod-comanda><div class="k">Livrarea</div>${esc(require("../lib/livrare-mod").text(comanda))}</div>
+          ${require("../lib/transport-comanda").text(comanda) ? `<div data-transport-comanda-pagina><div class="k">Transport</div>${esc(require("../lib/transport-comanda").text(comanda))}</div>` : ""}
           <div data-livrare-la-comanda><div class="k">Livrare la</div>${
             LL.randuri(comanda).length
               ? LL.randuri(comanda).map((r) => `<div><span style="color:var(--text-muted);font-size:12px">${esc(r.eticheta)}:</span> ${esc(r.valoare)}</div>`).join("")
@@ -2666,6 +2681,8 @@ function register(router) {
       mostre: Number(comanda.mostre) === 1 ? "1" : "",
       stoc_ca: comanda.stoc_ca,
       livrare_mod: require("../lib/livrare-mod").valid(comanda.livrare_mod),
+      transport_cost: comanda.transport_cost == null ? "" : comanda.transport_cost,
+      transport_refacturat: Number(comanda.transport_refacturat) === 1 ? 1 : 0,
       livrare_adresa: comanda.livrare_adresa,
       livrare_contact: comanda.livrare_contact,
       livrare_telefon: comanda.livrare_telefon,
@@ -2742,6 +2759,7 @@ function register(router) {
             </label>`
           ).join("")}
         </fieldset>
+        ${require("../lib/transport-comanda").campuri(v)}
         <label class="field" data-upa style="display:flex;align-items:center;gap:8px;border:1px solid var(--border,#ddd);border-radius:8px;padding:10px 12px">
           <input type="checkbox" name="upa" value="1"${Number(v.upa) === 1 ? " checked" : ""} style="width:auto">
           <span>Factura va fi pe <strong>unitate protejată (UPA)</strong> — pleacă pe seria UPA, cu mențiunea ei. Nebifat: seria normală.</span>
@@ -2963,6 +2981,9 @@ function register(router) {
       stoc_ca: b.stoc_ca,
       // Nealeasă la modificare (comandă de dinainte, formular vechi): rămâne ce era.
       livrare_mod: require("../lib/livrare-mod").valid(b.livrare_mod) || require("../lib/livrare-mod").valid(comanda.livrare_mod),
+      // Formular vechi, fără câmpul de transport: rămâne ce era pe comandă.
+      transport_cost: b.transport_cost === undefined ? (comanda.transport_cost == null ? "" : comanda.transport_cost) : b.transport_cost,
+      transport_refacturat: b.transport_cost === undefined ? (Number(comanda.transport_refacturat) === 1 ? 1 : 0) : String(b.transport_refacturat || "") === "1" ? 1 : 0,
       // „Livrare la": ce n-a venit deloc din formular rămâne cum era pe comandă.
       livrare_adresa: b.livrare_adresa === undefined ? comanda.livrare_adresa : b.livrare_adresa,
       livrare_contact: b.livrare_contact === undefined ? comanda.livrare_contact : b.livrare_contact,
@@ -3024,6 +3045,11 @@ function register(router) {
     if (preturiRele) return await opreste(preturiRele);
     if (!valori.livrare_partiala) return await opreste("Spune dacă clientul acceptă livrare parțială.");
     if (!valori.branding) return await opreste("Alege dacă produsele sunt cu branding Cash Machine sau nepersonalizate.");
+    const transportCitit = require("../lib/transport-comanda").citeste({ transport_cost: valori.transport_cost, transport_refacturat: valori.transport_refacturat ? "1" : "" });
+    {
+      const e = require("../lib/transport-comanda").eroare(valori.livrare_mod, transportCitit);
+      if (e) return await opreste(e);
+    }
 
     // Cum arăta ÎNAINTE. Se citește acum, nu din formular: formularul poate fi
     // vechi de zece minute, timp în care altcineva a schimbat altceva, iar
@@ -3038,6 +3064,7 @@ function register(router) {
       // Tot ca text: „serie normală → unitate protejată (UPA)".
       upa: require("../lib/upa").eticheta(comanda),
       livrare_mod: require("../lib/livrare-mod").text(comanda),
+      transport: require("../lib/transport-comanda").text(comanda),
       livrare_adresa: String(comanda.livrare_adresa || ""),
       livrare_contact: String(comanda.livrare_contact || ""),
       livrare_telefon: String(comanda.livrare_telefon || ""),
@@ -3092,6 +3119,10 @@ function register(router) {
       branding: BR.text({ branding: valori.branding }),
       upa: require("../lib/upa").eticheta({ upa: valori.upa }),
       livrare_mod: require("../lib/livrare-mod").text({ livrare_mod: valori.livrare_mod }),
+      transport: (() => {
+        const s = require("../lib/transport-comanda").deSalvat(valori.livrare_mod, transportCitit);
+        return require("../lib/transport-comanda").text({ transport_cost: s.cost, transport_refacturat: s.refacturat });
+      })(),
       livrare_adresa: livrareLa.valori.livrare_adresa,
       livrare_contact: livrareLa.valori.livrare_contact,
       livrare_telefon: livrareLa.valori.livrare_telefon,
@@ -3199,6 +3230,7 @@ function register(router) {
       )
       .run(dupa.partener_id, dupa.numar, dupa.observatii, dupa.data_livrare_ceruta, dupa.livrare_partiala, valori.branding, dupa.moneda, curs, cursData, termenPlata, cursNou.manual, comanda.id);
     if (valori.livrare_mod !== require("../lib/livrare-mod").valid(comanda.livrare_mod)) await db.prepare("UPDATE comenzi SET livrare_mod = ? WHERE id = ?").run(valori.livrare_mod, comanda.id);
+    await require("../lib/transport-comanda").salveaza(comanda.id, valori.livrare_mod, transportCitit, ctx.user);
     await db
       .prepare("UPDATE comenzi SET livrare_adresa = ?, livrare_contact = ?, livrare_telefon = ?, livrare_email = ? WHERE id = ?")
       .run(dupa.livrare_adresa || null, dupa.livrare_contact || null, dupa.livrare_telefon || null, dupa.livrare_email || null, comanda.id);
@@ -3637,6 +3669,7 @@ function register(router) {
     for (const l of linii) {
       await insertLinie.run(facturaId, l.produs_id, l.denumire, l.cantitate, inLei.pret(l.pret_unitar), l.cota_tva);
     }
+    await require("../lib/transport-comanda").adaugaPeFactura(facturaId, comanda);
     await db.prepare("UPDATE comenzi SET factura_id = ? WHERE id = ?").run(facturaId, comanda.id);
     await db
       .prepare("INSERT INTO interactiuni (partener_id, tip, subiect, descriere, utilizator_id) VALUES (?, 'comanda', ?, ?, ?)")
@@ -3821,6 +3854,8 @@ function register(router) {
         .prepare("UPDATE comenzi_linii SET cantitate_livrata = COALESCE(cantitate_livrata, 0) + ? WHERE id = ?")
         .run(l.acoperit, l.id);
     }
+    // Transportul refacturat intră o singură dată, pe prima factură a comenzii.
+    await require("../lib/transport-comanda").adaugaPeFactura(facturaId, comanda);
     // Rezervările comenzii se sting: marfa tocmai a plecat pe factură.
     await db.prepare("UPDATE rezervari_stoc SET stare = 'consumata' WHERE comanda_id = ? AND stare = 'activa'").run(comanda.id);
 

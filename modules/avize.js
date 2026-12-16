@@ -229,6 +229,11 @@ async function citeste(id) {
 // a le pune pe toate pe fiecare aviz ar însemna să greșim pe toate.
 async function awbAviz(aviz) {
   if (!aviz) return [];
+  const alAvizului = await db
+    .prepare("SELECT DISTINCT TRIM(awb) AS awb FROM transport_curse WHERE aviz_id = ? AND COALESCE(TRIM(awb), '') <> '' AND stare <> 'anulata'")
+    .all(aviz.id)
+    .catch(() => []);
+  if (alAvizului.length) return alAvizului.map((r) => r.awb);
   const prinIesire = await db
     .prepare(
       `SELECT DISTINCT TRIM(tc.awb) AS awb FROM transport_curse tc
@@ -620,7 +625,10 @@ function register(router) {
     ]
       .filter(Boolean)
       .join(" ");
-    send(ctx.res, 200, AV.pagina(aviz, linii, { bara: bara + (await baraLivrare(aviz, inapoi.anulare ? `/avize/${aviz.id}/livrare` : `/stocuri/ct-park/aviz/${aviz.id}/livrare`, q)), awb: await awbAviz(aviz) }));
+    // Lângă aviz: „Generează AWB Pall-Ex / Sameday", după curierul ales pe comandă (Vali, 16.12.2026).
+    const baraAwb = await require("../lib/awb-curier").bara(aviz, inapoi.anulare ? `/avize/${aviz.id}/awb` : `/stocuri/ct-park/aviz/${aviz.id}/awb`).catch(() => "");
+    const mesajAwb = q.awb_ok ? ` <span data-awb-ok>AWB pus pe aviz: ${esc(String(q.awb_ok))}</span>` : q.awb_eroare ? ` <span class="eroare">${esc(String(q.awb_eroare))}</span>` : "";
+    send(ctx.res, 200, AV.pagina(aviz, linii, { bara: bara + mesajAwb + baraAwb + (await baraLivrare(aviz, inapoi.anulare ? `/avize/${aviz.id}/livrare` : `/stocuri/ct-park/aviz/${aviz.id}/livrare`, q)), awb: await awbAviz(aviz) }));
   }
   // Livrarea de pe aviz, aleasă înainte de tipărire (Vali, 09.12.2026: „dacă
   // sunt mai multe se aleg la generare sau printare aviz, după caz"). Avizul
@@ -688,6 +696,17 @@ function register(router) {
     redirect(ctx.res, `${inapoi}/${aviz.id}?livrare=ok${coada}`);
   }
   router.post("/avize/:id/livrare", async (ctx) => schimbaLivrarea(ctx, "/avize", true));
+  // AWB-ul curierului (lib/awb-curier.js).
+  async function puneAwb(ctx, inapoi, verificaDreptul) {
+    const aviz = await db.prepare("SELECT * FROM avize WHERE id = ?").get(nr(ctx.params.id));
+    if (!aviz) return redirect(ctx.res, "/avize");
+    if (verificaDreptul && !(await poateVedea(ctx.user, aviz))) return redirect(ctx.res, "/avize");
+    const r = await require("../lib/awb-curier").salveaza(aviz, (ctx.body || {}).awb, ctx.user);
+    if (r.ok) console.log(`[avize] AWB ${r.curier} ${r.awb} pe ${aviz.serie} ${aviz.numar}, de ${(ctx.user && ctx.user.nume) || "?"}`);
+    redirect(ctx.res, `${inapoi}/${aviz.id}?${r.ok ? "awb_ok=" + encodeURIComponent(r.awb) : "awb_eroare=" + encodeURIComponent(r.eroare)}`);
+  }
+  router.post("/avize/:id/awb", async (ctx) => puneAwb(ctx, "/avize", true));
+  router.post("/stocuri/ct-park/aviz/:id/awb", async (ctx) => puneAwb(ctx, "/stocuri/ct-park/aviz", false));
   router.post("/stocuri/ct-park/aviz/:id/livrare", async (ctx) => schimbaLivrarea(ctx, "/stocuri/ct-park/aviz", false));
 
   router.get("/avize/:id", async (ctx) => {
