@@ -242,6 +242,23 @@ const txt = (h) => String(h).replace(/<script[\s\S]*?<\/script>/g, " ").replace(
   r = await cer("post", `/productie/retete/${F1}/cantitate`, null, { body: { componenta_id: String(M1), cantitate: "9" } });
   egal("fără om logat nu se schimbă nimic", [unde(r), reteta(F1)[0]], ["/login", [M1, 0.015]]);
 
+  console.log("\nRețetele nefolosite de mult stau într-o zonă ascunsă, la finalul listei");
+  const parti = (corp) => { const i = corp.indexOf("data-retete-nefolosite"); return i < 0 ? [corp, ""] : [corp.slice(0, i), corp.slice(i)]; };
+  r = await cer("get", "/productie/retete", MIHAI);
+  let [sus, jos] = parti(r.corp);
+  bine("o rețetă la care s-a umblat de curând e în lista de sus", sus.includes(`href="/productie/retete/${F1}"`) && !jos.includes(`href="/productie/retete/${F1}"`));
+  q(`UPDATE retete_istoric SET la = '2025-03-10 10:00:00' WHERE produs_id = ${F1}`);
+  r = await cer("get", "/productie/retete", MIHAI);
+  [sus, jos] = parti(r.corp);
+  bine("nefolosită de peste 180 de zile: coboară în zona ascunsă (închisă), cu data ultimei folosiri", !sus.includes(`href="/productie/retete/${F1}"`) && jos.includes(`href="/productie/retete/${F1}"`) && jos.includes("10.03.2025") && /<details data-retete-nefolosite id="nefolosite"[^>]*>/.test(r.corp) && !/<details data-retete-nefolosite[^>]* open/.test(r.corp) && /Rețete nefolosite de mult \(\d+\)/.test(r.corp));
+  r = await cer("get", "/productie/retete", MIHAI, { query: { q: "RT Punga finita" } });
+  bine("căutarea o găsește și deschide zona", /<details data-retete-nefolosite[^>]* open/.test(r.corp) && parti(r.corp)[1].includes(`href="/productie/retete/${F1}"`));
+  q(`INSERT INTO comenzi_productie (numar, produs_id, status, creat_la) VALUES ('RT-CP-NOU', ${F1}, 'noua', to_char(now(), 'YYYY-MM-DD HH24:MI:SS'))`);
+  r = await cer("get", "/productie/retete", MIHAI);
+  [sus, jos] = parti(r.corp);
+  bine("o comandă de producție nouă pe produs o urcă înapoi sus", sus.includes(`href="/productie/retete/${F1}"`) && !jos.includes(`href="/productie/retete/${F1}"`));
+  q(`DELETE FROM comenzi_productie WHERE numar = 'RT-CP-NOU'`);
+
   curata();
   console.log(esecuri ? `\n${esecuri} EȘECURI` : "\nToate verificările au trecut.");
   process.exit(esecuri ? 1 : 0);
