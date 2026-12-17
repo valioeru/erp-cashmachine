@@ -253,6 +253,8 @@ async function sectiune(user, query) {
         eticheta și îi pui pe raft de mai jos, cu locul propus lângă marfa la fel. Poți și să împarți pe cantități: o parte
         la client, o parte în fulfillment, o parte pe raft — ce nu aloci rămâne aici. Ce vine din producție se ia cu
         cantitatea anunțată; dacă a venit altceva, deschide recepția și numără.
+        A rămas materie după ce s-a produs? <a href="/depozit/de-livrat#rest-productie" data-spre-rest-productie>Întoarce restul din producție</a>:
+        paletul lui apare apoi mai jos, la cei fără loc pe raft.
       </p>
       ${maiJos.length ? `<p class="gata-mai-jos" style="margin:0 0 8px;font-size:13px">Tot aici, mai jos: ${maiJos.join(" · ")}.</p>` : ""}
       ${

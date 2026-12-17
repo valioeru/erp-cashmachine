@@ -138,11 +138,48 @@ function register(router) {
         </div>`
       : "";
     const nrProductie = DP.comenzi.filter((x) => x.deDat).length + DP.cereri.length;
+    // RĂMAS DIN PRODUCȚIE (Vali, 17.12.2026): marfa dată pe comenzi care nu mai au card — terminate — sau fără
+    // comandă. Fără lista asta, restul nu se mai putea întoarce după ce producția termina comanda.
+    const DPL = require("../lib/de-dat-productie");
+    const zileRest = String(q.rest_zile || "") === String(DPL.ZILE_REST_MAX) ? DPL.ZILE_REST_MAX : DPL.ZILE_REST;
+    const rest = poateDepozit(ctx.user) ? await DPL.deIntors(zileRest, DP.comenzi.map((x) => x.cp.id)).catch((e) => { console.error("[de-livrat] restul din producție:", e.message); return []; }) : [];
+    const restProductie = poateDepozit(ctx.user)
+      ? `<div class="detail-box" id="rest-productie" data-rest-productie style="margin-bottom:14px;background:#fdf3e6;border-left:5px solid ${ORANJ}">
+          <strong>Rămas din producție — întoarce restul</strong> <span class="badge" style="background:${ORANJ};color:#fff" data-rest-cate>${rest.length}</span>
+          <p style="margin:4px 0 8px;max-width:820px;color:var(--text-muted);font-size:13px">Marfa dată în producție în ultimele ${zileRest} zile, pe comenzi deja terminate sau fără comandă. Dacă a rămas ceva după ce s-a produs, scrie cât și apasă „Întoarce”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft.
+            ${zileRest === DPL.ZILE_REST_MAX ? `<a href="/depozit/de-livrat#rest-productie">Doar ultimele ${DPL.ZILE_REST} zile</a>` : `<a href="/depozit/de-livrat?rest_zile=${DPL.ZILE_REST_MAX}#rest-productie" data-rest-mai-vechi>Arată ${DPL.ZILE_REST_MAX} de zile</a>`}</p>
+          ${rest.length
+            ? `<input type="search" data-rest-cauta placeholder="caută după palet, marfă sau comanda de producție" autocomplete="off" style="width:100%;max-width:420px;margin-bottom:8px">
+               <div style="overflow-x:auto">${table(["Dat pe", "Palet", "Marfă", "Comanda de producție", "Se mai poate întoarce", "Întoarce restul"], rest.map((d) => [
+                 dataRo(d.data),
+                 `<a href="/stocuri/ct-park/palet/${d.palet_id}">${esc(d.cod || "#" + d.palet_id)}</a>${d.lot ? `<div style="font-size:12px;color:var(--text-muted)">lot ${esc(d.lot)}</div>` : ""}`,
+                 esc(d.denumire),
+                 d.productie_id ? `<a href="/productie/${d.productie_id}">${esc(d.productie_numar)}</a>${d.terminata ? ' <span class="badge gri">terminată</span>' : ""}${d.tip_produs ? `<div style="font-size:12px;color:var(--text-muted)">${esc(String(d.tip_produs).slice(0, 70))}</div>` : ""}` : '<span style="color:var(--text-muted)">fără comandă</span>',
+                 `<b>${IN.cant(d.ramas)}</b> ${esc(d.um)}${d.intors ? `<div style="font-size:12px;color:var(--text-muted)">din ${IN.cant(d.iesit)}; întors ${IN.cant(d.intors)}</div>` : ""}`,
+                 `<form method="post" action="/depozit/de-livrat/intoarce-rest" class="inline-form" style="display:flex;gap:6px;align-items:center">
+                    <input type="hidden" name="iesire_id" value="${d.iesire_id}"><input type="hidden" name="inapoi" value="rest"><input type="hidden" name="rest_zile" value="${zileRest}">
+                    <input name="cantitate" inputmode="decimal" autocomplete="off" placeholder="cât se întoarce" style="width:130px" required> ${esc(d.um)}
+                    <button class="btn small secondary" type="submit" data-intoarce-rest-terminat="${d.iesire_id}">Întoarce</button></form>`,
+               ]))}</div>
+               <script>
+                 (function () {
+                   var cutie = document.currentScript.parentNode;
+                   var camp = cutie.querySelector("[data-rest-cauta]");
+                   if (!camp) return;
+                   camp.addEventListener("input", function () {
+                     var t = camp.value.trim().toLowerCase();
+                     cutie.querySelectorAll("tbody tr").forEach(function (r) { r.hidden = t !== "" && r.textContent.toLowerCase().indexOf(t) < 0; });
+                   });
+                 })();
+               </script>`
+            : `<p style="margin:0;font-size:13px" data-rest-nimic>Nimic de întors din ultimele ${zileRest} zile.</p>`}
+        </div>`
+      : "";
     const sectiuneProductie =
-      carduriProductie || cereriProductie
+      carduriProductie || cereriProductie || restProductie
         ? `<h2 id="de-dat-productie" style="margin-top:26px;color:${ORANJ}">De dat în producție — ${nrProductie}</h2>
-           <p style="max-width:820px;color:var(--text-muted);font-size:13px">Materia cerută de producție, cu cantitatea cerută. Dacă dai paletul întreg, ce nu se folosește se întoarce cu „Întoarce restul”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft.</p>
-           ${cereriProductie}${carduriProductie}`
+           <p style="max-width:820px;color:var(--text-muted);font-size:13px">Materia cerută de producție, cu cantitatea cerută. Dacă dai paletul întreg, ce nu se folosește se întoarce cu „Întoarce restul”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft. După ce comanda de producție s-a terminat, restul se întoarce din lista „Rămas din producție”, de mai jos.</p>
+           ${cereriProductie}${carduriProductie}${restProductie}`
         : "";
 
     const sectiuneAdmin = admin
@@ -166,7 +203,7 @@ function register(router) {
       <div class="cards">
         <div class="card"><div class="label">De scos din depozit</div><div class="value">${lista.filter((x) => !x.inProductie).length}</div><div style="font-size:12px">${lista.filter((x) => !x.inProductie).reduce((s, x) => s + x.linii.length, 0)} produse</div></div>
         <div class="card" style="border-left:4px solid #2f5d9c"><div class="label">În producție</div><div class="value" data-cate-in-productie>${lista.filter((x) => x.inProductie).length}</div><div style="font-size:12px">urmează să intre în depozit</div></div>
-        <div class="card" style="border-left:4px solid #c07018"><div class="label">De dat în producție</div><div class="value" data-cate-de-dat-productie>${nrProductie}</div><div style="font-size:12px">${sectiuneProductie ? '<a href="#de-dat-productie">vezi mai jos</a>' : "nimic cerut"}</div></div>
+        <div class="card" style="border-left:4px solid #c07018"><div class="label">De dat în producție</div><div class="value" data-cate-de-dat-productie>${nrProductie}</div><div style="font-size:12px">${carduriProductie || cereriProductie ? '<a href="#de-dat-productie">vezi mai jos</a>' : "nimic cerut"}${rest.length ? ` · <a href="#rest-productie" data-rest-link>de întors din producție: ${rest.length}</a>` : ""}</div></div>
         ${admin ? `<div class="card"><div class="label">De îndrumat</div><div class="value">${deIndrumat.length}</div><div style="font-size:12px"><a href="#de-indrumat">vezi mai jos</a></div></div>` : ""}
       </div>
       ${carduri}
@@ -191,7 +228,10 @@ function register(router) {
     if (!poateDepozit(ctx.user)) return redirect(ctx.res, "/depozit/de-livrat?eroare=" + encodeURIComponent("Restul îl întoarce depozitul."));
     const b = ctx.body || {};
     const r = await require("../lib/neconform").dinProductie({ iesireId: b.iesire_id, cantitate: b.cantitate, user: ctx.user, bun: true });
-    redirect(ctx.res, `/depozit/de-livrat?${r.ok ? "ok=" + encodeURIComponent(`S-au întors în depozit ${IN.cant(r.cantitate)} ${r.um}, pe paletul ${r.cod}. Așteaptă raftul în Intrare marfă.`) : "eroare=" + encodeURIComponent(r.eroare)}#de-dat-productie`);
+    // Din lista „Rămas din producție" te întorci tot la ea, cu aceeași fereastră de zile.
+    const dinRest = String(b.inapoi || "") === "rest";
+    const zile = dinRest && /^\d{1,3}$/.test(String(b.rest_zile || "")) ? `&rest_zile=${b.rest_zile}` : "";
+    redirect(ctx.res, `/depozit/de-livrat?${r.ok ? "ok=" + encodeURIComponent(`S-au întors în depozit ${IN.cant(r.cantitate)} ${r.um}, pe paletul ${r.cod}. Așteaptă raftul în Intrare marfă.`) : "eroare=" + encodeURIComponent(r.eroare)}${zile}#${dinRest ? "rest-productie" : "de-dat-productie"}`);
   });
 
   router.post("/comenzi/:id/indrumare", async (ctx) => {
