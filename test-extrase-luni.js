@@ -123,7 +123,7 @@ const C1 = "RO00TEST0000EL00000001", C2 = "RO00TEST0000EL00000002";
 function curata() {
   q(`DELETE FROM tranzactii_banca WHERE cont IN ('${C1}', '${C2}')`);
   q(`DELETE FROM extrase_banca WHERE cont IN ('${C1}', '${C2}')`);
-  q(`DELETE FROM firme WHERE id IN (${F1}, ${F2})`);
+  q(`DELETE FROM firme WHERE id IN (${F1}, ${F2}, 99913)`);
   q(`DELETE FROM utilizatori WHERE id = ${ADMIN.id}`);
 }
 
@@ -152,7 +152,7 @@ function curata() {
   console.log("\n── Pagina ───────────────────────────────────────────────────");
   curata();
   q(`INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol, activ) VALUES (${ADMIN.id}, 'El Admin', 'el@test.ro', 'x', 'y', 'admin', 1)`);
-  q(`INSERT INTO firme (id, nume, cui, in_grup, implicita) VALUES (${F1}, 'Eltest Firma Unu SRL', 'RO99911', 1, 0), (${F2}, 'Eltest Firma Doi SRL', 'RO99912', 1, 0)`);
+  q(`INSERT INTO firme (id, nume, cui, in_grup, implicita) VALUES (${F1}, 'Eltest Firma Unu SRL', 'RO99911', 1, 0), (${F2}, 'Eltest Warehouse All SRL', 'RO99912', 1, 0), (99913, 'Eltest Alta Firma SRL', 'RO99913', 1, 0)`);
   q(`INSERT INTO extrase_banca (firma_id, titular, banca, cont, valuta, de_la, pana_la, sold_initial, sold_final, tranzactii, fisier, urcat_la) VALUES
       (${F1}, 'Eltest Firma Unu SRL', 'BRD', '${C1}', 'RON', '2026-12-01', '2026-12-15', 1000, 1500.5, 2, 'a.pdf', '2026-12-15 08:00'),
       (${F1}, 'Eltest Firma Unu SRL', 'BRD', '${C1}', 'RON', '2026-12-01', '2026-12-16', 1000, 1400.5, 3, 'b.pdf', '2026-12-17 08:00'),
@@ -168,7 +168,7 @@ function curata() {
   bine("pagina firmei: conturile pe bănci, cu soldurile, „se închide la ban” și tranzacțiile", r.cod === 200 && r.corp.includes(`data-extras-cont="${C1}"`) && r.corp.includes(`data-extras-cont="${C2}"`) && r.corp.includes("data-extras-se-inchide") && r.corp.includes("Eltest Client SRL") && r.corp.includes("Eltest plata furnizor") && r.corp.includes("Extrasele urcate (2)"), r.cod);
   bine("…filtrul pe firmă o ascunde pe cealaltă; totalul în lei nu adună și contul în EUR", !r.corp.includes(`data-extras-firma="${F2}"`) && /Încasări în lei<\/div><div class="value">[^<]*800,50/.test(r.corp), (r.corp.match(/data-extrase-sumar[\s\S]{0,400}/) || [""])[0]);
   r = await cer("get", "/financiar/extrase", ADMIN, { query: {} });
-  bine("fără filtru: ambele firme, iar cea fără extrase spune că n-are; meniul Financiar are „Extrase”; se poate urca de aici", r.corp.includes(`data-extras-firma="${F2}"`) && r.corp.includes("data-extras-fara-conturi") && r.corp.includes('href="/financiar/extrase"') && r.corp.includes('name="inapoi" value="extrase"'), r.cod);
+  bine("fără filtru: firma cu extrase și Warehouse All (care spune că n-are încă); altă firmă din grup fără extrase nu apare; meniul Financiar are „Extrase”; se poate urca de aici", r.corp.includes(`data-extras-firma="${F2}"`) && r.corp.includes("data-extras-fara-conturi") && !r.corp.includes('data-extras-firma="99913"') && r.corp.includes('href="/financiar/extrase"') && r.corp.includes('name="inapoi" value="extrase"'), r.cod);
   r = await cer("get", "/financiar/extrase", ADMIN, { query: { luna: "2026-11" } });
   bine("noiembrie 2026 nu se poate cere: se arată luna la zi", r.cod === 200 && !r.corp.includes("noiembrie 2026"), r.cod);
 
