@@ -187,6 +187,39 @@ const pal = (cod, c, zi) => {
   r = await cer("post", "/depozit/de-livrat/scoate-productie", DEP, { body: { comanda_productie_id: String(CP2) } });
   bine("a doua apăsare nu mai scoate nimic", /eroare=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM ct_iesiri WHERE comanda_productie_id = ${CP2}`)) === 2);
 
+  console.log("\n── Rămas din producție, după ce comanda s-a terminat ───────");
+  // Vali, 17.12.2026: „După ce s-a produs și rămâne marfă nu dă să bagi înapoi marfa… înainte mergea."
+  // „Întoarce" era doar pe cardul comenzii, iar cardul dispare când producția termină comanda.
+  egal("cât comanda e în lucru, ieșirile ei stau pe card, nu în lista de rest", (await DP.deIntors(14, (await DP.lista()).comenzi.map((c) => c.cp.id))).filter((d) => d.productie_id === CP2).length, 0);
+  q(`UPDATE comenzi_productie SET status = 'finalizata' WHERE id = ${CP2}`);
+  r = await cer("get", "/depozit/de-livrat", DEP, { query: {} });
+  bine("comanda terminată nu mai are card…", !r.corp.includes(`data-de-dat-productie="${CP2}"`));
+  const iesB = Number(unul(`SELECT i.id FROM ct_iesiri i JOIN ct_paleti p ON p.id = i.palet_id WHERE i.comanda_productie_id = ${CP2} AND p.cod = 'DPT-B'`));
+  bine("…dar ieșirile ei sunt în „Rămas din producție”, cu „Întoarce”", r.corp.includes("data-rest-productie") && r.corp.includes(`data-intoarce-rest-terminat="${iesB}"`) && /DP-CP2<\/a> <span class="badge gri">terminată<\/span>/.test(r.corp), r.cod);
+  let rest = await DP.deIntors(14, (await DP.lista()).comenzi.map((c) => c.cp.id));
+  egal("lista: cei doi paleți dați pe comanda terminată, cu cât se mai poate întoarce", rest.filter((d) => d.productie_id === CP2).map((d) => [d.cod, d.ramas, d.terminata]).sort(), [["DPT-B", 300, true], ["RT-DPT-A-1", 150, true]]);
+  bine("ieșirile comenzii în lucru rămân pe cardul ei", !rest.some((d) => d.productie_id === CP1) && r.corp.includes(`data-de-dat-productie="${CP1}"`));
+  r = await cer("get", "/depozit/de-livrat", COLEG, { query: {} });
+  bine("un agent nu vede lista de rest", !r.corp.includes("data-rest-productie"));
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", COLEG, { body: { iesire_id: String(iesB), cantitate: "40", inapoi: "rest" } });
+  bine("…și nu întoarce nimic", /eroare=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM ct_paleti WHERE neconform_din_iesire = ${iesB}`)) === 0);
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(iesB), cantitate: "301", inapoi: "rest", rest_zile: "14" } });
+  bine("peste cât s-a dat: refuz, înapoi la lista de rest", /eroare=/.test(unde(r)) && /#rest-productie$/.test(unde(r)), unde(r));
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(iesB), cantitate: "40", inapoi: "rest", rest_zile: "45" } });
+  const rtB = q(`SELECT cod, cantitate, lot, pret_unitar, neconform, data_iesire FROM ct_paleti WHERE neconform_din_iesire = ${iesB}`)[0];
+  bine("40 kg se întorc de pe comanda terminată: palet nou, marfă bună, același lot și preț", /ok=/.test(unde(r)) && rtB && rtB.cod === "RT-DPT-B-1" && Number(rtB.cantitate) === 40 && rtB.lot === "LOT-DPT-B" && Number(rtB.pret_unitar) === 4 && Number(rtB.neconform) === 0 && rtB.data_iesire === null, unde(r) + JSON.stringify(rtB || null));
+  bine("…și te întorci la lista de rest, cu aceeași fereastră de zile", /rest_zile=45#rest-productie$/.test(unde(r)), unde(r));
+  rest = await DP.deIntors(14, []);
+  egal("din ieșirea aceea se mai pot întoarce 260", rest.filter((d) => d.iesire_id === iesB).map((d) => [d.ramas, d.intors, d.iesit]), [[260, 40, 300]]);
+  egal("costul comenzii terminate scade cu ce s-a întors: (150 + 260) × 4 = 1.640 lei", (await CL.productie(CP2)).materie, 1640);
+  bine("paletul întors așteaptă raftul în Intrare marfă", (await require(path.join(RAD, "lib", "ct-scaner.js")).faraLoc("toate")).some((p) => p.cod === "RT-DPT-B-1"));
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(iesB), cantitate: "260", inapoi: "rest" } });
+  bine("întors tot: ieșirea iese din listă", /ok=/.test(unde(r)) && !(await DP.deIntors(14, [])).some((d) => d.iesire_id === iesB));
+  q(`UPDATE ct_iesiri SET data = '2026-10-01' WHERE comanda_productie_id = ${CP2}`);
+  bine("ieșirile mai vechi de 14 zile nu mai sunt în lista scurtă", !(await DP.deIntors(14, [])).some((d) => d.productie_id === CP2));
+  r = await cer("get", "/depozit/de-livrat", DEP, { query: { rest_zile: "45" } });
+  bine("pagina are și fereastra de 45 de zile", r.corp.includes("în ultimele 45 zile") && r.corp.includes("data-rest-productie"));
+
   console.log("\n── Mesaje între colegi ─────────────────────────────────────");
   r = await cer("get", "/notificari/mesaj", COLEG, { query: {} });
   bine("orice om are pagina de mesaj: colegii de bifat, „tuturor” și emoticoanele", r.cod === 200 && r.corp.includes("data-trimite-mesaj") && r.corp.includes(`name="catre" value="${DEP.id}"`) && !r.corp.includes(`name="catre" value="${COLEG.id}"`) && r.corp.includes('name="toti"') && r.corp.includes('data-emoticon="😛"'), r.cod);
