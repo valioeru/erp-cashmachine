@@ -407,7 +407,8 @@ function register(router) {
           .map(
             (i) => `<div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap">
               <input name="ing_${i}" list="rn-produse" autocomplete="off" value="${esc(String(ctx.query["ing_" + i] || ""))}" placeholder="ingredientul ${i}: nume sau cod" style="flex:1 1 380px;min-width:240px" aria-label="Ingredientul ${i}">
-              <input name="cant_${i}" inputmode="decimal" autocomplete="off" value="${esc(String(ctx.query["cant_" + i] || ""))}" placeholder="cât pe unitate" style="width:150px" aria-label="Cantitatea ingredientului ${i}">
+              <input name="cant_${i}" inputmode="decimal" autocomplete="off" value="${esc(String(ctx.query["cant_" + i] || ""))}" placeholder="cât pe unitate, ex. 0,85" style="width:170px" aria-label="Cantitatea ingredientului ${i}">
+              ${require("../lib/reteta-unitate").select({ nume: "um_" + i, ales: ctx.query["um_" + i], esc })}
             </div>`
           )
           .join("")}
@@ -425,7 +426,7 @@ function register(router) {
     const b = ctx.body || {};
     // Ce a scris omul se întoarce în formular la orice eroare: nu se rescrie o rețetă de opt rânduri pentru o greșeală.
     const scrise = {};
-    for (let i = 1; i <= RANDURI_INGREDIENTE; i++) for (const k of ["ing_" + i, "cant_" + i]) if (String(b[k] || "").trim()) scrise[k] = String(b[k]).trim();
+    for (let i = 1; i <= RANDURI_INGREDIENTE; i++) for (const k of ["ing_" + i, "cant_" + i, "um_" + i]) if (String(b[k] || "").trim()) scrise[k] = String(b[k]).trim();
     const inapoi = (m) => redirect(ctx.res, "/productie/retete/noua?" + new URLSearchParams(Object.assign({ eroare: m, produs: String(b.produs || ""), din: String(b.din || "") }, scrise)).toString());
     const id = idDinAles(b.produs);
     const p = id ? await db.prepare("SELECT id, denumire FROM produse WHERE id = ? AND COALESCE(activ, 1) = 1 AND fuzionat_in IS NULL").get(id) : null;
@@ -434,18 +435,23 @@ function register(router) {
     const ingrediente = [];
     for (let i = 1; i <= RANDURI_INGREDIENTE; i++) {
       const ce = String(b["ing_" + i] || "").trim();
-      const cat = nr(b["cant_" + i]);
       if (!ce && !String(b["cant_" + i] || "").trim()) continue;
       const cid = idDinAles(ce);
-      const c = cid ? await db.prepare("SELECT id, denumire FROM produse WHERE id = ? AND COALESCE(activ, 1) = 1 AND fuzionat_in IS NULL").get(cid) : null;
+      const c = cid ? await db.prepare("SELECT id, denumire, unitate_masura FROM produse WHERE id = ? AND COALESCE(activ, 1) = 1 AND fuzionat_in IS NULL").get(cid) : null;
       if (!c) return inapoi(`Ingredientul ${i}: alege-l din lista care apare când scrii. Dacă nu există încă, creează-l întâi în Produse.`);
       if (Number(c.id) === Number(p.id)) return inapoi(`Ingredientul ${i}: un produs nu poate intra în propria rețetă.`);
-      if (!(cat > 0)) return inapoi(`Ingredientul ${i} („${c.denumire}”): scrie cât intră într-o unitate de produs, un număr mai mare ca zero.`);
+      // Cu virgulă și, dacă e aleasă, în altă unitate înrudită (lib/reteta-unitate.js).
+      const scrisI = require("../lib/reteta-unitate").inUnitateaProdusului(b["cant_" + i], b["um_" + i], c.unitate_masura);
+      if (!scrisI.ok) return inapoi(`Ingredientul ${i} („${c.denumire}”): ${scrisI.eroare}`);
+      const cat = scrisI.cantitate;
       if (ingrediente.some((x) => x.id === Number(c.id))) return inapoi(`Ingredientul ${i} („${c.denumire}”) e scris de două ori; lasă-l o singură dată, cu toată cantitatea.`);
-      ingrediente.push({ id: Number(c.id), cantitate: cat });
+      ingrediente.push({ id: Number(c.id), cantitate: cat, scris: scrisI });
     }
     const scrieIngredientele = async () => {
-      for (const x of ingrediente) await RT.pune({ produsId: p.id, componentaId: x.id, cantitate: x.cantitate, sursa: "om", user: ctx.user });
+      for (const x of ingrediente) {
+        await RT.pune({ produsId: p.id, componentaId: x.id, cantitate: x.cantitate, sursa: "om", user: ctx.user });
+        await require("../lib/reteta-unitate").tineMinte(db, p.id, x.id, x.scris);
+      }
       if (ingrediente.length) await cost.recalculeazaRetete();
       return ingrediente.length;
     };
@@ -484,10 +490,15 @@ function register(router) {
       .all(p.id);
     // Cantitatea se schimbă pe loc (Vali, 27.11.2026): câmp + „Salvează" pe
     // fiecare rând. Text, nu type=number: „0,85" trebuie primit și el.
+    // Ce a scris omul în altă unitate decât a produsului (lib/reteta-unitate.js).
+    const RUn = require("../lib/reteta-unitate");
+    const scrise = new Map((await db.prepare("SELECT componenta_id, cantitate_scrisa, um_scrisa FROM retete_componente WHERE produs_id = ? AND um_scrisa IS NOT NULL AND cantitate_scrisa IS NOT NULL").all(p.id).catch(() => [])).map((x) => [Number(x.componenta_id), x]));
     const celulaCantitate = (l) =>
       `<form method="post" action="/productie/retete/${p.id}/cantitate" class="inline-form" style="display:flex;gap:4px;align-items:center" data-cantitate-componenta="${l.componenta_id}">
          <input type="hidden" name="componenta_id" value="${l.componenta_id}">
-         <input name="cantitate" inputmode="decimal" value="${esc(Number(l.cantitate).toLocaleString("ro-RO", { maximumFractionDigits: 9, useGrouping: false }))}" style="width:110px" aria-label="cantitate pe bucată">
+         <input name="cantitate" inputmode="decimal" value="${esc(Number(scrise.has(Number(l.componenta_id)) ? scrise.get(Number(l.componenta_id)).cantitate_scrisa : l.cantitate).toLocaleString("ro-RO", { maximumFractionDigits: 9, useGrouping: false }))}" style="width:110px" aria-label="cantitate pe bucată">
+         ${RUn.select({ nume: "um", umProdus: l.um, ales: scrise.has(Number(l.componenta_id)) ? scrise.get(Number(l.componenta_id)).um_scrisa : "", esc })}
+         ${scrise.has(Number(l.componenta_id)) ? `<span style="font-size:12px;color:var(--text-muted)" data-egal-in-um>= ${esc(Number(l.cantitate).toLocaleString("ro-RO", { maximumFractionDigits: 9 }))} ${esc(l.um || "")}</span>` : ""}
          <button class="btn small secondary" type="submit">Salvează</button>
        </form>`;
     const cuReteta = (await produseCuReteta()).filter((x) => Number(x.id) !== Number(p.id));
@@ -700,8 +711,9 @@ function register(router) {
         </label>
         <p class="mic" style="margin:-6px 0 8px" data-ajutor-categorie>Alege o „CATEGORIE” (sus în listă) în loc de un produs când în producție intră orice produs din ea — de exemplu orice granulă LDPE cu același MFI. Depozitul dă marfa cea mai veche, de la orice producător; prețul e al lotului scos. Categoriile materiilor prime se validează în <a href="/productie/retete/categorii-materii">Categoriile materiilor prime</a>.</p>
         <label class="field"><span>Cantitate pe o bucată de produs finit</span>
-          <input type="number" name="cantitate" step="0.000001" min="0" required placeholder="ex. 0,85">
-          <span class="ajutor">Dacă știi consumul pe lot, împarte-l la câte bucăți au ieșit din lot.</span>
+          <span style="display:flex;gap:6px;align-items:center"><input name="cantitate" inputmode="decimal" autocomplete="off" required placeholder="ex. 0,85" style="max-width:180px" data-cantitate-reteta>
+            ${require("../lib/reteta-unitate").select({ nume: "um", esc })}</span>
+          <span class="ajutor">Cu virgulă sau cu punct. Unitatea: a produsului sau una înrudită (850 g pentru o materie ținută în kg). Dacă știi consumul pe lot, împarte-l la câte bucăți au ieșit din lot.</span>
         </label>
         <div class="form-actions"><button class="btn" type="submit">Adaugă în rețetă</button></div>
       </form>
@@ -787,21 +799,27 @@ function register(router) {
   router.post("/productie/retete/:id/adauga", async (ctx) => {
     const produsId = Number(ctx.params.id);
     const compId = Number(ctx.body.componenta_id);
-    const cant = nr(ctx.body.cantitate);
     const inapoi = (m) => redirect(ctx.res, `/productie/retete/${produsId}` + (m ? "?eroare=" + encodeURIComponent(m) : ""));
+    // Cantitatea, cu virgulă și în unitatea aleasă, dusă în unitatea componentei (lib/reteta-unitate.js).
+    const RU = require("../lib/reteta-unitate");
+    const eCategorie = /^cat:/.test(String(ctx.body.componenta_id || ""));
+    if (!eCategorie && !compId) return inapoi("Alege componenta și scrie o cantitate mai mare ca zero.");
+    const scris = RU.inUnitateaProdusului(ctx.body.cantitate, ctx.body.um, await RU.umComponentei(db, ctx.body.componenta_id));
+    if (!scris.ok) return inapoi(scris.eroare);
+    const cant = scris.cantitate;
     // O categorie în loc de produs: orice produs din ea, FIFO (lib/materie-generica.js).
-    if (/^cat:/.test(String(ctx.body.componenta_id || ""))) {
-      if (!(cant > 0)) return inapoi("Scrie o cantitate mai mare ca zero.");
+    if (eCategorie) {
       const r = await require("../lib/materie-generica").puneCategoria({ produsId, categorie: String(ctx.body.componenta_id).slice(4), cantitate: cant, user: ctx.user });
       if (!r.ok) return inapoi(r.eroare);
+      await RU.tineMinteCategorie(db, produsId, r.categorie, scris);
       await cost.recalculeazaRetete();
       return inapoi("");
     }
-    if (!compId || !(cant > 0)) return inapoi("Alege componenta și scrie o cantitate mai mare ca zero.");
     if (compId === produsId) return inapoi("Un produs nu poate intra în propria rețetă.");
 
     // Prin lib/retete.js: cu istoric, iar rețeta devine „ținută de mână".
     await RT.pune({ produsId, componentaId: compId, cantitate: cant, sursa: "om", user: ctx.user });
+    await RU.tineMinte(db, produsId, compId, scris);
 
     // Costul se recalculează imediat: rețeta abia schimbată trebuie să se vadă
     // în marjă de la următoarea pagină, nu de la următorul import.
@@ -1010,12 +1028,14 @@ function register(router) {
     const produsId = Number(ctx.params.id);
     const compId = Number((ctx.body || {}).componenta_id);
     const inapoi = (camp, m) => redirect(ctx.res, `/productie/retete/${produsId}?${camp}=${encodeURIComponent(m)}`);
-    const q = RT.cantitateScrisa((ctx.body || {}).cantitate);
-    if (!q.ok) return inapoi("eroare", q.eroare + " Ca să scoți componenta de tot, apasă „Scoate”.");
-    const are = compId ? await db.prepare("SELECT id FROM retete_componente WHERE produs_id = ? AND componenta_id = ?").get(produsId, compId) : null;
+    const RU = require("../lib/reteta-unitate");
+    const are = compId ? await db.prepare("SELECT rc.id, rc.um_scrisa, p.unitate_masura FROM retete_componente rc JOIN produse p ON p.id = rc.componenta_id WHERE rc.produs_id = ? AND rc.componenta_id = ?").get(produsId, compId) : null;
     if (!are) return inapoi("eroare", "Componenta nu mai e în rețetă.");
+    const q = RU.inUnitateaProdusului((ctx.body || {}).cantitate, (ctx.body || {}).um, are.unitate_masura);
+    if (!q.ok) return inapoi("eroare", q.eroare + " Ca să scoți componenta de tot, apasă „Scoate”.");
     const r = await RT.pune({ produsId, componentaId: compId, cantitate: q.cantitate, sursa: "om", user: ctx.user });
-    if (!r.schimbat) return inapoi("ok", "Cantitatea era deja aceasta; nu s-a schimbat nimic.");
+    await RU.tineMinte(db, produsId, compId, q);
+    if (!r.schimbat && (are.um_scrisa || null) === (q.um_scrisa || null)) return inapoi("ok", "Cantitatea era deja aceasta; nu s-a schimbat nimic.");
     await cost.recalculeazaRetete();
     return inapoi("ok", "Cantitatea e schimbată și costul recalculat. Vechea valoare e în istoricul rețetei, mai jos.");
   });

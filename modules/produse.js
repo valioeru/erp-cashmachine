@@ -775,7 +775,7 @@ function register(router) {
 
     const componente = await db
       .prepare(
-        `SELECT rc.id, rc.cantitate, c.id AS componenta_id, c.denumire, c.unitate_masura
+        `SELECT rc.id, rc.cantitate, rc.cantitate_scrisa, rc.um_scrisa, c.id AS componenta_id, c.denumire, c.unitate_masura
          FROM retete_componente rc JOIN produse c ON c.id = rc.componenta_id
          WHERE rc.produs_id = ? ORDER BY c.denumire`
       )
@@ -887,8 +887,8 @@ function register(router) {
             ? ((k) => `<span class="badge albastru" data-componenta-categorie>CATEGORIE</span> <strong>${esc(k.categorie)}</strong> <span style="color:var(--text-muted);font-size:12px">— orice produs din ea, cel mai vechi de pe stoc (FIFO)</span>
                 <div style="font-size:12px;color:var(--text-muted)">${k.produse.map((m) => `${esc(m.denumire)} (${cantG(m.stoc)} ${esc(m.unitate_masura || "")} pe stoc)`).join(" · ")}</div>`)(categoriiRetetei.get(Number(c.componenta_id)))
             : esc(c.denumire),
-          c.cantitate,
-          esc(c.unitate_masura),
+          ((v) => esc(v.text) + (v.egal ? ` <span style="font-size:12px;color:var(--text-muted)" data-egal-in-um>${esc(v.egal)}</span>` : ""))(require("../lib/reteta-unitate").arata(c, c.unitate_masura)),
+          c.um_scrisa ? "" : esc(c.unitate_masura),
           `<form method="post" action="/produse/${produs.id}/reteta/${c.id}/sterge" class="inline-form" onsubmit="return confirm('Ștergi componenta din rețetă?')"><button type="submit" class="link-btn danger">Șterge</button></form>`,
         ])
       )}
@@ -948,7 +948,10 @@ function register(router) {
                   genericeToate.concat(toateProdusele.filter((p) => Number(p.e_generic) !== 1)).map((p) => `<option value="${p.id}">${Number(p.e_generic) === 1 ? "GENERIC · " : ""}${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}${Number(p.e_generic) === 1 ? " (FIFO, orice producător)" : ""}</option>`).join("")
                 }</select>
               </label>
-              <label class="field"><span>Cantitate necesară</span><input type="number" step="0.0001" name="cantitate" value="1" required></label>
+              <label class="field"><span>Cantitate necesară</span>
+                <span style="display:flex;gap:6px;align-items:center"><input name="cantitate" inputmode="decimal" autocomplete="off" value="1" required style="max-width:160px" data-cantitate-reteta>
+                  ${require("../lib/reteta-unitate").select({ nume: "um", esc })}</span>
+                <span class="ajutor">Cu virgulă sau cu punct (0,85). Unitatea: a produsului sau una înrudită, de exemplu 850 g pentru o materie ținută în kg.</span></label>
               <button type="submit" class="btn small">Adaugă în rețetă</button>
               <p class="mic" style="margin:6px 0 0">Variante de materie primă (alta în locul unei componente, aleasă la intrarea în producție):
                 <a href="/productie/retete/${produs.id}#variante">pe pagina rețetei</a>.</p>
@@ -1043,15 +1046,19 @@ function register(router) {
     // Prin lib/retete.js (Vali, 27.11.2026): cu istoric, și fără a doua linie
     // pentru aceeași componentă.
     const RT = require("../lib/retete");
-    const q = RT.cantitateScrisa(cantitate);
+    // Cantitatea, cu virgulă și în unitatea aleasă, dusă în unitatea componentei (lib/reteta-unitate.js).
+    const RU = require("../lib/reteta-unitate");
+    const q = componenta_id ? RU.inUnitateaProdusului(cantitate, (ctx.body || {}).um, await RU.umComponentei(db, componenta_id)) : { ok: false, eroare: "Alege componenta." };
+    if (componenta_id && !q.ok) return redirect(ctx.res, `/produse/${ctx.params.id}?categorie_eroare=${encodeURIComponent(q.eroare)}#reteta-adauga`);
     if (/^cat:/.test(String(componenta_id || ""))) {
-      if (!q.ok) return redirect(ctx.res, `/produse/${ctx.params.id}?categorie_eroare=${encodeURIComponent("Scrie o cantitate mai mare ca zero.")}#reteta-adauga`);
       const r = await require("../lib/materie-generica").puneCategoria({ produsId: ctx.params.id, categorie: String(componenta_id).slice(4), cantitate: q.cantitate, user: ctx.user });
+      if (r.ok) await RU.tineMinteCategorie(db, ctx.params.id, r.categorie, q);
       if (r.ok) await require("../lib/cost").recalculeazaRetete().catch(() => null);
       return redirect(ctx.res, `/produse/${ctx.params.id}?${r.ok ? "categorie_ok=" + encodeURIComponent(`Rețeta cere acum categoria „${r.categorie}”: orice produs din ea (${r.produse}), cel mai vechi de pe stoc.`) : "categorie_eroare=" + encodeURIComponent(r.eroare)}#reteta-adauga`);
     }
     if (componenta_id && q.ok) {
       await RT.pune({ produsId: ctx.params.id, componentaId: componenta_id, cantitate: q.cantitate, sursa: "om", user: ctx.user });
+      await RU.tineMinte(db, ctx.params.id, componenta_id, q);
       await require("../lib/cost").recalculeazaRetete().catch(() => null);
     }
     redirect(ctx.res, `/produse/${ctx.params.id}`);
