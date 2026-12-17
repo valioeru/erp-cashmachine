@@ -409,6 +409,8 @@ function register(router) {
     };
     const firmeHtml = d.firme
       .filter((f) => !firmaAleasa || Number(f.firma.id) === firmaAleasa)
+      // Cele două firme de lucru apar mereu (Vali: „pe cele două firme"); celelalte din grup doar dacă au vreun extras.
+      .filter((f) => f.conturi.length || firmaAleasa || /cash machine|warehouse all/i.test(String(f.firma.nume || "")))
       .map((f) => `<section data-extras-firma="${Number(f.firma.id)}" style="margin-top:22px">
           <h2 style="margin-bottom:2px">${esc(f.firma.nume)}</h2>
           ${f.conturi.length
