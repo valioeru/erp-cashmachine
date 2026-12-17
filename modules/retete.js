@@ -77,6 +77,9 @@ function um(p) {
 const verdict = cost.verdictReteta;
 const preturiReper = cost.preturiReper;
 
+// După câte zile fără comandă, factură sau modificare o rețetă trece în zona ascunsă.
+const ZILE_NEFOLOSITA = 180;
+
 function register(router) {
   // ---- Lista rețetelor --------------------------------------------------
   router.get("/productie/retete", async (ctx) => {
@@ -87,7 +90,13 @@ function register(router) {
       .prepare(
         `SELECT p.id, p.cod, p.denumire, p.unitate_masura, p.pret_vanzare, p.pret_achizitie,
                 p.cost_reteta, p.cost_reteta_lipsa, p.cost_rata,
-                (SELECT COUNT(*) FROM retete_componente rc WHERE rc.produs_id = p.id) AS componente
+                (SELECT COUNT(*) FROM retete_componente rc WHERE rc.produs_id = p.id) AS componente,
+                (SELECT MAX(SUBSTR(cp.creat_la, 1, 10)) FROM comenzi_productie cp
+                  WHERE cp.produs_id = p.id OR EXISTS (SELECT 1 FROM comenzi_productie_linii cl WHERE cl.comanda_id = cp.id AND cl.produs_id = p.id)) AS ultima_productie,
+                (SELECT MAX(SUBSTR(c.data, 1, 10)) FROM comenzi_linii l JOIN comenzi c ON c.id = l.comanda_id WHERE l.produs_id = p.id) AS ultima_comanda,
+                (SELECT MAX(SUBSTR(f.data_emiterii, 1, 10)) FROM facturi_linii fl JOIN facturi f ON f.id = fl.factura_id
+                  WHERE fl.produs_id = p.id AND f.directie = 'vanzare' AND f.status <> 'anulata') AS ultima_factura,
+                (SELECT MAX(SUBSTR(ri.la, 1, 10)) FROM retete_istoric ri WHERE ri.produs_id = p.id AND COALESCE(ri.sursa, 'om') IN ('om', 'copiere')) AS ultima_modificare
            FROM produse p
           WHERE EXISTS (SELECT 1 FROM retete_componente rc WHERE rc.produs_id = p.id)
           ORDER BY p.denumire
@@ -132,13 +141,50 @@ function register(router) {
     const complete = cu.filter((p) => Number(p.cost_reteta) > 0 && !Number(p.cost_reteta_lipsa)).length;
     const partiale = cu.filter((p) => Number(p.cost_reteta) > 0 && Number(p.cost_reteta_lipsa) > 0).length;
     const faraCost = cu.filter((p) => !(Number(p.cost_reteta) > 0)).length;
-    const deVerificat = cu.filter((p) => p.v.cheie === "prea_mare" || p.v.cheie === "prea_mic").length;
+    const deVerificatToate = cu.filter((p) => p.v.cheie === "prea_mare" || p.v.cheie === "prea_mic");
 
     // De verificat primele: sunt cifre care mint acum, nu lipsuri.
-    const ordonate = filtrate.slice().sort((a, b) => {
+    const toateOrdonate = filtrate.slice().sort((a, b) => {
       const scor = (x) => (x.v.cheie === "prea_mare" ? 0 : x.v.cheie === "prea_mic" ? 1 : x.v.cheie === "fara" ? 2 : 3);
       return scor(a) - scor(b) || String(a.denumire).localeCompare(String(b.denumire), "ro");
     });
+
+    // Vali, 17.12.2026: „Rețetele nefolosite de mult bagă-le într-o zonă ascunsă
+    // la final de pagină, care poate fi reafișată doar în caz de nevoie."
+    // Folosită = produsul a fost pe o comandă de producție, pe o comandă de
+    // client ori pe o factură de vânzare, sau rețeta a fost modificată, în
+    // ultimele ZILE_NEFOLOSITA zile. Căutarea le arată pe toate, cu zona deschisă.
+    const prag = new Date(Date.now() - ZILE_NEFOLOSITA * 86400000).toISOString().slice(0, 10);
+    const ultima = (p) =>
+      [p.ultima_productie, p.ultima_comanda, p.ultima_factura, p.ultima_modificare]
+        .map((d) => String(d || ""))
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort()
+        .pop() || "";
+    for (const p of toateOrdonate) p.ultima = ultima(p);
+    const ordonate = toateOrdonate.filter((p) => p.ultima >= prag);
+    const vechi = toateOrdonate.filter((p) => !(p.ultima >= prag)).sort((a, b) => (b.ultima || "").localeCompare(a.ultima || "") || String(a.denumire).localeCompare(String(b.denumire), "ro"));
+    const dataRo = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : "niciodată");
+    for (const p of cu) if (p.ultima === undefined) p.ultima = ultima(p);
+    const deVerificat = deVerificatToate.filter((p) => p.ultima >= prag).length;
+    const deVerificatVechi = deVerificatToate.length - deVerificat;
+    const rand = (p, cuUltima) => {
+      const c = Number(p.cost_reteta) || 0;
+      const pr = Number(p.pretReper) || 0;
+      const marja = pr > 0 && c > 0 ? ((pr - c) / pr) * 100 : null;
+      const r = [
+        `<a href="/productie/retete/${p.id}">${esc(p.denumire)}</a>${p.cod ? `<br><span style="color:var(--text-muted);font-size:11px">${esc(p.cod)}</span>` : ""}`,
+        esc(um(p)),
+        `${p.componente}${Number(p.cost_reteta_lipsa) > 0 ? ` <span style="color:var(--warn);font-size:11px">(${p.cost_reteta_lipsa} fără cost)</span>` : ""}`,
+        c > 0 ? bani4(c) : `<span style="color:var(--text-muted)">—</span>`,
+        pr > 0 ? `${money(pr)}<br><span style="color:var(--text-muted);font-size:11px">${esc(p.sursaReper)}</span>` : "—",
+        marja === null ? "—" : `<strong style="color:${marja >= 0 ? "var(--success)" : "var(--danger)"}">${marja.toFixed(1)}%</strong>`,
+        `<span class="badge ${p.v.clasa}">${esc(p.v.text)}</span>`,
+      ];
+      if (cuUltima) r.push(esc(dataRo(p.ultima)));
+      r.push(`<a class="btn small secondary" href="/productie/retete/${p.id}">Deschide</a>`);
+      return r;
+    };
 
     const body = `
       <div class="toolbar">
@@ -165,7 +211,7 @@ function register(router) {
           <div class="mic">${complete} cu toate componentele costate, ${partiale} parțial</div></div>
         <div class="card"><div class="label">Rețete de verificat</div>
           <div class="value" style="color:${deVerificat ? "var(--danger)" : "inherit"}">${deVerificat}</div>
-          <div class="mic">costul nu se potrivește cu prețul de vânzare</div></div>
+          <div class="mic">costul nu se potrivește cu prețul de vânzare${deVerificatVechi ? `; alte ${deVerificatVechi} sunt la rețetele nefolosite` : ""}</div></div>
         <div class="card"><div class="label">Rețete fără cost</div><div class="value">${faraCost}</div>
           <div class="mic">nicio componentă n-are preț</div></div>
         <div class="card"><div class="label">Se vând fără cost și fără rețetă</div>
@@ -199,7 +245,7 @@ function register(router) {
       <p style="margin:10px 0"><a class="btn secondary small" href="/productie/retete/categorii-materii" data-spre-categorii-materii>Categoriile materiilor prime</a>
         <span style="color:var(--text-muted);font-size:13px">— categoriile făcute de voi, cu materiile care se pot înlocui între ele.</span></p>
 
-      <h2>Produsele cu rețetă (${ordonate.length}${cauta ? ` din ${cu.length}` : ""})</h2>
+      <h2>Produsele cu rețetă (${ordonate.length}${cauta ? ` din ${cu.length}` : vechi.length ? `, plus ${vechi.length} nefolosite de mult, jos` : ""})</h2>
       <form class="filtre" method="get" action="/productie/retete">
         <input type="search" name="q" value="${esc(cauta)}" placeholder="Caută produsul…" style="min-width:280px">
         <button class="btn small" type="submit">Caută</button>
@@ -207,25 +253,21 @@ function register(router) {
       </form>
       ${
         ordonate.length
-          ? table(
-              ["Produs", "UM", "Componente", "Cost pe bucată", "Preț de referință", "Marjă", "Stare", ""],
-              ordonate.map((p) => {
-                const c = Number(p.cost_reteta) || 0;
-                const pr = Number(p.pretReper) || 0;
-                const marja = pr > 0 && c > 0 ? ((pr - c) / pr) * 100 : null;
-                return [
-                  `<a href="/productie/retete/${p.id}">${esc(p.denumire)}</a>${p.cod ? `<br><span style="color:var(--text-muted);font-size:11px">${esc(p.cod)}</span>` : ""}`,
-                  esc(um(p)),
-                  `${p.componente}${Number(p.cost_reteta_lipsa) > 0 ? ` <span style="color:var(--warn);font-size:11px">(${p.cost_reteta_lipsa} fără cost)</span>` : ""}`,
-                  c > 0 ? bani4(c) : `<span style="color:var(--text-muted)">—</span>`,
-                  pr > 0 ? `${money(pr)}<br><span style="color:var(--text-muted);font-size:11px">${esc(p.sursaReper)}</span>` : "—",
-                  marja === null ? "—" : `<strong style="color:${marja >= 0 ? "var(--success)" : "var(--danger)"}">${marja.toFixed(1)}%</strong>`,
-                  `<span class="badge ${p.v.clasa}">${esc(p.v.text)}</span>`,
-                  `<a class="btn small secondary" href="/productie/retete/${p.id}">Deschide</a>`,
-                ];
-              })
-            )
-          : `<p style="color:var(--text-muted)">Niciun produs cu rețetă${cauta ? " care să semene cu „" + esc(cauta) + "”" : ""}.</p>`
+          ? table(["Produs", "UM", "Componente", "Cost pe bucată", "Preț de referință", "Marjă", "Stare", ""], ordonate.map((p) => rand(p, false)))
+          : `<p style="color:var(--text-muted)">${vechi.length ? "Nicio rețetă folosită în ultimele " + ZILE_NEFOLOSITA + " de zile" : "Niciun produs cu rețetă"}${cauta ? " care să semene cu „" + esc(cauta) + "”" : ""}.</p>`
+      }
+      ${
+        vechi.length
+          ? `<details data-retete-nefolosite id="nefolosite" style="margin:22px 0 10px;border-top:1px solid var(--border,#d0d5dd);padding-top:10px"${cauta ? " open" : ""}>
+               <summary style="cursor:pointer;color:var(--text-muted)">Rețete nefolosite de mult (${vechi.length}) — arată-le</summary>
+               <p class="explic" style="margin-top:8px">
+                 Produsele astea n-au mai fost pe nicio comandă de producție, comandă de client sau factură și nici rețeta nu le-a fost
+                 modificată în ultimele ${ZILE_NEFOLOSITA} de zile. Rețetele rămân întregi și își țin costul la zi; cum apare produsul pe o comandă
+                 sau umbli la rețetă, urcă înapoi în lista de sus. Căutarea de mai sus le găsește și pe ele.
+               </p>
+               ${table(["Produs", "UM", "Componente", "Cost pe bucată", "Preț de referință", "Marjă", "Stare", "Folosită ultima dată", ""], vechi.map((p) => rand(p, true)))}
+             </details>`
+          : ""
       }
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Rețete de fabricație", active: "/productie/retete", body }));
