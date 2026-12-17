@@ -129,6 +129,7 @@ function register(router) {
     const faraValoare = rez.fara;
     const reguli = await NC.reguli();
     const sterse = await NC.reguliSterse();
+    const conturiFacturi = await NC.conturiFacturi();
 
     const coada = `${FF.coada(f)}${operatiune ? "&operatiune=" + operatiune : ""}${stare ? "&stare=" + stare : ""}`;
     const blocConta = await blocTrimitereConta(ctx, f, coada);
@@ -249,6 +250,18 @@ function register(router) {
           <button class="btn small" type="submit">Adaugă regula</button>
           <span style="font-size:12px;color:var(--text-muted);width:100%">O regulă e o pereche operațiune + fel de marfă. Dacă perechea nu e în tabel (a fost ștearsă sau n-a existat), o adaugi de aici, cu conturile ei.</span>
         </form>
+        <h3 style="margin:18px 0 4px;font-size:15px" id="conturi-facturi">Conturile facturilor</h3>
+        <p class="explic" style="font-size:13px">Conturile de venit și de TVA de pe notele facturilor. Un cont schimbat aici trece înaintea celui învățat din SmartBill Conta și se pune pe toate notele încă propuse;
+          notele validate, modificate sau scrise în Conta rămân cum sunt. Clientul (4111), furnizorul (401) și facturile nesosite (408) își iau singure analiticul din Conta.</p>
+        ${table(
+          ["Unde se folosește", "Cont", "Din oficiu", ""],
+          conturiFacturi.map((c) => [
+            esc(c.text),
+            `<input form="cont-factura-${esc(c.cheie)}" name="cont" value="${esc(c.cont)}" list="conturi-plan" style="width:120px" required data-cont-factura="${esc(c.cheie)}">`,
+            esc(c.implicit) + (c.schimbat ? ` <span style="font-size:12px;color:var(--text-muted)">— schimbat de ${esc(c.de || "?")}${c.la ? ", " + esc(dataRo(c.la)) : ""}</span>` : ""),
+            `<form id="cont-factura-${esc(c.cheie)}" method="post" action="${BAZA}/conturi-facturi" class="inline-form"><input type="hidden" name="cheie" value="${esc(c.cheie)}"><button class="btn small secondary" type="submit">Salvează</button></form>`,
+          ])
+        )}
         ${
           sterse.length
             ? `<div style="margin-top:10px;font-size:13px" data-reguli-sterse><strong>Reguli șterse</strong> (nu mai fac note):
@@ -712,6 +725,16 @@ function register(router) {
     const b = ctx.body || {};
     const r = await NC.schimbaRegula(String(b.cheie || ""), b.cont_debit, b.cont_credit, ctx.user);
     redirect(ctx.res, `${BAZA}?reguli=1&${r.ok ? "ok=" + encodeURIComponent("Regula a fost salvată; notele propuse o urmează de acum.") : "eroare=" + encodeURIComponent(r.eroare)}`);
+  });
+
+  // Conturile facturilor (Vali, 17.12.2026; lib/note-contabile.js, CONTURI_FACTURI).
+  router.post(BAZA + "/conturi-facturi", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    const r = await NC.schimbaContFactura(String(b.cheie || ""), b.cont, ctx.user);
+    if (r.ok) await NC.genereaza().catch((e) => console.error("[note-contabile] generarea după contul facturilor:", e.message));
+    redirect(ctx.res, `${BAZA}?reguli=1&${r.ok ? "ok=" + encodeURIComponent("Contul a fost salvat; notele propuse ale facturilor îl urmează de acum.") : "eroare=" + encodeURIComponent(r.eroare)}#conturi-facturi`);
   });
 
   // Reguli adăugate, șterse și puse înapoi (Vali, 14.12.2026). După fiecare, notele propuse se refac pe loc.

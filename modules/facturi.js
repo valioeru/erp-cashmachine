@@ -60,6 +60,7 @@ async function recomputeStatus(facturaId) {
   await db.prepare("UPDATE facturi SET status = ? WHERE id = ?").run(status, facturaId);
 }
 
+const FS = require("../lib/factura-fara-stoc");
 function lineRowsScript() {
   return `<script>
     function facturiAddRow() {
@@ -591,6 +592,7 @@ function register(router) {
       </label>
       <label class="field"><span>Data scadenței</span><input type="date" name="data_scadenta"></label>
       <label class="field"><span>Observații</span><textarea name="observatii" rows="2"></textarea></label>
+      ${FS.campuri(ctx.user, ctx.query || {})}
 
       ${ctx.query && ctx.query.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : ""}
       <div data-valuta-factura style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
@@ -607,7 +609,7 @@ function register(router) {
             <td><input type="text" name="denumire[]"></td>
             <td><input type="number" step="0.01" name="cantitate[]"></td>
             <td><input type="number" step="0.01" name="pret_unitar[]"></td>
-            <td><input type="number" step="0.01" name="cota_tva[]" value="19"></td>
+            <td><input type="number" step="0.01" name="cota_tva[]" value="21"></td>
             <td><button type="button" class="link-btn danger" onclick="facturiRemoveRow(this)">Șterge</button></td>
           </tr>
         </tbody>
@@ -639,10 +641,16 @@ function register(router) {
     // Marfa de depozit nu se facturează fără comandă (Vali, 04.12.2026;
     // lib/iesit-comanda.js): ieșirea din CT-Park se scrie pe comandă, iar
     // factura de aici se emitea direct, fără ca stocul să scadă.
-    {
+    // …în afară de factura FĂRĂ descărcare de stoc (Vali, 17.12.2026; lib/factura-fara-stoc.js):
+    // discount, diferență de preț sau altă factură care nu mișcă marfa. O bifează financiarul, cu motiv.
+    const faraStoc = FS.citeste(ctx.body, ctx.user);
+    if (faraStoc.eroare) return redirect(ctx.res, `/facturi/nou?fara_stoc=1&eroare=${encodeURIComponent(faraStoc.eroare)}`);
+    if (!faraStoc.da) {
       const IC = require("../lib/iesit-comanda");
       const deStoc = await IC.deStocFaraComanda(denumiri.map((d, i) => ({ produs_id: produsIds[i], denumire: d, cantitate: cantitati[i] }))).catch(() => []);
-      if (deStoc.length) return redirect(ctx.res, `/facturi/nou?eroare=${encodeURIComponent(IC.refuzFaraComanda(deStoc))}`);
+      if (deStoc.length) return redirect(ctx.res, `/facturi/nou?eroare=${encodeURIComponent(IC.refuzFaraComanda(deStoc) + (FS.poate(ctx.user) ? " Dacă e o factură de discount sau una care nu mișcă marfa, bifează „Factură fără descărcare de stoc”." : ""))}`);
+    } else if (!denumiri.some((d, i) => Number(cantitati[i] || 0) !== 0)) {
+      return redirect(ctx.res, `/facturi/nou?fara_stoc=1&eroare=${encodeURIComponent("Factura n-are nicio linie cu cantitate.")}`);
     }
 
     const maxNumar = (await db.prepare("SELECT COALESCE(MAX(numar),0) AS m FROM (SELECT * FROM facturi WHERE activ = 1) facturi WHERE directie = 'vanzare'").get()).m;
@@ -656,6 +664,7 @@ function register(router) {
       .prepare("INSERT INTO facturi (numar, partener_id, directie, data_scadenta, observatii, status) VALUES (?, ?, 'vanzare', ?, ?, 'emisa') RETURNING id")
       .run(maxNumar + 1, partener_id, scadentaVanzare || "", cuNotaDeCurs(observatii, valuta));
     const facturaId = info.lastInsertRowid;
+    if (faraStoc.da) await FS.scrie(facturaId, faraStoc, ctx.user);
     // Firma aleasă în formular (Vali, 19.11.2026). Warehouse All: firma ei și
     // numărul următor din seria ei, în locul celui de mai sus.
     if (AVZ.firmaEmitenta(ctx.body.firma).cheie === "wa") {
@@ -672,7 +681,8 @@ function register(router) {
     const produsCache = {};
     for (let i = 0; i < denumiri.length; i++) {
       const cant = Number(cantitati[i] || 0);
-      if (cant <= 0) continue;
+      // Pe factura fără descărcare de stoc cantitatea poate fi și cu minus (discount, diferență de preț).
+      if (faraStoc.da ? !cant : cant <= 0) continue;
       const pid = produsIds[i] || null;
       let numeLinie = denumiri[i];
       if (!numeLinie && pid) {
@@ -1132,6 +1142,9 @@ function register(router) {
           // trecută în lei, o îndreptare făcută după emitere — se scriau, dar nu
           // se vedeau nicăieri.
           paletiPeFactura ? `<div data-paleti-factura style="margin-top:10px;font-size:13px"><span style="color:var(--text-muted);font-size:12px">Paleți</span><br>${esc(paletiPeFactura)}</div>` : ""
+        }
+        ${
+          FS.banda(factura)
         }
         ${
           String(factura.observatii || "").trim()
@@ -1702,6 +1715,8 @@ function register(router) {
     const comenzileEi = await require("../lib/facturare-comenzi").comenzileFacturii(factura);
     if (String(factura.din_raport_consum || "").trim()) {
       // Factura unei perioade de consum (lib/facturare-perioada.js): se facturează raportul confirmat de client.
+    } else if (FS.este(factura)) {
+      // Factura fără descărcare de stoc (lib/factura-fara-stoc.js): nu cere ieșire din depozit și nu mișcă stocul.
     } else if (comenzileEi.length) {
       const IC = require("../lib/iesit-comanda");
       for (const cid of comenzileEi) {
@@ -1770,7 +1785,7 @@ function register(router) {
       const dep = await db.prepare("SELECT id FROM depozite ORDER BY id LIMIT 1").get();
       if (dep) {
         for (const l of linii) {
-          if (!l.produs_id) continue;
+          if (!l.produs_id || FS.este(factura)) continue;
           await db
             .prepare("INSERT INTO miscari_stoc (produs_id, depozit_id, tip, cantitate, pret_unitar, document_ref, data) VALUES (?, ?, 'iesire', ?, ?, ?, ?)")
             .run(l.produs_id, dep.id, l.cantitate, l.pret_unitar, `Factura ${factura.serie || ""} ${numar}`.trim(), new Date().toISOString().slice(0, 10));

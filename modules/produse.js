@@ -793,6 +793,31 @@ function register(router) {
     // Genericul e acum rândul din rețetă, pe categorie (Vali, 17.12.2026). Caseta de mai jos
     // rămâne doar pentru produsele generice făcute înainte, ca să poată fi desfăcute.
     const categoriiGen = await MG.categorii();
+    // Categoriile materiilor prime, aduse și pe fișa produsului (Vali, 17.12.2026: „categoriile de
+    // materii prime să le aducă și aici"; lib/categorii-materii.js): în ce categorie e produsul ăsta
+    // ca materie primă, cu schimbare pe loc, și toate categoriile făcute, cu câte materii au.
+    const categoriiDefinite = await require("../lib/categorii-materii").definite().catch(() => []);
+    const cateInCategorie = new Map(categoriiGen.map((k) => [String(k.categorie).trim().toLowerCase(), k.n]));
+    const categoriaMea = String(produs.categorie_materie || "").trim();
+    const casetaCategorieMaterie = `
+      <h2 id="categorie-materie">Categoria de materie primă</h2>
+      ${qg.catm_ok ? `<div class="flash" role="status" data-catm-ok>${esc(String(qg.catm_ok))}</div>` : ""}
+      ${qg.catm_eroare ? `<div class="flash flash-rosu" role="alert" data-catm-eroare style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(qg.catm_eroare))}</div>` : ""}
+      <p style="color:var(--text-muted);font-size:13px">Dacă produsul ăsta e o materie primă care se poate înlocui cu altele în producție (aceeași granulă de la alt producător), pune-l în categoria lor.
+        În rețete se alege apoi categoria, iar materia se alege la comanda de producție. Categoria din nomenclator (cea cu adaosul) e altceva și nu se schimbă de aici.</p>
+      <div data-categorie-materie="${esc(categoriaMea)}" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:6px 0 10px">
+        <span>${categoriaMea ? `Acum: <strong>${esc(categoriaMea)}</strong>` : "Acum: <strong>în nicio categorie</strong>"}</span>
+        ${
+          categoriiDefinite.length
+            ? `<form method="post" action="/produse/${produs.id}/categorie-materie" class="inline-form" style="display:flex;gap:6px;align-items:center;margin:0">
+                 <select name="categorie" required><option value="">— alege categoria —</option>${categoriiDefinite.map((c) => `<option value="${esc(c.nume)}"${c.nume.toLowerCase() === categoriaMea.toLowerCase() ? " selected" : ""}>${esc(c.nume)} (${cateInCategorie.get(c.nume.trim().toLowerCase()) || 0})</option>`).join("")}</select>
+                 <button class="btn small" type="submit">${categoriaMea ? "Mută în categoria asta" : "Pune în categorie"}</button>
+               </form>`
+            : `<span style="color:var(--text-muted);font-size:13px">Încă nu e făcută nicio categorie.</span>`
+        }
+        ${categoriaMea ? `<form method="post" action="/produse/${produs.id}/categorie-materie" class="inline-form" style="margin:0"><input type="hidden" name="scoate" value="1"><button class="btn small secondary" type="submit">Scoate din categorie</button></form>` : ""}
+        <a class="btn small secondary" href="/productie/retete/categorii-materii">${categoriiDefinite.length ? "Toate categoriile" : "Fă prima categorie"}</a>
+      </div>`;
     const categoriiRetetei = await MG.categoriileRetetei(produs.id);
     const mesajeCategorie = `${qg.categorie_ok ? `<div class="flash" role="status" data-categorie-ok>${esc(String(qg.categorie_ok))}</div>` : ""}${qg.categorie_eroare ? `<div class="flash flash-rosu" role="alert" data-categorie-eroare style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(qg.categorie_eroare))}</div>` : ""}`;
     const casetaGeneric = !(eGeneric || genericul) ? "" : `
@@ -877,6 +902,8 @@ function register(router) {
           esc(String(p.data_intrare || "").slice(0, 10)),
         ])
       )}
+
+      ${casetaCategorieMaterie}
 
       <h2>Rețetă de fabricație (componente)</h2>
       <p style="color:var(--text-muted);font-size:13px">Din ce alte produse (materii prime / semifabricate) e format acest produs, și în ce cantitate.</p>
@@ -1039,6 +1066,18 @@ function register(router) {
     // Nu ștergem rândul: comenzile vechi trimit la el. Îl scoatem din uz.
     await db.prepare("UPDATE produse_caracteristici SET activ = 0 WHERE id = ? AND produs_id = ?").run(ctx.params.cid, ctx.params.id);
     redirect(ctx.res, `/produse/${ctx.params.id}`);
+  });
+
+  // Categoria de materie primă, de pe fișa produsului (Vali, 17.12.2026; lib/categorii-materii.js).
+  router.post("/produse/:id/categorie-materie", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const CM = require("../lib/categorii-materii");
+    const b = ctx.body || {};
+    const r = String(b.scoate || "") === "1" ? await CM.scoateMaterie(id, ctx.user) : await CM.pune([id], b.categorie, ctx.user);
+    if (r.ok) await require("../lib/cost").recalculeazaRetete().catch(() => null);
+    const mesaj = r.ok ? (String(b.scoate || "") === "1" ? `Scos din categoria „${r.categorie}”.` : `Pus în categoria „${r.nume}”.`) : r.eroare;
+    redirect(ctx.res, `/produse/${id}?${r.ok ? "catm_ok" : "catm_eroare"}=${encodeURIComponent(mesaj)}#categorie-materie`);
   });
 
   router.post("/produse/:id/reteta", async (ctx) => {
