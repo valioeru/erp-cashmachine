@@ -199,7 +199,7 @@ const linia = (s, pid) => s.linii.find((l) => Number(l.produs_id) === pid);
   const LID = Object.fromEntries(q(`SELECT id, produs_id FROM comenzi_linii WHERE comanda_id = ${K1}`).map((x) => [Number(x.produs_id), Number(x.id)]));
   egal("câmpurile vin gata completate cu ce a plecat: 200.000, 5.184, 0, 5.256, 1, 200", [P.pungaNou, P.folieNou, P.bule, P.banda, P.transport, P.hartie].map((p) => camp(LID[p])), ["200000", "5184", "0", "5256", "1", "200"]);
   bine("se vede „a ieșit ca” și avertismentul la marfa fără aviz", r.corp.includes("data-iesit-ca") && r.corp.includes("IA Punga Mare") && r.corp.includes("data-fara-aviz"), r.cod);
-  r = await cer("post", `/comenzi/${K1}/facturare`, ADMIN, { body: {} });
+  r = await cer("post", `/comenzi/${K1}/facturare`, ADMIN, { body: { paleti_mod: "fara" } });
   const fid = Number(unul(`SELECT factura_id FROM facturi_comenzi WHERE comanda_id = ${K1} ORDER BY factura_id DESC LIMIT 1`));
   egal("factura făcută fără să schimbi nimic are cantitățile de pe avize; folia cu bule nu e pe ea", q(`SELECT produs_id, cantitate FROM facturi_linii WHERE factura_id = ${fid} ORDER BY produs_id`).map((x) => [Number(x.produs_id), Number(x.cantitate)]), [[P.pungaNou, 200000], [P.folieNou, 5184], [P.banda, 5256], [P.transport, 1], [P.hartie, 200]]);
   q(`DELETE FROM facturi_linii WHERE factura_id = ${fid}`); q(`DELETE FROM facturi_comenzi WHERE factura_id = ${fid}`); q(`DELETE FROM anunturi_utilizator WHERE legatura LIKE '/facturi/${fid}%'`); q(`DELETE FROM facturi WHERE id = ${fid}`);

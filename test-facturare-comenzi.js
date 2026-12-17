@@ -215,11 +215,11 @@ function aviz(nr, k, linii, { anulat, sursa } = {}) {
   egal("…și doar deschizând pagina nu s-a făcut nicio factură", facturiP().length, 0);
   r = await cer("get", `/comenzi/${K3}/facturare`, AGENT);
   bine("comanda fără marfă ieșită: refuzată, cu ce e de scos", r.cod === 200 && r.corp.includes("data-refuz-iesire") && r.corp.includes("Nu se poate factura până nu iese marfa din depozit"), r.cod);
-  r = await cer("post", `/comenzi/${K1}/facturare`, AGENT, { body: { ["q_" + linieK(K1, FOLIE).id]: "0" } });
+  r = await cer("post", `/comenzi/${K1}/facturare`, AGENT, { body: { paleti_mod: "fara", ["q_" + linieK(K1, FOLIE).id]: "0" } });
   bine("toate cantitățile 0: nicio factură, cu mesaj", /\/facturare\?eroare=/.test(unde(r)) && facturiP().length === 0, unde(r));
 
   console.log("\n── O factură din două comenzi ───────────────────────────────");
-  r = await cer("post", `/comenzi/${K1}/facturare`, AGENT, { body: { ["q_" + linieK(K1, FOLIE).id]: "40", ["c_" + K2]: "1", ["q_" + linieK(K2, FOLIE).id]: "50" } });
+  r = await cer("post", `/comenzi/${K1}/facturare`, AGENT, { body: { paleti_mod: "fara", ["q_" + linieK(K1, FOLIE).id]: "40", ["c_" + K2]: "1", ["q_" + linieK(K2, FOLIE).id]: "50" } });
   let f = facturiP();
   egal("o singură factură ciornă, pornită din FCT-1", [f.length, f[0] && f[0].status, f[0] && Number(f[0].comanda_id), unde(r).split("?")[0] === `/facturi/${f[0] && f[0].id}`], [1, "ciorna", K1, true]);
   egal("…cu 40 de folie din FCT-1 (parțial, din 60 ieșite) și 50 din FCT-2 (total)", liniiF(f[0].id), [[FOLIE, 40, 2], [FOLIE, 50, 2]]);
@@ -237,7 +237,7 @@ function aviz(nr, k, linii, { anulat, sursa } = {}) {
   r = await cer("get", `/comenzi/${K1}`, AGENT);
   bine("pagina comenzii oferă „Facturează ce a mai ieșit”, lângă factura făcută", r.corp.includes(`href="/comenzi/${K1}/facturare" data-spre-facturare>Facturează ce a mai ieșit`) && r.corp.includes(`href="/facturi/${f[0].id}"`), "");
   const ies = iese(K1, FOLIE, 40);
-  r = await cer("post", `/comenzi/${K1}/facturare`, AGENT, { body: {} });
+  r = await cer("post", `/comenzi/${K1}/facturare`, AGENT, { body: { paleti_mod: "fara" } });
   f = facturiP();
   egal("fără nimic scris = tot ce se poate: 60 (20 + 40 ieșite acum); comanda rămâne deschisă pentru bandă", [f.length, liniiF(f[1].id), Number(linieK(K1, FOLIE).cantitate_livrata), comanda(K1).factura_id], [2, [[FOLIE, 60, 2]], 100, null]);
   q(`DELETE FROM ct_iesiri_linii WHERE iesire_id = ${ies}`); q(`DELETE FROM ct_iesiri WHERE id = ${ies}`);
@@ -251,10 +251,10 @@ function aviz(nr, k, linii, { anulat, sursa } = {}) {
   iese(K3, FOLIE, 20);
   const l3 = () => Number(linieK(K3, FOLIE).cantitate_livrata);
   const fK3 = () => q(`SELECT f.id, f.status FROM facturi f WHERE f.partener_id = ${P} AND f.activ = 1 AND EXISTS (SELECT 1 FROM facturi_linii l WHERE l.factura_id = f.id AND l.comanda_linie_id = ${linieK(K3, FOLIE).id}) ORDER BY f.id`);
-  r = await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: {} });
+  r = await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { paleti_mod: "fara" } });
   let F3 = fK3()[0];
   bine("fără cantitate scrisă iese factura pe tot, iar pagina o spune: „TOT din comanda FCT-3”", F3 && F3.status === "ciorna" && /TOT%20din%20comanda%20FCT-3/.test(unde(r)) && l3() === 20 && Number(comanda(K3).factura_id) === Number(F3.id) && comanda(K3).status === "facturata", unde(r).slice(0, 200));
-  r = await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { ["q_" + linieK(K3, FOLIE).id]: "5" } });
+  r = await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { paleti_mod: "fara", ["q_" + linieK(K3, FOLIE).id]: "5" } });
   bine("formularul trimis a doua oară, cu 5: factura rămâne cea veche, dar ERP-ul spune că NU a aplicat cantitățile și arată „Refă ciorna”", unde(r).startsWith(`/facturi/${F3.id}?mesaj=`) && /NU%20AU%20FOST%20APLICATE/.test(unde(r)) && /Ref%C4%83%20ciorna/.test(unde(r)) && JSON.stringify(liniiF(F3.id)) === JSON.stringify([[FOLIE, 20, 2]]), unde(r).slice(0, 260));
   r = await cer("get", `/facturi/${F3.id}`, AGENT, { query: { mesaj: "x" } });
   bine("pe ciornă e butonul „Refă ciorna”, iar mesajul se vede", r.cod === 200 && r.corp.includes("data-reface-ciorna") && r.corp.includes("data-mesaj-factura"), r.cod);
@@ -262,12 +262,12 @@ function aviz(nr, k, linii, { anulat, sursa } = {}) {
   bine("un alt agent nu poate reface ciorna altuia", /mesaj=/.test(unde(r)) && fK3().length === 1, unde(r).slice(0, 120));
   r = await cer("post", `/facturi/${F3.id}/reface`, AGENT);
   egal("„Refă ciorna”: factura dispare, comanda redevine facturabilă (nimic facturat, fără legătură, pe starea dinainte) și se ajunge iar la întrebare", [unde(r), fK3().length, l3(), comanda(K3).factura_id, comanda(K3).status], [`/comenzi/${K3}/facturare`, 0, 0, null, "in_stoc_depozit"]);
-  r = await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { ["q_" + linieK(K3, FOLIE).id]: "5" } });
+  r = await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { paleti_mod: "fara", ["q_" + linieK(K3, FOLIE).id]: "5" } });
   F3 = fK3()[0];
   bine("acum, cu 5 scris: factură parțială de 5, cu „PARȚIAL … rămân 15” în mesaj", F3 && JSON.stringify(liniiF(F3.id)) === JSON.stringify([[FOLIE, 5, 2]]) && /PAR%C8%9AIAL%20din%20comanda%20FCT-3/.test(unde(r)) && /r%C4%83m%C3%A2n%2015/.test(unde(r)) && l3() === 5 && comanda(K3).decizie_agent === "facturat_partial", unde(r).slice(0, 260));
   r = await cer("post", `/facturi/${F3.id}/sterge`, FIN);
   egal("ciorna ștearsă își redeschide comanda: nimic facturat, fără „facturat parțial”", [fK3().length, l3(), comanda(K3).decizie_agent, comanda(K3).factura_id], [0, 0, null, null]);
-  await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: {} });
+  await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { paleti_mod: "fara" } });
   F3 = fK3()[0];
   await cer("post", `/facturi/${F3.id}/valideaza`, FIN);
   r = await cer("post", `/facturi/${F3.id}/reface`, FIN);
@@ -275,7 +275,7 @@ function aviz(nr, k, linii, { anulat, sursa } = {}) {
   await cer("post", `/facturi/${F3.id}/anuleaza`, FIN);
   egal("factura anulată nu mai ține comanda facturată: comanda redevine facturabilă", [q(`SELECT status FROM facturi WHERE id = ${F3.id}`)[0].status, l3(), comanda(K3).factura_id, comanda(K3).status, (await IC.stare(K3)).cevaFacturabil], ["anulata", 0, null, "in_stoc_depozit", true]);
   egal("…dar factura anulată își păstrează comanda în istoric", Number(q(`SELECT comanda_id FROM facturi WHERE id = ${F3.id}`)[0].comanda_id), K3);
-  await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { ["q_" + linieK(K3, FOLIE).id]: "7" } });
+  await cer("post", `/comenzi/${K3}/facturare`, AGENT, { body: { paleti_mod: "fara", ["q_" + linieK(K3, FOLIE).id]: "7" } });
   await cer("post", `/facturi/${F3.id}/sterge`, FIN);
   egal("ștergerea facturii anulate nu mai scade nimic din ce s-a facturat după ea", l3(), 7);
   await cer("post", `/facturi/${fK3()[0].id}/sterge`, FIN);
