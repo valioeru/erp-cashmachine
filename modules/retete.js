@@ -255,9 +255,10 @@ function register(router) {
     const arata = (m) => !cauta || (m.denumire + " " + m.cod + " " + m.categorie + " " + m.propusa).toLowerCase().includes(cauta);
     const deValidat = toate.filter((m) => !m.validata && arata(m));
     const validate = toate.filter((m) => m.validata && arata(m));
-    const rez = CM.rezumat(toate);
+    const definite = await CM.definite();
+    const rez = CM.rezumat(toate, definite);
     const cant = (v, um) => (v > 0 ? `${Number(v).toLocaleString("ro-RO", { maximumFractionDigits: 2 })} ${esc(um || "")}` : '<span style="color:var(--text-muted)">—</span>');
-    const optiuni = [...new Set(toate.flatMap((m) => [m.validata ? m.categorie : "", m.propusa]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ro"));
+    const optiuni = [...new Set(definite.map((d) => d.nume).concat(toate.flatMap((m) => [m.validata ? m.categorie : "", m.propusa])).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ro"));
     const cuPropunere = deValidat.filter((m) => m.propusa).length;
     const body = `
       <div class="toolbar"><a class="btn secondary" href="/productie/retete">← Toate rețetele</a></div>
@@ -278,6 +279,15 @@ function register(router) {
         ${cauta ? `<a class="btn secondary small" href="/productie/retete/categorii-materii">Arată tot</a>` : ""}
       </form>
       <datalist id="categorii-materii-lista">${optiuni.map((o) => `<option value="${esc(o)}">`).join("")}</datalist>
+
+      <div class="detail-box" id="categorie-noua" data-categorie-noua style="max-width:760px;margin:14px 0">
+        <h2 style="margin-top:0">Categorie nouă</h2>
+        <p style="font-size:13px;color:var(--text-muted);margin:0 0 6px">Definește o categorie înainte să pui produse în ea (de exemplu „Granulă LDPE MFI 0,8”). Apare apoi în lista din care alegi la fiecare materie, mai jos. Poți și să scrii direct un nume nou în căsuța unei materii — se face singură la validare.</p>
+        <form method="post" action="/productie/retete/categorii-materii/categorie" class="filtre">
+          <input name="nume" maxlength="80" required placeholder="Numele categoriei" style="min-width:300px">
+          <button class="btn" type="submit">Adaugă categoria</button>
+        </form>
+      </div>
 
       <h2 id="de-validat">De validat (${deValidat.length})</h2>
       ${deValidat.length
@@ -302,18 +312,19 @@ function register(router) {
           </form>`
         : `<p style="color:var(--text-muted)">${cauta ? "Nimic de validat care să semene cu ce ai căutat." : "Toate materiile prime au categoria validată."}</p>`}
 
-      <h2 id="categorii">Categoriile validate (${rez.length})</h2>
+      <h2 id="categorii">Categoriile (${rez.length})</h2>
       ${rez.length
         ? table(
-            ["Categorie", "Produse", "Pe stoc", "Se poate pune în rețetă"],
+            ["Categorie", "Produse", "Pe stoc", "Se poate pune în rețetă", ""],
             rez.map((g) => [
               `<a href="/productie/retete/categorii-materii?q=${encodeURIComponent(g.categorie)}#validate"><strong>${esc(g.categorie)}</strong></a>`,
               String(g.n),
               cant(g.stoc, g.um),
-              g.bun ? '<span class="badge verde">da</span>' : `<span class="badge rosu">nu</span> <span style="font-size:12px;color:var(--text-muted)">${esc(g.motiv)}</span>`,
+              g.bun ? '<span class="badge verde">da</span>' : g.goala ? `<span style="font-size:12px;color:var(--text-muted)">${esc(g.motiv)}</span>` : `<span class="badge rosu">nu</span> <span style="font-size:12px;color:var(--text-muted)">${esc(g.motiv)}</span>`,
+              g.definita && g.goala ? `<form method="post" action="/productie/retete/categorii-materii/categorie/scoate" class="inline-form"><input type="hidden" name="nume" value="${esc(g.categorie)}"><button type="submit" class="link-btn danger" data-scoate-categorie>Scoate</button></form>` : "",
             ])
           )
-        : '<p style="color:var(--text-muted)">Încă nicio categorie validată.</p>'}
+        : '<p style="color:var(--text-muted)">Încă nicio categorie.</p>'}
 
       <h2 id="validate">Materiile validate (${validate.length})</h2>
       ${validate.length
@@ -342,6 +353,16 @@ function register(router) {
     // Categoriile schimbate pot atinge rețetele puse pe categorie: costul se recalculează.
     await cost.recalculeazaRetete().catch(() => null);
     redirect(ctx.res, `${inapoi}?ok=${encodeURIComponent(`${r.scrise} ${r.scrise === 1 ? "materie validată" : "materii validate"} (${r.schimbate} cu categoria schimbată pe produs).${goale ? ` ${goale} bifate fără categorie scrisă au rămas de validat.` : ""}`)}`);
+  });
+  router.post("/productie/retete/categorii-materii/categorie", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const r = await require("../lib/categorii-materii").adauga((ctx.body || {}).nume, ctx.user);
+    redirect(ctx.res, "/productie/retete/categorii-materii?" + (r.ok ? "ok=" + encodeURIComponent(`Categoria „${r.nume}” e făcută. O găsești în lista din căsuța fiecărei materii.`) : "eroare=" + encodeURIComponent(r.eroare)) + "#categorii");
+  });
+  router.post("/productie/retete/categorii-materii/categorie/scoate", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const r = await require("../lib/categorii-materii").scoate((ctx.body || {}).nume);
+    redirect(ctx.res, "/productie/retete/categorii-materii?" + (r.ok ? "ok=" + encodeURIComponent(`Categoria „${r.nume}” a fost scoasă din listă.`) : "eroare=" + encodeURIComponent(r.eroare)) + "#categorii");
   });
   router.post("/productie/retete/categorii-materii/:pid/redeschide", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
