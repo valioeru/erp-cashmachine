@@ -3549,7 +3549,7 @@ function register(router) {
     return send(ctx.res, 200, layout({
       user: ctx.user, title: "Facturează comanda", active: "/comenzi",
       body: (ctx.query.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : "") +
-        require("../lib/facturare-comenzi").html({ esc, principala: comanda, grupuri, bani: (v, c) => pretIn(v, String(c.moneda || "RON").toUpperCase()) }),
+        require("../lib/facturare-comenzi").html({ esc, principala: comanda, grupuri, bani: (v, c) => pretIn(v, String(c.moneda || "RON").toUpperCase()), paleti: { tip: await require("../lib/paleti-factura").tipuri(), ales: ctx.query } }),
     }));
   });
   router.post("/comenzi/:id/facturare", async (ctx) => {
@@ -3565,9 +3565,17 @@ function register(router) {
     if (!grupuri || !(grupuri[0].stare.cevaFacturabil || grupuri[0].stare.cevaPosibil)) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
     const alese = FCm.alege(grupuri, ctx.body || {});
     if (!alese.length) return redirect(ctx.res, `/comenzi/${comanda.id}/facturare?eroare=${encodeURIComponent("N-am făcut nicio factură: toate cantitățile sunt 0.")}`);
+    // Paleții: îi recuperăm, îi facturăm (și de care) sau fără (Vali, 17.12.2026; lib/paleti-factura.js).
+    const PFa = require("../lib/paleti-factura");
+    const paleti = PFa.citeste(ctx.body || {});
+    const eroarePaleti = PFa.eroare(paleti, paleti.mod === "facturam" ? await PFa.tipuri() : []);
+    if (eroarePaleti) {
+      const pastrate = Object.entries(ctx.body || {}).filter(([k, v]) => /^paleti_/.test(k) && String(v || "").trim()).map(([k, v]) => `&${k}=${encodeURIComponent(String(v).slice(0, 40))}`).join("");
+      return redirect(ctx.res, `/comenzi/${comanda.id}/facturare?eroare=${encodeURIComponent(eroarePaleti)}${pastrate}`);
+    }
     const azi = new Date().toISOString().slice(0, 10);
     const termen = TP.efectiv(comanda, { termen_plata_zile: await TP.alPartenerului(db, comanda.partener_id) });
-    const r = await FCm.emite({ principala: comanda, alese, user: ctx.user, inLei: facturaInLei, scadenta: TP.scadenta(azi, termen) || null });
+    const r = await FCm.emite({ principala: comanda, alese, user: ctx.user, inLei: facturaInLei, scadenta: TP.scadenta(azi, termen) || null, paleti });
     if (!r.ok) return paginaFaraCurs(ctx, r.faraCurs, r.moneda);
     await require("../lib/anunturi").facturaDeValidat({ facturaId: r.facturaId, user: ctx.user });
     redirect(ctx.res, `/facturi/${r.facturaId}?mesaj=${encodeURIComponent("Factură ciornă făcută — " + r.rezumat + ". Verifică înainte de validare cantitățile de mai jos; dacă nu sunt cele dorite, apasă „Refă ciorna”.")}`);

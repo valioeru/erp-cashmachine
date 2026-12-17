@@ -959,6 +959,7 @@ function register(router) {
 
     const linii = await db.prepare("SELECT * FROM facturi_linii WHERE factura_id = ?").all(factura.id);
     const { subtotal, tva, total } = calcTotals(linii);
+    const paletiPeFactura = factura.paleti_mod ? require("../lib/paleti-factura").text(factura, await require("../lib/paleti-factura").peFactura(factura.id)) : "";
     const plati = await db.prepare("SELECT * FROM (SELECT * FROM plati WHERE activ = 1) plati WHERE factura_id = ? ORDER BY id DESC").all(factura.id);
     const platit = plati.reduce((s, p) => s + p.suma, 0);
     // Ultima stare adusă singură din SmartBill (facturi_stare_istoric).
@@ -1130,6 +1131,9 @@ function register(router) {
           // Mențiunile de pe factură — cursul la care o comandă în valută a fost
           // trecută în lei, o îndreptare făcută după emitere — se scriau, dar nu
           // se vedeau nicăieri.
+          paletiPeFactura ? `<div data-paleti-factura style="margin-top:10px;font-size:13px"><span style="color:var(--text-muted);font-size:12px">Paleți</span><br>${esc(paletiPeFactura)}</div>` : ""
+        }
+        ${
           String(factura.observatii || "").trim()
             ? `<div data-observatii style="margin-top:10px;font-size:13px"><span style="color:var(--text-muted);font-size:12px">Observații</span><br>${esc(String(factura.observatii).trim())}</div>`
             : ""
@@ -1776,6 +1780,14 @@ function register(router) {
       }
     } catch (e) {
       avertismentStoc = "Stocul nu s-a putut actualiza: " + e.message;
+    }
+
+    // Paleții de lemn facturați ies și din CT-Park, FIFO (Vali, 17.12.2026; lib/paleti-factura.js).
+    try {
+      const sp = await require("../lib/paleti-factura").scadeDinStoc(Object.assign({}, factura, { numar }), ctx.user);
+      if (sp.mesaj) avertismentStoc = [avertismentStoc, sp.mesaj].filter(Boolean).join(" ");
+    } catch (e) {
+      console.error("[facturi] paleții facturați:", e.message);
     }
 
     // Marchează comanda ca facturată. Doar înainte pe drum: o comandă deja
