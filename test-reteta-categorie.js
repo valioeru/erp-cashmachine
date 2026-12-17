@@ -194,6 +194,23 @@ const randuri = (p) => q(`SELECT componenta_id, cantitate, categorie FROM retete
   pal("RCT-S2", A2, 200, "2026-10-01", 5, F2);
   const st = await FC.stoculMateriei(A1);
   egal("stocul materiei: al întregii categorii", [st.cantitate, st.generica], [500, true]);
+  // Costul din rețetă: lotul care urmează pe FIFO din toată categoria (Vali, 17.12.2026).
+  const COST = require(path.join(RAD, "lib", "cost.js"));
+  const colP = (id, c) => unul(`SELECT ${c} FROM produse WHERE id = ${id}`);
+  await COST.recalculeazaRetete();
+  egal("prețul de intrare al fiecărui produs e FIFO pe paleții lui", [Number(colP(A1, "pret_intrare")), Number(colP(A2, "pret_intrare"))], [6, 5]);
+  egal("costul rețetei pe categorie: 0,025 kg × 5 lei (paletul Sabic, cel mai vechi din categorie), nu × 6 al produsului scris pe rând", Math.round(Number(colP(FIN, "cost_reteta")) * 1e6) / 1e6, 0.125);
+  const det = await COST.detaliuReteta(FIN);
+  bine("pagina rețetei spune de unde e prețul: categoria, FIFO, paletul", det.linii.length === 1 && det.linii[0].cost_unitar === 5 && /FIFO: paletul RCT-S2/.test(det.linii[0].temei), JSON.stringify(det.linii));
+  const la1 = colP(FIN, "cost_reteta_la");
+  q(`UPDATE produse SET cost_reteta_la = '2000-01-01 00:00:00' WHERE id = ${FIN}`);
+  let rr = await COST.recalculeazaRetete();
+  egal("recalcularea care nu schimbă nimic nu rescrie costul (data rămâne)", colP(FIN, "cost_reteta_la"), "2000-01-01 00:00:00");
+  pal("RCT-V0", A1, 50, "2026-09-01", 9, F1); // intră un palet și mai vechi, la alt preț
+  rr = await COST.recalculeazaRetete();
+  egal("marfă nouă în depozit: costul rețetei se mișcă la recalculare (0,025 × 9) și data se schimbă", [Math.round(Number(colP(FIN, "cost_reteta")) * 1e6) / 1e6, colP(FIN, "cost_reteta_la") !== "2000-01-01 00:00:00", rr.schimbate >= 1], [0.225, true, true]);
+  bine("recalcularea se poate cere din afară (server.js o cere după fiecare modificare)", typeof COST.cere === "function" && typeof COST.porneste === "function");
+  q(`DELETE FROM ct_palet_linii WHERE palet_id IN (SELECT id FROM ct_paleti WHERE cod = 'RCT-V0')`); q(`DELETE FROM ct_paleti WHERE cod = 'RCT-V0'`);
   q(`INSERT INTO comenzi_productie (id, numar, tip_produs, cantitate, um, partener_id, produs_id, status, trimisa_productie_la, materie_produs_id, materie_cantitate) VALUES (${CP}, 'RC-CP1', 'Rc sac 80 l', '1000', 'buc', ${CLIENT}, ${FIN}, 'in_productie', '2026-12-16 08:00:00', ${A1}, '350 kg')`);
   let x = (await DP.lista()).comenzi.find((c) => Number(c.cp.id) === CP);
   egal("la „De dat în producție”: cel mai vechi palet întâi, deși e de la alt producător", [x.materii[0].generica, x.materii[0].paleti.map((p) => p.cod), x.materii[0].peStoc], [true, ["RCT-S2", "RCT-E1"], 500]);

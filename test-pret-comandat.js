@@ -148,7 +148,7 @@ function palet(cod, prod, cant, p, iesit) {
   egal("palet plecat, marfă comandată: tot prețul comenzii", pret(PA)[0], 10);
   palet("TSTPC-2", PA, 300, 8, false);
   await COST.recalculeazaIntrari();
-  egal("cu marfă pe stoc: media stocului", pret(PA), [8, "media stocului din depozit (1 palet)"]);
+  egal("cu marfă pe stoc: FIFO, lotul care urmează din depozit", pret(PA), [8, "FIFO: lotul care urmează din depozit — paletul TSTPC-2, intrat 01.03.2098"]);
   ex(`UPDATE ct_paleti SET data_iesire = '2098-03-09' WHERE cod = 'TSTPC-2'`);
   ex(`UPDATE comenzi_furnizor_linii SET cantitate_primita = 1000 WHERE comanda_id = ${CF}`);
   await COST.recalculeazaIntrari();

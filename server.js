@@ -313,6 +313,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   const handled = await router.handle(req, res);
+  // Orice modificare făcută în ERP poate mișca prețul FIFO al unei materii (intrări, ieșiri, recepții, prețuri):
+  // costurile rețetelor se recalculează singure, o dată, la câteva secunde după ultima (lib/cost.js, cere).
+  if (handled && req.method === "POST" && !/^\/(login|logout|api\/ingest)/.test(curat)) require("./lib/cost").cere();
   if (!handled) {
     res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
     res.end("<h1>404</h1><p>Pagina nu a fost găsită. <a href=\"/\">Înapoi la dashboard</a>.</p>");
@@ -373,6 +376,8 @@ async function start() {
       .catch((e) => console.error("[indrumare] aducerea la zi a căzut:", e.message));
   }, 60 * 1000).unref();
   setInterval(parcheazaCodVechi, 6 * 60 * 60 * 1000).unref();
+  // Costurile rețetelor, la zi cu prețurile FIFO din depozit: la pornire și din 15 în 15 minute (lib/cost.js).
+  require("./lib/cost").porneste();
   setInterval(() => {
     require("./modules/curs").seed().catch(() => null);
   }, 6 * 60 * 60 * 1000).unref();

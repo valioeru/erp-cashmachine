@@ -184,7 +184,7 @@ const linia = (id) => { const x = q(`SELECT pret_unitar, pret_sursa FROM ct_pale
   const COST = require(path.join(RAD, "lib", "cost.js"));
   await COST.recalculeazaIntrari();
   const pi = (id) => { const x = q(`SELECT pret_intrare, pret_intrare_sursa FROM produse WHERE id = ${id}`)[0]; return [x.pret_intrare === "" || x.pret_intrare == null ? null : Number(x.pret_intrare), x.pret_intrare_sursa || null]; };
-  egal("marfa cu un palet intrat cu preț scris: prețul ei de intrare e cel de pe palet; paletul cu preț estimat nu intră la socoteală", pi(P(2)), [4.5, "media stocului din depozit (1 palet)"]);
+  egal("marfa cu un palet intrat cu preț scris: prețul ei de intrare e cel de pe palet; paletul cu preț estimat nu intră la socoteală", pi(P(2)), [4.5, "FIFO: lotul care urmează din depozit — paletul PCT-2, intrat 03.01.2031"]);
   egal("produsul care are doar prețuri puse din rețetă sau estimate nu are preț de intrare (rețeta nu se hrănește din ea însăși)", pi(P(1))[0], null);
   // Din 15.12.2026: fără stoc, comandă sau intrare reală, rămâne prețul de achiziție de pe fișă.
   egal("…iar cel cu preț de achiziție pe fișă îl ia pe acela, cu sursa spusă", pi(P(8)), [3.2, "prețul de achiziție de pe fișa produsului (fără stoc, comandă sau intrare)"]);
@@ -193,7 +193,7 @@ const linia = (id) => { const x = q(`SELECT pret_unitar, pret_sursa FROM ct_pale
   egal("paletul venit din recepție, cu prețul recepției, e intrare reală", pi(P(3))[0], 6.1);
   const a2b = palet(P(2), 300, "buc", 6.5, "prețul din recepție PCT-R9");
   await COST.recalculeazaIntrari();
-  egal("două intrări reale pe stoc: media ponderată cu cantitatea (100 × 4,5 + 300 × 6,5) / 400", pi(P(2)), [6, "media stocului din depozit (2 paleți)"]);
+  egal("două intrări reale pe stoc: FIFO — prețul paletului mai vechi (4,5), nu media și nu ultimul intrat (6,5)", pi(P(2)), [4.5, "FIFO: lotul care urmează din depozit — paletul PCT-2, intrat 03.01.2031 (2 paleți pe stoc)"]);
   q(`UPDATE ct_paleti SET data_iesire = '2031-02-01' WHERE produs_id = ${P(2)} AND pret_unitar > 0 AND COALESCE(pret_sursa, '') NOT LIKE 'estimat:%'`);
   await COST.recalculeazaIntrari();
   bine("fără nimic pe stoc: prețul ultimei intrări, cu paletul și data ei", pi(P(2))[0] > 0 && /^ultima intrare în depozit: paletul PCT-/.test(pi(P(2))[1]), JSON.stringify(pi(P(2))));
