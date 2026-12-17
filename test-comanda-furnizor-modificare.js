@@ -364,7 +364,7 @@ const liniiDe = (id) => q("SELECT * FROM comenzi_furnizor_linii WHERE comanda_id
   console.log("\nPoziția cu marfă intrată nu se șterge:");
   await cer("/procurement/comenzi/:id/receptie", {
     metoda: "post", params: { id: String(id1) },
-    body: { "linie_id[]": [String(lin2[0].id), String(lin2[1].id)], "primit[]": ["30", "5"], "paleti_nr[]": ["1", "1"], "paleti_pe[]": ["30", "5"], data_receptie: "2098-03-22" },
+    body: { "linie_id[]": [String(lin2[0].id), String(lin2[1].id)], "primit[]": ["30", "5"], "paleti_nr[]": ["1", "1"], "paleti_pe[]": ["30", "5"], document_furnizor: "FACT TEST 1", data_receptie: "2098-03-22" },
   });
   egal("recepția completă → primită", comanda(id1).status, "primita");
   const hRec = istoric(id1).slice(-5).map((x) => x.ce);

@@ -517,6 +517,56 @@ const ziPlus = (n) => new Date(Date.parse(azi() + "T00:00:00Z") + n * 86400000).
   pag = await cer("get", "/stocuri/ct-park/intrare", DEP, { query: { receptie_linie: String(lP2), cantitate: "25", peste: "1" } });
   bine("sub rest, semnul nu schimbă nimic: 25, cu restul rămas în listă", /name="loc_cantitate\[\]" value="25"/.test(pag.corp) && /Pe raft pui acum <strong>25 buc<\/strong>; restul rămâne/.test(pag.corp) && !/mai mult decât a rămas din rând/.test(pag.corp));
 
+  // ------------------------------------------------------------------------
+  console.log("\n13. Direct în producție, pe o comandă de producție");
+  // Vali, 17.12.2026: „Aici să poți da și direct în producție, sper să nu strice ceva; recepția se va face în
+  // Procurement și acolo să am datele pentru notele contabile neapărat."
+  const rFz = Number(unul(`INSERT INTO receptii (numar, sursa, partener_id, document_extern, data, stare, finalizata_la) VALUES ('TGP-FURN-DP', 'furnizor', ${FURNIZOR}, 'FACT 77', '${azi()}', 'finalizata', '${azi()} 08:00:00') RETURNING id`));
+  const lFz = Number(unul(`INSERT INTO receptii_linii (receptie_id, produs_id, cantitate_asteptata, cantitate_primita, um, stare, conditie, pret_unitar, lot) VALUES (${rFz}, ${P3}, 100, 100, 'buc', 'primita', 'bun', 3.2, 'LOT-DP') RETURNING id`));
+  const lFara = Number(unul(`INSERT INTO receptii_linii (receptie_id, produs_text, cantitate_asteptata, cantitate_primita, um, stare, conditie) VALUES (${rFz}, 'TGP granulă fără preț', 50, 50, 'kg', 'primita', 'bun') RETURNING id`));
+  const paletiL = (lid) => q(`SELECT id, cantitate, iesire_plan, iesire_productie_id, pret_unitar, lot, receptie_id, data_iesire FROM ct_paleti WHERE receptie_linie_id = ${lid} ORDER BY id`);
+  pag = await cer("get", "/stocuri/ct-park/intrare", DEP);
+  const formDP = (() => { const i = pag.corp.indexOf(`action="/stocuri/ct-park/gata/receptie/${lFz}/aloca"`); return i < 0 ? "" : pag.corp.slice(i, pag.corp.indexOf("</form>", i)); })();
+  bine("formularul de alocare are „Direct în producție”, cu comenzile de producție în lucru", formDP.includes('name="q_productie"') && formDP.includes('name="comanda_productie_id"') && formDP.includes(`<option value="${CP_SPLIT}">TGP-CP-3`), formDP.slice(0, 300));
+  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lFz}/aloca`, DEP, { body: { q_productie: "30" } });
+  bine("fără comanda de producție: mesaj, niciun palet", /Alege comanda de producție/.test(parametri(r).gata_eroare || "") && paletiL(lFz).length === 0, unde(r));
+  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lFz}/aloca`, DEP, { body: { q_productie: "30", comanda_productie_id: "999999" } });
+  bine("o comandă de producție care nu e în lucru: mesaj, niciun palet", /nu mai e în lucru/.test(parametri(r).gata_eroare || "") && paletiL(lFz).length === 0, unde(r));
+  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lFz}/aloca`, AGENT, { body: { q_productie: "30", comanda_productie_id: String(CP_SPLIT) } });
+  bine("cine n-are Intrare marfă nu dă nimic în producție", unde(r) === "/stocuri/ct-park" && paletiL(lFz).length === 0);
+  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lFara}/aloca`, DEP, { body: { q_productie: "10", comanda_productie_id: String(CP_SPLIT) } });
+  bine("materia fără preț de intrare nu pleacă în producție: mesaj, niciun palet", /n-are preț de intrare/.test(parametri(r).gata_eroare || "") && paletiL(lFara).length === 0, unde(r));
+  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lFara}/aloca`, DEP, { body: { q_fulfillment: "10" } });
+  bine("…dar spre fulfillment pleacă și fără preț, ca până acum", /\/stocuri\/ct-park\/iesire/.test(unde(r)) && paletiL(lFara).length === 1, unde(r));
+  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lFz}/aloca`, DEP, { body: { q_productie: "30", comanda_productie_id: String(CP_SPLIT) } });
+  let pDP = paletiL(lFz);
+  egal("30 buc direct în producție: un palet fără loc, legat de recepție, cu prețul și lotul ei, pentru comanda aleasă",
+    pDP.map((x) => [Number(x.cantitate), x.iesire_plan, Number(x.iesire_productie_id), Number(x.pret_unitar), x.lot, Number(x.receptie_id), x.data_iesire]), [[30, "productie", CP_SPLIT, 3.2, "LOT-DP", rFz, null]]);
+  egal("…și se deschide ieșirea cu paletul bifat, spre producție, pe comanda aleasă", [unde(r).split("?")[0], parametri(r).palet, parametri(r).destinatie, parametri(r).comanda_productie_id], ["/stocuri/ct-park/iesire", String(pDP[0].id), "productie", String(CP_SPLIT)]);
+  egal("din rând rămân 70 de alocat", (await GP.randReceptie(lFz)).ramas, 70);
+  let preg = (await GP.pregatite()).find((x) => x.id === Number(pDP[0].id));
+  egal("până pleacă, stă la „Pregătite pentru ieșire”, cu comanda de producție", [preg && preg.destinatie, preg && preg.productie_id, preg && preg.productie_numar, preg && /comanda_productie_id=97733/.test(preg.iesire)], ["productie", CP_SPLIT, "TGP-CP-3", true]);
+  pag = await cer("get", "/stocuri/ct-park/intrare", DEP);
+  bine("…cu butonul „Dă în producție” și numărul comenzii", pag.corp.includes("Dă în producție →") && /în producție: (<a [^>]*>)?TGP-CP-3/.test(pag.corp));
+  r = await cer("post", "/stocuri/ct-park/iesire", DEP, { body: { paleti: [String(pDP[0].id)], destinatie: "productie", comanda_productie_id: String(CP_SPLIT) } });
+  const iesDP = q(`SELECT destinatie, comanda_productie_id FROM ct_iesiri WHERE palet_id = ${pDP[0].id}`)[0];
+  egal("ieșirea rămâne scrisă pe comanda de producție", [iesDP && iesDP.destinatie, iesDP && Number(iesDP.comanda_productie_id), paletiL(lFz)[0].data_iesire !== null], ["productie", CP_SPLIT, true]);
+  const costDP = await require(path.join(RAD, "lib", "cost-loturi.js")).productie(CP_SPLIT);
+  egal("costul comenzii de producție ia materia la prețul recepției: 30 × 3,20 = 96 lei, lotul recepției", [costDP.materie, costDP.loturi.map((l) => [l.lot, l.pret, l.cantitate])], [96, [["LOT-DP", 3.2, 30]]]);
+  const valRec = q(`SELECT SUM(COALESCE(p.cantitate_intrare, p.cantitate) * COALESCE(p.pret_unitar, 0)) AS v FROM ct_paleti p WHERE p.receptie_id = ${rFz} AND p.receptie_linie_id = ${lFz}`)[0];
+  egal("paletul rămâne al recepției, cu valoarea lui: nota recepției are din ce se face (96 lei)", Math.round(Number(valRec.v) * 100) / 100, 96);
+  // Împreună cu celelalte: producție + raft din aceeași trimitere.
+  r = await cer("post", `/stocuri/ct-park/gata/receptie/${lFz}/aloca`, DEP, { body: { q_productie: "20", comanda_productie_id: String(CP_SPLIT), q_raft: "50" } });
+  egal("20 în producție și 50 pe raft: paletul de producție se face, apoi se deschide Intrarea cu 50", [unde(r), paletiL(lFz).filter((x) => x.iesire_plan === "productie" && !x.data_iesire).map((x) => Number(x.cantitate))], [`/stocuri/ct-park/intrare?receptie_linie=${lFz}&cantitate=50`, [20]]);
+  // Renunțarea: cantitatea se întoarce în lista de alocat.
+  const p20 = paletiL(lFz).find((x) => x.iesire_plan === "productie" && !x.data_iesire);
+  r = await cer("post", `/stocuri/ct-park/gata/palet/${p20.id}/renunta`, DEP);
+  egal("„Renunță” desface paletul pregătit pentru producție: iar 70 de alocat", [/gata_ok=/.test(unde(r)), (await GP.randReceptie(lFz)).ramas], [true, 70]);
+  // Din cerere (fără recepție): la fel, cu prețul obligatoriu.
+  r = await cer("post", `/stocuri/ct-park/gata/cerere/${A_VECHE2}/aloca`, DEP, { body: { q_productie: "5", comanda_productie_id: String(CP_SPLIT) } });
+  const pCer = q(`SELECT cantitate, iesire_plan, iesire_productie_id FROM ct_paleti WHERE aprovizionare_id = ${A_VECHE2} AND iesire_plan = 'productie'`);
+  egal("și dintr-o cerere a depozitului: palet pentru producție, pe comanda aleasă", [pCer.map((x) => [Number(x.cantitate), Number(x.iesire_productie_id)]), parametri(r).destinatie, parametri(r).comanda_productie_id], [[[5, CP_SPLIT]], "productie", String(CP_SPLIT)]);
+
   curata();
   console.log(esecuri ? `\n${esecuri} EȘECURI` : "\nTOATE BUNE");
   process.exit(esecuri ? 1 : 0);

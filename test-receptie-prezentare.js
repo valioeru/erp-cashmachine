@@ -227,7 +227,7 @@ const bucata = (html, id, pana) => { const i = html.indexOf(`id="${id}"`); if (i
   const O1 = comanda("CF-1", { moneda: "EUR", curs: 5 });
   const LA = linieCf(O1, P1, `${PREFIX} Jumbo Virgin Transparent`, 1000, "kg", 2, 0);
   const LB = linieCf(O1, null, `${PREFIX} Cutii de carton`, 300, "buc", null, 0);
-  const corp = (primit, nrP, peP, extra) => Object.assign({ "linie_id[]": [String(LA), String(LB)], "primit[]": primit, "paleti_nr[]": nrP, "paleti_pe[]": peP, data_receptie: "2026-11-13" }, extra || {});
+  const corp = (primit, nrP, peP, extra) => Object.assign({ "linie_id[]": [String(LA), String(LB)], "primit[]": primit, "paleti_nr[]": nrP, "paleti_pe[]": peP, document_furnizor: "FACT TEST 1", data_receptie: "2026-11-13" }, extra || {});
   let r = await cer("post", `/procurement/comenzi/${O1}/receptie`, DEP, { body: corp(["1000", ""], ["", ""], ["", ""]) });
   bine("fără prezentare: înapoi cu eroarea, pe rândul care o cere", /scrie câți paleți au venit acum \(1\.000 kg\)/.test(parametri(r).eroare_receptie || "") && (parametri(r).eroare_receptie || "").includes(`${PREFIX} Jumbo Virgin Transparent`), unde(r));
   egal("…și nu s-a salvat nimic: nici pe comandă, nici în depozit", [Number(unul(`SELECT cantitate_primita FROM comenzi_furnizor_linii WHERE id = ${LA}`)), unul(`SELECT status FROM comenzi_furnizor WHERE id = ${O1}`), receptiiCf(O1).length], [0, "trimisa", 0]);
@@ -237,11 +237,15 @@ const bucata = (html, id, pana) => { const i = html.indexOf(`id="${id}"`); if (i
   bine("agentul de vânzări nu recepționează", unde(r) === `/procurement/comenzi/${O1}` && !receptiiCf(O1).length && Number(unul(`SELECT cantitate_primita FROM comenzi_furnizor_linii WHERE id = ${LA}`)) === 0, unde(r));
 
   console.log("\n3. …cu prezentarea, marfa intră în depozit");
+  // Vali, 17.12.2026: „recepția se va face în Procurement și acolo să am datele pentru notele contabile neapărat" —
+  // factura sau avizul furnizorului e obligatoriu pentru marfa care vine acum și rămâne documentul recepției.
+  r = await cer("post", `/procurement/comenzi/${O1}/receptie`, DEP, { body: corp(["1000", ""], ["3", ""], ["400", ""], { document_furnizor: "  " }) });
+  bine("fără factura sau avizul furnizorului: înapoi cu eroarea, nimic salvat", /numărul facturii sau al avizului/.test(parametri(r).eroare_receptie || "") && Number(unul(`SELECT cantitate_primita FROM comenzi_furnizor_linii WHERE id = ${LA}`)) === 0 && !receptiiCf(O1).length, unde(r));
   const stocInainte = Number(unul(`SELECT COALESCE(SUM(cantitate), 0) FROM miscari_stoc WHERE produs_id = ${P1}`));
   r = await cer("post", `/procurement/comenzi/${O1}/receptie`, DEP, { body: corp(["1000", ""], ["3", ""], ["400", ""]) });
   const rec1 = receptiiCf(O1);
   egal("cantitatea e pe comandă, comanda e parțială", [Number(unul(`SELECT cantitate_primita FROM comenzi_furnizor_linii WHERE id = ${LA}`)), unul(`SELECT status FROM comenzi_furnizor WHERE id = ${O1}`)], [1000, "partial"]);
-  egal("o recepție în depozit, de la furnizor, legată de comandă, finalizată", rec1.map((x) => [x.sursa, Number(x.partener_id), x.document_extern, x.stare, x.data]), [["furnizor", FURNIZOR, `${PREFIX}-CF-1`, "finalizata", "2026-11-13"]]);
+  egal("o recepție în depozit, de la furnizor, legată de comandă, finalizată", rec1.map((x) => [x.sursa, Number(x.partener_id), x.document_extern, x.stare, x.data]), [["furnizor", FURNIZOR, "FACT TEST 1", "finalizata", "2026-11-13"]]);
   const l1 = rec1.length ? liniiRec(rec1[0].id) : [];
   egal("…doar cu ce a venit: produsul, 1.000 kg, prezentarea, prețul în lei (2 EUR × 5)", l1.map((x) => [Number(x.produs_id), Number(x.cantitate_primita), x.um, x.stare, x.conditie, Number(x.paleti_nr), Number(x.paleti_pe), Number(x.pret_unitar), Number(x.comanda_furnizor_linie_id)]),
     [[P1, 1000, "kg", "primita", "bun", 3, 400, 10, LA]]);
@@ -253,6 +257,7 @@ const bucata = (html, id, pana) => { const i = html.indexOf(`id="${id}"`); if (i
   bine("istoricul comenzii: primit, stare, data și intrarea în depozit, cu prezentarea", ist.map((x) => x.ce).join("|") === `Primit · ${PREFIX} Jumbo Virgin Transparent|Stare|Data recepției|Intrată în depozit` && /3 paleți: 2 × 400 \+ 200/.test(ist[ist.length - 1].nou || ""), JSON.stringify(ist));
   let pag = await cer("get", `/procurement/comenzi/${O1}`, DEP, { query: { ok_receptie: "Gata.", rec: String(rec1[0].id) } });
   bine("pagina comenzii arată mesajul, cu recepția și lista", pag.corp.includes('id="receptie-ok"') && pag.corp.includes(`href="/depozit/receptie/${rec1[0].id}"`) && pag.corp.includes('href="/stocuri/ct-park/intrare#gata-productie"'));
+  bine("…și câmpul pentru factura sau avizul furnizorului", pag.corp.includes('name="document_furnizor"') && pag.corp.includes("data-document-furnizor"));
   bine("…formularul de recepție are prezentarea pe fiecare rând și verificarea pe pagină", (pag.corp.match(/name="paleti_nr\[\]"/g) || []).length === 2 && (pag.corp.match(/name="paleti_pe\[\]"/g) || []).length === 2 && pag.corp.includes("data-prez-form") && pag.corp.includes('data-inainte="1000"') && pag.corp.includes("function verifica(tr, form)"));
   bine("…și nimic de „Trimite în depozit”: a intrat tot ce s-a primit", !pag.corp.includes('id="in-depozit"'));
 
@@ -518,7 +523,7 @@ const bucata = (html, id, pana) => { const i = html.indexOf(`id="${id}"`); if (i
   q(`INSERT INTO cursuri_bnr (data, moneda, valoare, luat_la) VALUES ('1999-02-01', 'USD', 2.75, '${PREFIX}-test')`);
   const O9 = comanda("CF-9", { moneda: "USD", data: "1999-02-03" });
   const LX = linieCf(O9, P3, `${PREFIX} Granula`, 100, "kg", 3, 0);
-  r = await cer("post", `/procurement/comenzi/${O9}/receptie`, DEP, { body: { "linie_id[]": [String(LX)], "primit[]": ["100"], "paleti_nr[]": ["1"], "paleti_pe[]": ["100"], data_receptie: "2026-11-13" } });
+  r = await cer("post", `/procurement/comenzi/${O9}/receptie`, DEP, { body: { "linie_id[]": [String(LX)], "primit[]": ["100"], "paleti_nr[]": ["1"], "paleti_pe[]": ["100"], document_furnizor: "FACT TEST 1", data_receptie: "2026-11-13" } });
   const rec9 = receptiiCf(O9);
   egal("prețul intră în lei la BNR-ul din ziua comenzii (3 USD × 2,75), iar rândul spune de unde e cursul", q(`SELECT id, pret_unitar, pret_nota FROM receptii_linii WHERE receptie_id = ${rec9.length ? rec9[0].id : 0}`).map((x) => [Number(x.pret_unitar), x.pret_nota]), [[8.25, `3 USD × 2,7500 (BNR din ziua comenzii ${PREFIX}-CF-9)`]]);
 

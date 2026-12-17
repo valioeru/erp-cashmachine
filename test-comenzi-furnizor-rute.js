@@ -207,7 +207,7 @@ function curata() {
   await cer("/procurement/comenzi/:id/receptie", {
     metoda: "post",
     params: { id: String(id1) },
-    body: { "linie_id[]": liniiId, "primit[]": ["800", ""], "paleti_nr[]": ["2", ""], "paleti_pe[]": ["400", ""], data_receptie: "2099-03-25" },
+    body: { "linie_id[]": liniiId, "primit[]": ["800", ""], "paleti_nr[]": ["2", ""], "paleti_pe[]": ["400", ""], document_furnizor: "FACT TEST 1", data_receptie: "2099-03-25" },
   });
   const dupa1 = q("SELECT status, data_receptie FROM comenzi_furnizor WHERE id = ?", [id1])[0];
   egal("comanda e parțială", dupa1.status, "partial");
@@ -220,7 +220,7 @@ function curata() {
   await cer("/procurement/comenzi/:id/receptie", {
     metoda: "post",
     params: { id: String(id1) },
-    body: { "linie_id[]": liniiId, "primit[]": ["", "500"], "paleti_nr[]": ["", "1"], "paleti_pe[]": ["", "500"], data_receptie: "2099-03-28" },
+    body: { "linie_id[]": liniiId, "primit[]": ["", "500"], "paleti_nr[]": ["", "1"], "paleti_pe[]": ["", "500"], document_furnizor: "FACT TEST 1", data_receptie: "2099-03-28" },
   });
   const lin2 = q("SELECT cantitate_primita FROM comenzi_furnizor_linii WHERE comanda_id = ? ORDER BY id", [id1]);
   egal("primele 800 au rămas", Number(lin2[0].cantitate_primita), 800);
@@ -230,7 +230,7 @@ function curata() {
   console.log("\n„A intrat tot” acoperă fiecare linie:");
   await cer("/procurement/comenzi/:id/receptie", {
     metoda: "post", params: { id: String(id1) },
-    body: { "linie_id[]": liniiId, "primit[]": ["", ""], "paleti_nr[]": ["3", ""], "paleti_pe[]": ["400", ""], tot: "1", data_receptie: "2099-04-02" },
+    body: { "linie_id[]": liniiId, "primit[]": ["", ""], "paleti_nr[]": ["3", ""], "paleti_pe[]": ["400", ""], tot: "1", document_furnizor: "FACT TEST 1", data_receptie: "2099-04-02" },
   });
   egal("acum e primită", q("SELECT status FROM comenzi_furnizor WHERE id = ?", [id1])[0].status, "primita");
 
