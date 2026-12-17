@@ -368,6 +368,16 @@ function register(router) {
     const optiuniProduse = candidati
       .map((c) => `<option value="${c.id}">${c.cod ? esc(c.cod) + " - " : ""}${esc(c.denumire)}${um(c) ? " · " + esc(um(c)) : ""}</option>`)
       .join("");
+    // Rândurile pe categorie (Vali, 17.12.2026; lib/materie-generica.js).
+    const MGr = require("../lib/materie-generica");
+    const categoriiGen = await MGr.categorii();
+    const categoriiRetetei = await MGr.categoriileRetetei(p.id);
+    const numeComponenta = (l) => {
+      const k = categoriiRetetei.get(Number(l.componenta_id));
+      if (!k) return `<a href="/productie/retete/${l.componenta_id}">${esc(l.denumire)}</a>`;
+      return `<span class="badge albastru" data-componenta-categorie>CATEGORIE</span> <strong>${esc(k.categorie)}</strong> <span style="color:var(--text-muted);font-size:12px">— orice produs din ea, cel mai vechi de pe stoc (FIFO)</span>
+        <div style="font-size:12px;color:var(--text-muted)">${k.produse.map((m) => `${esc(m.denumire)} (${Number(m.stoc || 0).toLocaleString("ro-RO", { maximumFractionDigits: 3 })} ${esc(m.unitate_masura || "")} pe stoc)`).join(" · ")}</div>`;
+    };
     const celulaVariante = (l) => {
       const v = variante.get(Number(l.componenta_id)) || [];
       return `${v
@@ -476,7 +486,7 @@ function register(router) {
                 .slice()
                 .sort((a, b) => b.cost - a.cost)
                 .map((l) => [
-                  `<a href="/productie/retete/${l.componenta_id}">${esc(l.denumire)}</a>${celulaVariante(l)}`,
+                  `${numeComponenta(l)}${celulaVariante(l)}`,
                   celulaCantitate(l),
                   esc(um({ unitate_masura: l.um, denumire: l.denumire })),
                   l.cost_unitar > 0 ? bani4(l.cost_unitar) : `<span style="color:var(--danger)">fără cost</span>`,
@@ -554,11 +564,13 @@ function register(router) {
       <form class="form" method="post" action="/productie/retete/${p.id}/adauga" style="max-width:640px">
         <label class="field"><span>Componenta</span>
           <select name="componenta_id" required data-cautabil>
+            ${categoriiGen.map((k) => `<option value="cat:${esc(k.categorie)}" data-optiune-categorie>CATEGORIE · ${esc(k.categorie)} — orice produs din ea, FIFO (${k.n} ${k.n === 1 ? "produs" : "produse"})</option>`).join("")}
             ${candidati
               .map((c) => `<option value="${c.id}">${Number(c.e_generic) === 1 ? "GENERIC · " : ""}${c.cod ? esc(c.cod) + " - " : ""}${esc(c.denumire)}${um(c) ? " · " + esc(um(c)) : ""}${Number(c.e_generic) === 1 ? " · FIFO, orice producător" : Number(c.pret_achizitie) > 0 ? " · " + Number(c.pret_achizitie).toLocaleString("ro-RO", { maximumFractionDigits: 4 }) + " lei" : " · fără preț"}</option>`)
               .join("")}
           </select>
         </label>
+        <p class="mic" style="margin:-6px 0 8px" data-ajutor-categorie>Alege o „CATEGORIE” (sus în listă) în loc de un produs când în producție intră orice produs din ea — de exemplu orice granulă LDPE cu același MFI. Depozitul dă marfa cea mai veche, de la orice producător; prețul e al lotului scos. Categoria se pune pe fiecare produs, în câmpul „Categorie” din nomenclator.</p>
         <label class="field"><span>Cantitate pe o bucată de produs finit</span>
           <input type="number" name="cantitate" step="0.000001" min="0" required placeholder="ex. 0,85">
           <span class="ajutor">Dacă știi consumul pe lot, împarte-l la câte bucăți au ieșit din lot.</span>
@@ -649,6 +661,14 @@ function register(router) {
     const compId = Number(ctx.body.componenta_id);
     const cant = nr(ctx.body.cantitate);
     const inapoi = (m) => redirect(ctx.res, `/productie/retete/${produsId}` + (m ? "?eroare=" + encodeURIComponent(m) : ""));
+    // O categorie în loc de produs: orice produs din ea, FIFO (lib/materie-generica.js).
+    if (/^cat:/.test(String(ctx.body.componenta_id || ""))) {
+      if (!(cant > 0)) return inapoi("Scrie o cantitate mai mare ca zero.");
+      const r = await require("../lib/materie-generica").puneCategoria({ produsId, categorie: String(ctx.body.componenta_id).slice(4), cantitate: cant, user: ctx.user });
+      if (!r.ok) return inapoi(r.eroare);
+      await cost.recalculeazaRetete();
+      return inapoi("");
+    }
     if (!compId || !(cant > 0)) return inapoi("Alege componenta și scrie o cantitate mai mare ca zero.");
     if (compId === produsId) return inapoi("Un produs nu poate intra în propria rețetă.");
 

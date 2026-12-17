@@ -790,7 +790,12 @@ function register(router) {
     const genericeToate = toateProdusele.filter((p) => Number(p.e_generic) === 1);
     const qg = ctx.query || {};
     const cantG = (v) => Number(v || 0).toLocaleString("ro-RO", { maximumFractionDigits: 3 });
-    const casetaGeneric = `
+    // Genericul e acum rândul din rețetă, pe categorie (Vali, 17.12.2026). Caseta de mai jos
+    // rămâne doar pentru produsele generice făcute înainte, ca să poată fi desfăcute.
+    const categoriiGen = await MG.categorii();
+    const categoriiRetetei = await MG.categoriileRetetei(produs.id);
+    const mesajeCategorie = `${qg.categorie_ok ? `<div class="flash" role="status" data-categorie-ok>${esc(String(qg.categorie_ok))}</div>` : ""}${qg.categorie_eroare ? `<div class="flash flash-rosu" role="alert" data-categorie-eroare style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(qg.categorie_eroare))}</div>` : ""}`;
+    const casetaGeneric = !(eGeneric || genericul) ? "" : `
       <h2 id="generic">Materie generică</h2>
       ${qg.generic_ok ? `<div class="flash" role="status">${esc(String(qg.generic_ok))}</div>` : ""}
       ${qg.generic_eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(qg.generic_eroare))}</div>` : ""}
@@ -878,7 +883,10 @@ function register(router) {
       ${table(
         ["Componentă", "Cantitate necesară", "UM", ""],
         componente.map((c) => [
-          esc(c.denumire),
+          categoriiRetetei.has(Number(c.componenta_id))
+            ? ((k) => `<span class="badge albastru" data-componenta-categorie>CATEGORIE</span> <strong>${esc(k.categorie)}</strong> <span style="color:var(--text-muted);font-size:12px">— orice produs din ea, cel mai vechi de pe stoc (FIFO)</span>
+                <div style="font-size:12px;color:var(--text-muted)">${k.produse.map((m) => `${esc(m.denumire)} (${cantG(m.stoc)} ${esc(m.unitate_masura || "")} pe stoc)`).join(" · ")}</div>`)(categoriiRetetei.get(Number(c.componenta_id)))
+            : esc(c.denumire),
           c.cantitate,
           esc(c.unitate_masura),
           `<form method="post" action="/produse/${produs.id}/reteta/${c.id}/sterge" class="inline-form" onsubmit="return confirm('Ștergi componenta din rețetă?')"><button type="submit" class="link-btn danger">Șterge</button></form>`,
@@ -931,9 +939,11 @@ function register(router) {
 
       ${
         toateProdusele.length
-          ? `<form method="post" action="/produse/${produs.id}/reteta" class="form" style="max-width:480px">
+          ? `<div id="reteta-adauga">${mesajeCategorie}</div><form method="post" action="/produse/${produs.id}/reteta" class="form" style="max-width:480px">
               <label class="field"><span>Adaugă componentă</span>
                 <select name="componenta_id" required data-cautabil>${
+                  // Categoriile întâi (Vali, 17.12.2026: „componenta să fie generică, nu produsul"; lib/materie-generica.js).
+                  categoriiGen.map((k) => `<option value="cat:${esc(k.categorie)}" data-optiune-categorie>CATEGORIE · ${esc(k.categorie)} — orice produs din ea, FIFO (${k.n} ${k.n === 1 ? "produs" : "produse"})</option>`).join("") +
                   // Materiile generice întâi: de obicei pe ele le cauți (lib/materie-generica.js).
                   genericeToate.concat(toateProdusele.filter((p) => Number(p.e_generic) !== 1)).map((p) => `<option value="${p.id}">${Number(p.e_generic) === 1 ? "GENERIC · " : ""}${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}${Number(p.e_generic) === 1 ? " (FIFO, orice producător)" : ""}</option>`).join("")
                 }</select>
@@ -942,7 +952,7 @@ function register(router) {
               <button type="submit" class="btn small">Adaugă în rețetă</button>
               <p class="mic" style="margin:6px 0 0">Variante de materie primă (alta în locul unei componente, aleasă la intrarea în producție):
                 <a href="/productie/retete/${produs.id}#variante">pe pagina rețetei</a>.</p>
-              <p class="mic" style="margin:4px 0 0">Componentele marcate „GENERIC” iau din depozit marfa cea mai veche, de la orice producător; prețul e al lotului scos.</p>
+              <p class="mic" style="margin:4px 0 0">Alege o „CATEGORIE” în loc de un produs când în producție intră orice produs din ea (de exemplu orice granulă LDPE cu același MFI): depozitul dă marfa cea mai veche, de la orice producător, iar prețul e al lotului scos. Categoria se pune pe fiecare produs, în câmpul „Categorie”.</p>
             </form>`
           : ""
       }
@@ -1034,6 +1044,12 @@ function register(router) {
     // pentru aceeași componentă.
     const RT = require("../lib/retete");
     const q = RT.cantitateScrisa(cantitate);
+    if (/^cat:/.test(String(componenta_id || ""))) {
+      if (!q.ok) return redirect(ctx.res, `/produse/${ctx.params.id}?categorie_eroare=${encodeURIComponent("Scrie o cantitate mai mare ca zero.")}#reteta-adauga`);
+      const r = await require("../lib/materie-generica").puneCategoria({ produsId: ctx.params.id, categorie: String(componenta_id).slice(4), cantitate: q.cantitate, user: ctx.user });
+      if (r.ok) await require("../lib/cost").recalculeazaRetete().catch(() => null);
+      return redirect(ctx.res, `/produse/${ctx.params.id}?${r.ok ? "categorie_ok=" + encodeURIComponent(`Rețeta cere acum categoria „${r.categorie}”: orice produs din ea (${r.produse}), cel mai vechi de pe stoc.`) : "categorie_eroare=" + encodeURIComponent(r.eroare)}#reteta-adauga`);
+    }
     if (componenta_id && q.ok) {
       await RT.pune({ produsId: ctx.params.id, componentaId: componenta_id, cantitate: q.cantitate, sursa: "om", user: ctx.user });
       await require("../lib/cost").recalculeazaRetete().catch(() => null);
