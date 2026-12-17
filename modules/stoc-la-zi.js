@@ -111,6 +111,24 @@ const leiRo = (v) => (Number(v) || 0).toLocaleString("ro-RO", { minimumFractionD
 // produsul a mai fost vreodată în depozit sau vine pentru prima oară.
 const comandatNesosit = (r) => r.stoc <= SP.EPS && r.intrari.some((i) => i.fel === "furnizor");
 
+// MARFA ȚINUTĂ ÎN ALTĂ UNITATE DECÂT A PRODUSULUI (Vali, 17.12.2026, cu poze: plicurile „100 buc/set" aveau
+// 4,07 lei în Produse și 0,0491 lei în Stoc la zi — „de 100 de ori mai mic"). Nu era alt preț, ci altă unitate:
+// paleții sunt în bucăți, produsul se vinde la set. Când denumirea spune câte bucăți are unitatea produsului,
+// lângă prețul pe bucată se scrie și prețul pe unitatea produsului, iar lângă stoc câte unități sunt.
+//   bucatiPeUnitate("Plic … 100 buc/set CM", "set") → 100; fără potrivire → 0.
+const umScurta = (u) => String(u == null ? "" : u).trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\.$/, "");
+const E_BUCATA = (u) => ["buc", "bucata", "bucati", "pcs", "pc"].includes(umScurta(u));
+function bucatiPeUnitate(denumire, umProdus) {
+  const u = umScurta(umProdus);
+  if (!u || E_BUCATA(u)) return 0;
+  const t = String(denumire || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:buc|bucati|pcs)\.?\s*\/\s*([a-z]+)/g)) {
+    const n = Number(m[1].replace(",", "."));
+    if (n > 1 && (m[2] === u || m[2].startsWith(u) || u.startsWith(m[2]))) return n;
+  }
+  return 0;
+}
+
 function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime, fostPeStoc) {
   const user = ctx.user;
   // Prețul de vânzare din nomenclator (Vali, 18.11.2026: „să afișeze prețul
@@ -120,8 +138,10 @@ function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime, fostPeStoc) 
   const pv = (preturi && r.produs_id && preturi.get(Number(r.produs_id))) || null;
   const pretVanzare = pv
     ? (pv.vanzare > 0 ? `${pretRo(pv.vanzare)} lei${pv.um ? " / " + esc(pv.um) : ""}` : "—") +
-      (pv.lista > 0 ? mic(`listă ${pretRo(pv.lista)} lei (adaos ${pv.adaos}%)`) : "")
+      (pv.lista > 0 ? mic(`listă ${pretRo(pv.lista)} lei${pv.um ? " / " + esc(pv.um) : ""} (adaos ${pv.adaos}%)`) : "")
     : "—";
+  // Paleții în bucăți, produsul la set / cutie / pachet: câte bucăți are unitatea produsului.
+  const peUnitate = pv && pv.um && E_BUCATA(r.um) ? bucatiPeUnitate(r.denumire, pv.um) : 0;
   // Denumirea lungă se rupe pe 2–3 rânduri (lib/render.js, numeLung).
   const produs =
     numeLung(esc(r.denumire)) +
@@ -156,7 +176,7 @@ function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime, fostPeStoc) 
         ? `<span data-ultim-pret>${pretRo(ultim.pret)} lei${r.um ? " / " + esc(r.um) : ""}</span>${mic("ultima intrare" + (ultim.data ? ", " + dataRo(ultim.data) : ""))}`
         : "—"
       : r.pret
-        ? `${pretRo(r.pret)} lei${r.um ? " / " + esc(r.um) : ""}${mic("valoare " + leiRo(r.valoare))}${
+        ? `${pretRo(r.pret)} lei${r.um ? " / " + esc(r.um) : ""}${peUnitate ? mic(`<span data-pret-pe-unitate>= ${pretRo(r.pret * peUnitate)} lei / ${esc(pv.um)} (${peUnitate} buc)</span>`) : ""}${mic("valoare " + leiRo(r.valoare))}${
             r.faraPret > SP.EPS ? mic(`${cu(r.faraPret, r.um)} fără preț — <a href="${esc(laPaletiFaraPret)}">pune-l</a>`, "color:var(--warn,#b5760b)") : ""
           }`
         : `<span class="badge galben">fără preț</span>${mic(`<a href="${esc(laPaletiFaraPret)}">pune prețul pe paleți</a>`)}`;
@@ -607,4 +627,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, pagina, paginaRezervari, inapoiSigur, cuMesaj, poateCategorii, TIPURI, ARATA };
+module.exports = { register, pagina, paginaRezervari, inapoiSigur, cuMesaj, poateCategorii, TIPURI, ARATA, bucatiPeUnitate };
