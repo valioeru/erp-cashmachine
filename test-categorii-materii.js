@@ -166,6 +166,22 @@ const col = (id, c) => unul(`SELECT ${c} FROM produse WHERE id = ${id}`);
   r = await cer("post", `/produse/${FIN}/reteta`, ADMIN, { body: { componenta_id: "cat:Granulă LDPE MFI 2", cantitate: "0,02" } });
   egal("categoria validată se pune în rețetă", [/categorie_ok=/.test(unde(r)), q(`SELECT componenta_id, categorie FROM retete_componente WHERE produs_id = ${FIN}`).map((x) => [Number(x.componenta_id), x.categorie])], [true, [[M1, "Granulă LDPE MFI 2"]]]);
 
+  console.log("\n── Categorii noi ────────────────────────────────────────────");
+  q(`DELETE FROM categorii_materii_prime WHERE nume LIKE 'Cmtest%' OR nume = 'Granulă LDPE MFI 2'`);
+  r = await cer("post", "/productie/retete/categorii-materii/categorie", ADMIN, { body: { nume: "  Cmtest  Granulă LDPE MFI 0,8 " } });
+  egal("categoria nouă se face, cu numele curățat", [/ok=/.test(unde(r)), (await CM.definite()).filter((d) => /^Cmtest/.test(d.nume)).map((d) => [d.nume, d.creat_de])], [true, [["Cmtest Granulă LDPE MFI 0,8", "Cm Admin"]]]);
+  r = await cer("post", "/productie/retete/categorii-materii/categorie", ADMIN, { body: { nume: "cmtest granulă ldpe mfi 0,8" } });
+  bine("aceeași categorie a doua oară (alte litere mari): refuzată", /eroare=/.test(unde(r)) && /exist/.test(decodeURIComponent(unde(r))), unde(r));
+  r = await cer("post", "/productie/retete/categorii-materii/categorie", ADMIN, { body: { nume: " " } });
+  bine("fără nume: refuzată", /eroare=/.test(unde(r)));
+  r = await cer("get", "/productie/retete/categorii-materii", ADMIN, { query: { q: "cmtest" } });
+  bine("pagina: formularul „Categorie nouă”, categoria în lista de ales și în tabel cu 0 produse și „Scoate”", r.corp.includes("data-categorie-noua") && r.corp.includes('<option value="Cmtest Granulă LDPE MFI 0,8">') && r.corp.includes("încă niciun produs validat în ea") && r.corp.includes("data-scoate-categorie"), r.cod);
+  r = await cer("post", "/productie/retete/categorii-materii", ADMIN, { body: { ["v_" + M3]: "1", ["c_" + M3]: "Cmtest Granulă LDPE MFI 0,8" } });
+  egal("materia validată pe categoria nouă", col(M3, "categorie"), "Cmtest Granulă LDPE MFI 0,8");
+  r = await cer("post", "/productie/retete/categorii-materii/categorie/scoate", ADMIN, { body: { nume: "Cmtest Granulă LDPE MFI 0,8" } });
+  egal("scoasă din listă: produsul își păstrează categoria", [/ok=/.test(unde(r)), (await CM.definite()).filter((d) => /^Cmtest/.test(d.nume)).length, col(M3, "categorie")], [true, 0, "Cmtest Granulă LDPE MFI 0,8"]);
+  q(`DELETE FROM categorii_materii_prime WHERE nume LIKE 'Cmtest%' OR nume = 'Granulă LDPE MFI 2'`);
+
   console.log("\n── Schimbă ──────────────────────────────────────────────────");
   r = await cer("post", `/productie/retete/categorii-materii/${M2}/redeschide`, ADMIN, { body: {} });
   l = await mea();
