@@ -781,7 +781,52 @@ function register(router) {
       )
       .all(produs.id);
 
-    const toateProdusele = await db.prepare("SELECT id, denumire, COALESCE(NULLIF(TRIM(cod), ''), cod_generat) AS cod FROM produse WHERE id != ? AND activ = 1 AND fuzionat_in IS NULL ORDER BY denumire").all(produs.id);
+    const toateProdusele = await db.prepare("SELECT id, denumire, COALESCE(NULLIF(TRIM(cod), ''), cod_generat) AS cod, COALESCE(e_generic, 0) AS e_generic, generic_id FROM produse WHERE id != ? AND activ = 1 AND fuzionat_in IS NULL ORDER BY denumire").all(produs.id);
+    // Materia generică (Vali, 17.12.2026; lib/materie-generica.js).
+    const MG = require("../lib/materie-generica");
+    const eGeneric = Number(produs.e_generic) === 1;
+    const membriGeneric = eGeneric ? await MG.membri(produs.id) : [];
+    const genericul = Number(produs.generic_id) ? toateProdusele.find((p) => Number(p.id) === Number(produs.generic_id)) || null : null;
+    const genericeToate = toateProdusele.filter((p) => Number(p.e_generic) === 1);
+    const qg = ctx.query || {};
+    const cantG = (v) => Number(v || 0).toLocaleString("ro-RO", { maximumFractionDigits: 3 });
+    const casetaGeneric = `
+      <h2 id="generic">Materie generică</h2>
+      ${qg.generic_ok ? `<div class="flash" role="status">${esc(String(qg.generic_ok))}</div>` : ""}
+      ${qg.generic_eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(qg.generic_eroare))}</div>` : ""}
+      <p style="color:var(--text-muted);font-size:13px;max-width:760px">O materie generică (de exemplu „Granulă LDPE MFI 2”) se pune în rețetă în locul unui produs anume. Depozitul dă atunci marfa cea mai veche de pe stoc din oricare produs care îi ține locul, de la orice producător, iar costul comenzii de producție e cel al lotului scos efectiv.</p>
+      ${
+        eGeneric
+          ? `<div class="detail-box" data-generic-da style="max-width:760px">
+              <strong>Produsul acesta e o materie generică.</strong> Îi țin locul:
+              ${
+                membriGeneric.length
+                  ? table(["Produs", "Pe stoc", ""], membriGeneric.map((m) => [
+                      `<a href="/produse/${m.id}">${m.cod ? esc(m.cod) + " · " : ""}${esc(m.denumire)}</a>`,
+                      `${cantG(m.stoc)} ${esc(m.unitate_masura || "")}`,
+                      `<form method="post" action="/produse/${produs.id}/generic/membru/${m.id}/scoate" class="inline-form" onsubmit="return confirm('Scoți produsul dintre cele care țin locul materiei generice?')"><button type="submit" class="link-btn danger">Scoate</button></form>`,
+                    ]))
+                  : '<p data-generic-fara-membri style="margin:6px 0">Încă niciun produs. Adaugă mai jos granulele (sau foliile) concrete care pot intra în locul ei.</p>'
+              }
+              <form method="post" action="/produse/${produs.id}/generic/membru" class="form" style="max-width:520px;margin-top:8px">
+                <label class="field"><span>Adaugă un produs care îi ține locul</span>
+                  <select name="membru_id" required data-cautabil><option value="">— alege produsul —</option>${toateProdusele.filter((p) => !Number(p.e_generic) && !Number(p.generic_id)).map((p) => `<option value="${p.id}">${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}</option>`).join("")}</select></label>
+                <button type="submit" class="btn small" data-generic-adauga>Adaugă</button>
+              </form>
+              ${membriGeneric.length ? "" : `<form method="post" action="/produse/${produs.id}/generic" class="inline-form" style="margin-top:8px"><input type="hidden" name="e_generic" value="0"><button type="submit" class="link-btn">Nu mai e materie generică</button></form>`}
+            </div>`
+          : genericul
+            ? `<div class="detail-box" data-generic-membru style="max-width:760px">Ține locul materiei generice <a href="/produse/${genericul.id}#generic"><strong>${esc(genericul.denumire)}</strong></a>: în rețetele care o cer, marfa de aici intră pe FIFO, alături de celelalte.
+                <form method="post" action="/produse/${genericul.id}/generic/membru/${produs.id}/scoate" class="inline-form" style="margin-left:8px"><input type="hidden" name="inapoi" value="${produs.id}"><button type="submit" class="link-btn danger">Scoate de acolo</button></form></div>`
+            : `<div class="detail-box" style="max-width:760px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end">
+                ${genericeToate.length ? `<form method="post" action="/produse/${produs.id}/generic/apartine" class="form" style="margin:0;display:flex;gap:8px;align-items:flex-end">
+                  <label class="field" style="margin:0"><span>Ține locul materiei generice</span>
+                    <select name="generic_id" required data-cautabil><option value="">— alege —</option>${genericeToate.map((p) => `<option value="${p.id}">${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}</option>`).join("")}</select></label>
+                  <button type="submit" class="btn small" data-generic-apartine>Salvează</button></form>` : ""}
+                <form method="post" action="/produse/${produs.id}/generic" class="inline-form" style="margin:0" onsubmit="return confirm('Produsul devine materie generică: nu va mai sta pe raft sub numele lui, ci va ține locul altor produse. Continui?')">
+                  <input type="hidden" name="e_generic" value="1"><button type="submit" class="btn small secondary" data-generic-marcheaza>Fă din produsul acesta o materie generică</button></form>
+              </div>`
+      }`;
     const caracteristici = await db
       .prepare("SELECT * FROM produse_caracteristici WHERE produs_id = ? AND activ = 1 ORDER BY ordine, id")
       .all(produs.id);
@@ -888,15 +933,20 @@ function register(router) {
         toateProdusele.length
           ? `<form method="post" action="/produse/${produs.id}/reteta" class="form" style="max-width:480px">
               <label class="field"><span>Adaugă componentă</span>
-                <select name="componenta_id" required data-cautabil>${toateProdusele.map((p) => `<option value="${p.id}">${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}</option>`).join("")}</select>
+                <select name="componenta_id" required data-cautabil>${
+                  // Materiile generice întâi: de obicei pe ele le cauți (lib/materie-generica.js).
+                  genericeToate.concat(toateProdusele.filter((p) => Number(p.e_generic) !== 1)).map((p) => `<option value="${p.id}">${Number(p.e_generic) === 1 ? "GENERIC · " : ""}${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}${Number(p.e_generic) === 1 ? " (FIFO, orice producător)" : ""}</option>`).join("")
+                }</select>
               </label>
               <label class="field"><span>Cantitate necesară</span><input type="number" step="0.0001" name="cantitate" value="1" required></label>
               <button type="submit" class="btn small">Adaugă în rețetă</button>
               <p class="mic" style="margin:6px 0 0">Variante de materie primă (alta în locul unei componente, aleasă la intrarea în producție):
                 <a href="/productie/retete/${produs.id}#variante">pe pagina rețetei</a>.</p>
+              <p class="mic" style="margin:4px 0 0">Componentele marcate „GENERIC” iau din depozit marfa cea mai veche, de la orice producător; prețul e al lotului scos.</p>
             </form>`
           : ""
       }
+      ${casetaGeneric}
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: `Produs: ${produs.denumire}`, active: "/produse", body }));
   });
@@ -989,6 +1039,31 @@ function register(router) {
       await require("../lib/cost").recalculeazaRetete().catch(() => null);
     }
     redirect(ctx.res, `/produse/${ctx.params.id}`);
+  });
+
+  // Materia generică (Vali, 17.12.2026; lib/materie-generica.js).
+  const inapoiGeneric = (ctx, id, r, bine) => redirect(ctx.res, `/produse/${id}?${r.ok ? "generic_ok=" + encodeURIComponent(bine) : "generic_eroare=" + encodeURIComponent(r.eroare)}#generic`);
+  const dupaGeneric = () => require("../lib/cost").recalculeazaRetete().catch(() => null);
+  router.post("/produse/:id/generic", async (ctx) => {
+    const da = String((ctx.body || {}).e_generic || "") === "1";
+    const r = await require("../lib/materie-generica").marcheaza(ctx.params.id, da, ctx.user);
+    inapoiGeneric(ctx, ctx.params.id, r, da ? "Produsul e acum materie generică. Adaugă produsele care îi țin locul." : "Produsul nu mai e materie generică.");
+  });
+  router.post("/produse/:id/generic/membru", async (ctx) => {
+    const r = await require("../lib/materie-generica").leaga(ctx.params.id, (ctx.body || {}).membru_id, ctx.user);
+    if (r.ok) await dupaGeneric();
+    inapoiGeneric(ctx, ctx.params.id, r, r.ok ? `„${r.nume}” ține acum locul materiei generice.` : "");
+  });
+  router.post("/produse/:id/generic/membru/:mid/scoate", async (ctx) => {
+    const r = await require("../lib/materie-generica").dezleaga(ctx.params.id, ctx.params.mid, ctx.user);
+    if (r.ok) await dupaGeneric();
+    const inapoi = parseInt((ctx.body || {}).inapoi, 10) || ctx.params.id;
+    inapoiGeneric(ctx, inapoi, r, r.ok ? `„${r.nume}” nu mai ține locul materiei generice.` : "");
+  });
+  router.post("/produse/:id/generic/apartine", async (ctx) => {
+    const r = await require("../lib/materie-generica").leaga((ctx.body || {}).generic_id, ctx.params.id, ctx.user);
+    if (r.ok) await dupaGeneric();
+    inapoiGeneric(ctx, ctx.params.id, r, r.ok ? `Produsul ține acum locul materiei generice „${r.generic}”.` : "");
   });
 
   router.post("/produse/:id/reteta/:randId/sterge", async (ctx) => {

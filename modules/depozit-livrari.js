@@ -67,18 +67,19 @@ function register(router) {
     // nu se amestece cu livrările la clienți (verde) și cu marfa aflată în producție (albastru).
     const DP = await require("../lib/de-dat-productie").lista().catch((e) => { console.error("[de-livrat] producția:", e.message); return { comenzi: [], cereri: [] }; });
     const ORANJ = "#c07018";
-    const paletiLink = (lista, cpId) =>
+    // La materia generică (lib/materie-generica.js) paleții sunt ai mai multor produse: se scrie care și de la cine.
+    const paletiLink = (lista, cpId, generica) =>
       lista && lista.length
-        ? lista.map((p) => `<a href="/stocuri/ct-park/iesire?destinatie=productie${cpId ? "&comanda_productie_id=" + cpId : ""}&palet=${p.palet_id}">${esc(p.cod)}</a> · ${p.loc ? esc(p.loc) : "fără loc"} · ${IN.cant(p.cantitate)} ${esc(p.um || "")}${p.lot ? ` <span style="color:var(--text-muted)">lot ${esc(p.lot)}</span>` : ""}`).join("<br>")
+        ? lista.map((p) => `<a href="/stocuri/ct-park/iesire?destinatie=productie${cpId ? "&comanda_productie_id=" + cpId : ""}&palet=${p.palet_id}">${esc(p.cod)}</a> · ${p.loc ? esc(p.loc) : "fără loc"} · ${IN.cant(p.cantitate)} ${esc(p.um || "")}${p.lot ? ` <span style="color:var(--text-muted)">lot ${esc(p.lot)}</span>` : ""}${generica ? `<div data-palet-generic style="font-size:12px;color:var(--text-muted)">${esc(String(p.produs || "").slice(0, 70))}${p.furnizor ? " · " + esc(p.furnizor) : ""}</div>` : ""}`).join("<br>")
         : '<span class="badge rosu">nu e pe stoc</span>';
     const carduriProductie = DP.comenzi
       .map(({ cp, materii, date, deDat }) => {
         const randuri = materii.map((m) => [
-          `${m.cod ? `<span class="badge gri">${esc(m.cod)}</span> ` : ""}${esc(m.nume)}`,
+          `${m.cod ? `<span class="badge gri">${esc(m.cod)}</span> ` : ""}${esc(m.nume)}${m.generica ? ' <span class="badge albastru" data-materie-generica title="Se ia de pe paleții cei mai vechi, de la orice producător; prețul e al lotului scos">generică · FIFO de la orice producător</span>' : ""}`,
           m.cantitate ? `<b style="font-size:16px" data-ceruta>${esc(m.cantitate)}</b>` : '<span class="badge galben">cantitate nescrisă</span>',
           m.dat > 0 ? `${IN.cant(m.dat)}` : "—",
           m.ramas === null ? (m.dat > 0 ? "—" : '<span style="color:var(--text-muted)">de dat</span>') : m.ramas > 0.0005 ? `<b style="color:${ORANJ}">${IN.cant(m.ramas)} ${esc(m.ceruta.um || "")}</b>` : '<span class="badge verde">dat tot</span>',
-          paletiLink(m.paleti, cp.id),
+          paletiLink(m.paleti, cp.id, m.generica),
         ]);
         const dateTabel = date.length
           ? `<details style="margin-top:8px" open><summary style="cursor:pointer;font-size:13px">Dat până acum: ${date.length} ${date.length === 1 ? "ieșire" : "ieșiri"} — întoarce restul nefolosit</summary>

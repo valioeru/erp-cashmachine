@@ -351,7 +351,8 @@ function register(router) {
     const marja = pretReper > 0 && d.total > 0 ? ((pretReper - d.total) / pretReper) * 100 : null;
 
     const candidati = await db
-      .prepare("SELECT id, denumire, COALESCE(NULLIF(TRIM(cod), ''), cod_generat) AS cod, unitate_masura, pret_achizitie FROM produse WHERE id != ? ORDER BY denumire LIMIT 4000")
+      // Materiile generice întâi (lib/materie-generica.js): se pun în rețetă în locul unui produs anume.
+      .prepare("SELECT id, denumire, COALESCE(NULLIF(TRIM(cod), ''), cod_generat) AS cod, unitate_masura, pret_achizitie, COALESCE(e_generic, 0) AS e_generic FROM produse WHERE id != ? ORDER BY COALESCE(e_generic, 0) DESC, denumire LIMIT 4000")
       .all(p.id);
     // Cantitatea se schimbă pe loc (Vali, 27.11.2026): câmp + „Salvează" pe
     // fiecare rând. Text, nu type=number: „0,85" trebuie primit și el.
@@ -554,7 +555,7 @@ function register(router) {
         <label class="field"><span>Componenta</span>
           <select name="componenta_id" required data-cautabil>
             ${candidati
-              .map((c) => `<option value="${c.id}">${c.cod ? esc(c.cod) + " - " : ""}${esc(c.denumire)}${um(c) ? " · " + esc(um(c)) : ""}${Number(c.pret_achizitie) > 0 ? " · " + Number(c.pret_achizitie).toLocaleString("ro-RO", { maximumFractionDigits: 4 }) + " lei" : " · fără preț"}</option>`)
+              .map((c) => `<option value="${c.id}">${Number(c.e_generic) === 1 ? "GENERIC · " : ""}${c.cod ? esc(c.cod) + " - " : ""}${esc(c.denumire)}${um(c) ? " · " + esc(um(c)) : ""}${Number(c.e_generic) === 1 ? " · FIFO, orice producător" : Number(c.pret_achizitie) > 0 ? " · " + Number(c.pret_achizitie).toLocaleString("ro-RO", { maximumFractionDigits: 4 }) + " lei" : " · fără preț"}</option>`)
               .join("")}
           </select>
         </label>
