@@ -270,6 +270,30 @@ function iese(k, produs, cantitate, umI) {
   await cer("post", `/facturi/${fd}/valideaza`, FIN);
   egal("…dar una doar cu servicii se validează", unul(`SELECT status FROM facturi WHERE id = ${fd}`), "emisa");
 
+  console.log("\n── Factura fără descărcare de stoc (discount și altele) ─────");
+  const corp = (extra) => ({ body: Object.assign({ partener_id: String(P), "produs_id[]": [String(FOLIE)], "denumire[]": ["Discount Ictest Folie"], "cantitate[]": ["-1"], "pret_unitar[]": ["30"], "cota_tva[]": ["21"] }, extra) });
+  const cate = directe().length;
+  r = await cer("get", "/facturi/nou", FIN);
+  bine("financiarul vede bifa „Factură fără descărcare de stoc”, cu fel și motiv", /data-fara-stoc/.test(r.corp) && r.corp.includes('name="fara_stoc_fel"') && r.corp.includes('name="fara_stoc_motiv"'));
+  r = await cer("get", "/facturi/nou", AGENT);
+  bine("agentul n-o vede", !/data-fara-stoc/.test(r.corp));
+  r = await cer("post", "/facturi", AGENT, corp({ fara_stoc: "1", fara_stoc_fel: "discount", fara_stoc_motiv: "discount de volum" }));
+  bine("…și nici n-o poate trimite de mână", directe().length === cate && /doar financiarul/.test(decodeURIComponent(unde(r))));
+  r = await cer("post", "/facturi", FIN, corp({ fara_stoc: "1", fara_stoc_fel: "discount", fara_stoc_motiv: "" }));
+  bine("fără motiv nu se emite", directe().length === cate && /Scrie pe scurt de ce/.test(decodeURIComponent(unde(r))));
+  const miscariInainte = Number(unul(`SELECT COUNT(*) FROM miscari_stoc WHERE produs_id = ${FOLIE}`));
+  r = await cer("post", "/facturi", FIN, corp({ fara_stoc: "1", fara_stoc_fel: "discount", fara_stoc_motiv: "discount 3% pentru volumul din noiembrie" }));
+  const fdisc = q(`SELECT f.id, f.status, f.fara_stoc, f.fara_stoc_fel, f.fara_stoc_motiv, f.fara_stoc_de FROM facturi f WHERE f.partener_id = ${P} AND f.comanda_id IS NULL ORDER BY f.id DESC LIMIT 1`)[0];
+  egal("cu bifă, fel și motiv: se emite chiar cu produs de depozit, cu ce s-a bifat scris pe ea", [directe().length, fdisc.status, Number(fdisc.fara_stoc), fdisc.fara_stoc_fel, fdisc.fara_stoc_motiv, fdisc.fara_stoc_de], [cate + 1, "emisa", 1, "discount", "discount 3% pentru volumul din noiembrie", FIN.nume]);
+  egal("…cu linia pe minus și fără nicio mișcare de stoc", [q(`SELECT cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ${fdisc.id}`).map((l) => [Number(l.cantitate), Number(l.pret_unitar)]), Number(unul(`SELECT COUNT(*) FROM miscari_stoc WHERE produs_id = ${FOLIE}`))], [[[-1, 30]], miscariInainte]);
+  r = await cer("get", `/facturi/${fdisc.id}`, FIN);
+  bine("pagina facturii spune că e fără descărcare de stoc, cu motivul", /data-factura-fara-stoc/.test(r.corp) && r.corp.includes("discount 3% pentru volumul din noiembrie"));
+  const fc = Number(unul(`INSERT INTO facturi (partener_id, directie, serie, status, data_emiterii, agent_id, creata_de, activ, fara_stoc, fara_stoc_fel, fara_stoc_motiv) VALUES (${P}, 'vanzare', 'ICT', 'ciorna', '2026-12-17', ${AGENT.id}, ${AGENT.id}, 1, 1, 'diferenta_pret', 'diferență de preț') RETURNING id`));
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${fc}, ${BANDA}, 'Ictest Banda', 3, 0.5, 21)`);
+  const mb = Number(unul(`SELECT COUNT(*) FROM miscari_stoc WHERE produs_id = ${BANDA}`));
+  await cer("post", `/facturi/${fc}/valideaza`, FIN);
+  egal("o ciornă fără descărcare de stoc se validează fără ieșire din depozit și nu mișcă stocul", [unul(`SELECT status FROM facturi WHERE id = ${fc}`), Number(unul(`SELECT COUNT(*) FROM miscari_stoc WHERE produs_id = ${BANDA}`))], ["emisa", mb]);
+
   curata();
   console.log("\n" + (esecuri ? esecuri + " verificări au picat." : "Toate verificările au trecut."));
   process.exit(esecuri ? 1 : 0);

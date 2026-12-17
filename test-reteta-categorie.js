@@ -168,6 +168,19 @@ const randuri = (p) => q(`SELECT componenta_id, cantitate, categorie FROM retete
   r = await CM.pune([A1, A2, A3], CAT, ADMIN);
   egal("categoria făcută de om, cu trei materii", [r.ok, r.puse, (await MG.produseleCategoriei(CAT)).map((m) => Number(m.id)).sort()], [true, 3, [A1, A2, A3]]);
   egal("regula, fără bază: reprezentantul; unități amestecate; prea largă", [MG.verificaCategoria("X", [{ id: 7, unitate_masura: "kg" }, { id: 3, unitate_masura: "kg" }], 0).reprezentant.id, /unități diferite/.test(MG.verificaCategoria("X", [{ id: 1, unitate_masura: "kg" }, { id: 2, unitate_masura: "buc" }], 0).eroare), /prea largă/.test(MG.verificaCategoria("X", Array.from({ length: MG.MAX_CATEGORIE + 1 }, (_, i) => ({ id: i + 1, unitate_masura: "kg" })), 0).eroare)], [3, true, true]);
+  {
+    // Categoriile se văd și se schimbă și de pe fișa produsului (Vali, 17.12.2026).
+    let rp = await cer("get", `/produse/${B}`, ADMIN, { query: {} });
+    bine("fișa unei materii fără categorie: caseta „Categoria de materie primă”, cu categoriile făcute în listă", rp.cod === 200 && /id="categorie-materie"/.test(rp.corp) && /data-categorie-materie=""/.test(rp.corp) && rp.corp.includes(`>${CAT} (3)</option>`) && rp.corp.includes("în nicio categorie"));
+    rp = await cer("post", `/produse/${B}/categorie-materie`, ADMIN, { body: { categorie: CAT } });
+    egal("pusă în categorie de pe fișă", [colP(B, "categorie_materie"), /catm_ok=/.test(unde(rp))], [CAT, true]);
+    rp = await cer("get", `/produse/${B}`, ADMIN, { query: {} });
+    bine("…fișa arată categoria ei și butonul de scos", rp.corp.includes(`Acum: <strong>${CAT}</strong>`) && rp.corp.includes("Scoate din categorie"));
+    rp = await cer("post", `/produse/${B}/categorie-materie`, ADMIN, { body: { scoate: "1" } });
+    egal("scoasă din categorie de pe fișă", [colP(B, "categorie_materie") || null, /catm_ok=/.test(unde(rp))], [null, true]);
+    rp = await cer("post", `/produse/${B}/categorie-materie`, ADMIN, { body: { categorie: "Nu există" } });
+    bine("o categorie care nu e făcută e refuzată, cu mesaj", /catm_eroare=/.test(unde(rp)) && !(colP(B, "categorie_materie") || ""));
+  }
   r = await cer("post", `/productie/retete/${FIN}/adauga`, ADMIN, { body: { componenta_id: "cat:" + CAT, cantitate: "0,025" } });
   egal("categoria pusă în rețetă din pagina rețetei", randuri(FIN), [[A1, 0.025, CAT]]);
   r = await cer("get", `/productie/retete/${FIN}`, ADMIN, { query: {} });

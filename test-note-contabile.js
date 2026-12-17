@@ -273,9 +273,36 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FV}, ${PF}, 'Nc folie finită', 10, 100, 21), (${FV}, ${MP}, 'Nc jumbo', 5, 20, 21), (${FS}, ${PF}, 'storno', -2, 100, 21), (${FVECHE}, ${PF}, 'veche', 1, 100, 21), (${FA}, NULL, 'Total factură', 1, 500, 21), (${FACT}, NULL, 'Total factură', 1, 6200, 21)`);
   await NC.genereaza();
   const nf = (id, rol) => { const x = q(`SELECT cont_debit, cont_credit, suma FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${id} AND rol = '${rol}'`)[0]; return x ? [x.cont_debit, x.cont_credit, Number(x.suma)] : null; };
-  egal("factură emisă: produsul făcut aici pe 701, cel învățat din Conta pe 707 (contul cel mai folosit), clientul pe analiticul lui", [nf(FV, "venit:701"), nf(FV, "venit:707")], [["4111.00044", "701", 1000], ["4111.00044", "707", 100]]);
+  egal("factură emisă: produsul făcut aici pe 7015, cel învățat din Conta pe 707 (contul cel mai folosit), clientul pe analiticul lui", [nf(FV, "venit:7015"), nf(FV, "venit:707")], [["4111.00044", "7015", 1000], ["4111.00044", "707", 100]]);
   egal("TVA-ul facturii: 4111 = 4427", nf(FV, "tva"), ["4111.00044", "4427", 231]);
-  egal("stornarea iese cu minus, pe aceleași conturi", [nf(FS, "venit:701"), nf(FS, "tva")], [["4111.00044", "701", -200], ["4111.00044", "4427", -42]]);
+  egal("stornarea iese cu minus, pe aceleași conturi", [nf(FS, "venit:7015"), nf(FS, "tva")], [["4111.00044", "7015", -200], ["4111.00044", "4427", -42]]);
+  {
+    // Conturile facturilor se schimbă din pagină (cererea contabilei, 17.12.2026).
+    const STEFA = { id: 98699, nume: "Nc Stefania", rol: "financiar" };
+    let rr = await cer("get", "/financiar/note-contabile", STEFA, { query: { reguli: "1" } });
+    bine("pagina are tabelul „Conturile facturilor”, cu contul de venit, de discount și de TVA", rr.corp.includes('id="conturi-facturi"') && /data-cont-factura="venit_produs"/.test(rr.corp) && /data-cont-factura="discount"/.test(rr.corp) && /data-cont-factura="tva_colectata"/.test(rr.corp));
+    rr = await cer("post", "/financiar/note-contabile/conturi-facturi", STEFA, { body: { cheie: "venit_produs", cont: "abc" } });
+    bine("un cont scris greșit e refuzat", /eroare=/.test(unde(rr)));
+    q(`UPDATE note_contabile SET stare = 'validata' WHERE sursa_tip = 'factura' AND sursa_id = ${FS} AND rol = 'venit:7015'`);
+    rr = await cer("post", "/financiar/note-contabile/conturi-facturi", STEFA, { body: { cheie: "venit_produs", cont: "7017" } });
+    egal("contul de venit schimbat de financiar trece pe nota propusă", [nf(FV, "venit:7015"), nf(FV, "venit:7017")], [null, ["4111.00044", "7017", 1000]]);
+    egal("…dar factura cu venitul deja validat rămâne cum e, fără o a doua notă de venit", [nf(FS, "venit:7015"), nf(FS, "venit:7017")], [["4111.00044", "7015", -200], null]);
+    await cer("post", "/financiar/note-contabile/conturi-facturi", STEFA, { body: { cheie: "venit_marfa", cont: "708" } });
+    egal("contul scris de om trece înaintea celui învățat din Conta", nf(FV, "venit:708"), ["4111.00044", "708", 100]);
+    const FDISC = 98656;
+    q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, firma_id, activ, fara_stoc, fara_stoc_fel, fara_stoc_motiv) VALUES (${FDISC}, 'NCF', 4, ${CL}, 'vanzare', '2031-04-05', 'emisa', ${F1}, 1, 1, 'discount', 'discount de volum')`);
+    q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FDISC}, ${PF}, 'Discount Nc folie', -1, 50, 21)`);
+    await NC.genereaza();
+    egal("factura de discount fără descărcare de stoc: 4111 = 709 cu minus, TVA cu minus", [nf(FDISC, "venit:709"), nf(FDISC, "tva")], [["4111.00044", "709", -50], ["4111.00044", "4427", -10.5]]);
+    q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FDISC}`);
+    q(`DELETE FROM facturi_linii WHERE factura_id = ${FDISC}`);
+    q(`DELETE FROM facturi WHERE id = ${FDISC}`);
+    await cer("post", "/financiar/note-contabile/conturi-facturi", STEFA, { body: { cheie: "venit_produs", cont: "7015" } });
+    await cer("post", "/financiar/note-contabile/conturi-facturi", STEFA, { body: { cheie: "venit_marfa", cont: "707" } });
+    q(`UPDATE note_contabile SET stare = 'propusa' WHERE sursa_tip = 'factura' AND sursa_id = ${FS} AND rol = 'venit:7015'`);
+    await NC.genereaza();
+    egal("puse înapoi conturile din oficiu: nimic rămas în tabelul de reguli, notele ca la început", [q(`SELECT COUNT(*) AS n FROM note_reguli WHERE cheie LIKE 'factura:%'`)[0].n, nf(FV, "venit:7015"), nf(FV, "venit:707")], ["0", ["4111.00044", "7015", 1000], ["4111.00044", "707", 100]]);
+  }
   egal("factura dinainte de 01.11.2026 nu primește note", q(`SELECT COUNT(*) AS n FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FVECHE}`)[0].n, "0");
   egal("factură de furnizor: contul învățat din Conta pentru furnizorul ăsta (3028), pe analiticul lui; TVA pe 4426", [nf(FA, "cost"), nf(FA, "tva")], [["3028", "401.00888", 500], ["4426", "401.00888", 105]]);
   egal("factura legată de o recepție: stocul e în nota recepției, aici rămâne doar TVA-ul", [nf(FACT, "cost"), nf(FACT, "tva")], [null, ["4426", "401.00777", 1302]]);
