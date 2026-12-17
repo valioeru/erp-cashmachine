@@ -196,6 +196,9 @@ function register(router) {
           : ""
       }
 
+      <p style="margin:10px 0"><a class="btn secondary small" href="/productie/retete/categorii-materii" data-spre-categorii-materii>Categoriile materiilor prime</a>
+        <span style="color:var(--text-muted);font-size:13px">— care materii se pot înlocui între ele; ERP-ul propune, tu validezi.</span></p>
+
       <h2>Produsele cu rețetă (${ordonate.length}${cauta ? ` din ${cu.length}` : ""})</h2>
       <form class="filtre" method="get" action="/productie/retete">
         <input type="search" name="q" value="${esc(cauta)}" placeholder="Caută produsul…" style="min-width:280px">
@@ -242,6 +245,110 @@ function register(router) {
   // Vali, 27.11.2026: „să se poată adăuga rețetă nouă […] să se poată alege
   // rețeta la produs nou". Alegi produsul și, dacă vrei, pornești de la rețeta
   // altuia; apoi ajungi pe pagina rețetei, unde o completezi.
+  // ---- Categoriile materiilor prime: propuse de ERP, validate de om -----------
+  // Vali, 17.12.2026: „le sugerezi tu și noi modificăm / validăm" (lib/categorii-materii.js).
+  router.get("/productie/retete/categorii-materii", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const CM = require("../lib/categorii-materii");
+    const toate = await CM.lista();
+    const cauta = String(ctx.query.q || "").trim().toLowerCase();
+    const arata = (m) => !cauta || (m.denumire + " " + m.cod + " " + m.categorie + " " + m.propusa).toLowerCase().includes(cauta);
+    const deValidat = toate.filter((m) => !m.validata && arata(m));
+    const validate = toate.filter((m) => m.validata && arata(m));
+    const rez = CM.rezumat(toate);
+    const cant = (v, um) => (v > 0 ? `${Number(v).toLocaleString("ro-RO", { maximumFractionDigits: 2 })} ${esc(um || "")}` : '<span style="color:var(--text-muted)">—</span>');
+    const optiuni = [...new Set(toate.flatMap((m) => [m.validata ? m.categorie : "", m.propusa]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ro"));
+    const cuPropunere = deValidat.filter((m) => m.propusa).length;
+    const body = `
+      <div class="toolbar"><a class="btn secondary" href="/productie/retete">← Toate rețetele</a></div>
+      <h1>Categoriile materiilor prime</h1>
+      <p class="explic" style="max-width:900px">Aici se spune care materii prime <strong>se pot înlocui între ele</strong>. ERP-ul propune o categorie pentru fiecare, citită din denumire (felul, polimerul, MFI-ul sau culoarea, când scriu).
+        Tu o lași, o schimbi sau scrii alta și o <strong>validezi</strong>; abia atunci se scrie pe produs. O categorie validată se poate alege apoi în rețetă în locul unui produs („CATEGORIE · …”), iar depozitul dă marfa cea mai veche din ea, de la orice producător.
+        Dă <strong>aceeași categorie</strong> doar materiilor care chiar se pot pune una în locul alteia în producție.</p>
+      ${ctx.query.ok ? `<div class="flash" role="status" data-categorii-ok>${esc(String(ctx.query.ok))}</div>` : ""}
+      ${ctx.query.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : ""}
+      <div class="cards">
+        <div class="card"><div class="label">Materii prime</div><div class="value">${toate.length}</div></div>
+        <div class="card"><div class="label">De validat</div><div class="value">${toate.filter((m) => !m.validata).length}</div><div class="mic">${cuPropunere} cu propunere</div></div>
+        <div class="card"><div class="label">Validate</div><div class="value">${toate.filter((m) => m.validata).length}</div><div class="mic">${rez.length} ${rez.length === 1 ? "categorie" : "categorii"}</div></div>
+      </div>
+      <form class="filtre" method="get" action="/productie/retete/categorii-materii">
+        <input type="search" name="q" value="${esc(String(ctx.query.q || ""))}" placeholder="Caută după denumire, cod sau categorie" style="min-width:300px">
+        <button class="btn small" type="submit">Caută</button>
+        ${cauta ? `<a class="btn secondary small" href="/productie/retete/categorii-materii">Arată tot</a>` : ""}
+      </form>
+      <datalist id="categorii-materii-lista">${optiuni.map((o) => `<option value="${esc(o)}">`).join("")}</datalist>
+
+      <h2 id="de-validat">De validat (${deValidat.length})</h2>
+      ${deValidat.length
+        ? `<form method="post" action="/productie/retete/categorii-materii" data-categorii-de-validat>
+            <div class="toolbar" style="gap:8px">
+              <button class="btn" type="submit">Validează ce e bifat</button>
+              <button class="btn secondary small" type="button" onclick="this.closest('form').querySelectorAll('input[data-bifa-propusa]').forEach(function(b){b.checked=true})">Bifează toate cu propunere</button>
+              <button class="btn secondary small" type="button" onclick="this.closest('form').querySelectorAll('input[type=checkbox]').forEach(function(b){b.checked=false})">Debifează tot</button>
+            </div>
+            ${table(
+              ["", "Materie primă", "Categoria de acum", "Categoria propusă (o poți schimba)", "Pe stoc", "În rețete"],
+              deValidat.map((m) => [
+                `<input type="checkbox" name="v_${m.id}" value="1" style="width:auto"${m.propusa ? " data-bifa-propusa" : ""} aria-label="Validează ${esc(m.denumire)}">`,
+                `<a href="/produse/${m.id}" target="_blank">${esc(m.denumire)}</a>${m.cod ? ` <span class="badge gri">${esc(m.cod)}</span>` : ""}`,
+                m.categorie ? esc(m.categorie) : '<span style="color:var(--text-muted)">—</span>',
+                `<input name="c_${m.id}" value="${esc(m.deScris)}" list="categorii-materii-lista" maxlength="80" style="min-width:260px" data-categorie-propusa>${m.propusa ? "" : ' <span style="color:var(--text-muted);font-size:12px">fără propunere: denumirea nu spune destul</span>'}`,
+                cant(m.stoc, m.um),
+                m.retete ? String(m.retete) : '<span style="color:var(--text-muted)">—</span>',
+              ])
+            )}
+            <div class="toolbar"><button class="btn" type="submit">Validează ce e bifat</button></div>
+          </form>`
+        : `<p style="color:var(--text-muted)">${cauta ? "Nimic de validat care să semene cu ce ai căutat." : "Toate materiile prime au categoria validată."}</p>`}
+
+      <h2 id="categorii">Categoriile validate (${rez.length})</h2>
+      ${rez.length
+        ? table(
+            ["Categorie", "Produse", "Pe stoc", "Se poate pune în rețetă"],
+            rez.map((g) => [
+              `<a href="/productie/retete/categorii-materii?q=${encodeURIComponent(g.categorie)}#validate"><strong>${esc(g.categorie)}</strong></a>`,
+              String(g.n),
+              cant(g.stoc, g.um),
+              g.bun ? '<span class="badge verde">da</span>' : `<span class="badge rosu">nu</span> <span style="font-size:12px;color:var(--text-muted)">${esc(g.motiv)}</span>`,
+            ])
+          )
+        : '<p style="color:var(--text-muted)">Încă nicio categorie validată.</p>'}
+
+      <h2 id="validate">Materiile validate (${validate.length})</h2>
+      ${validate.length
+        ? table(
+            ["Materie primă", "Categorie", "Pe stoc", "Validată", ""],
+            validate.map((m) => [
+              `<a href="/produse/${m.id}" target="_blank">${esc(m.denumire)}</a>${m.cod ? ` <span class="badge gri">${esc(m.cod)}</span>` : ""}`,
+              esc(m.categorie || "—"),
+              cant(m.stoc, m.um),
+              `<span style="font-size:12px;color:var(--text-muted)">${esc(m.validata_la)}${m.validata_de ? " · " + esc(m.validata_de) : ""}</span>`,
+              `<form method="post" action="/productie/retete/categorii-materii/${m.id}/redeschide" class="inline-form"><button type="submit" class="link-btn" data-redeschide>Schimbă</button></form>`,
+            ])
+          )
+        : ""}
+    `;
+    send(ctx.res, 200, layout({ user: ctx.user, title: "Categoriile materiilor prime", active: "/productie/retete", body }));
+  });
+  router.post("/productie/retete/categorii-materii", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const b = ctx.body || {};
+    const randuri = Object.keys(b).filter((k) => /^v_\d+$/.test(k) && String(b[k]) === "1").map((k) => ({ id: Number(k.slice(2)), categorie: b["c_" + k.slice(2)] }));
+    const inapoi = "/productie/retete/categorii-materii";
+    if (!randuri.length) return redirect(ctx.res, `${inapoi}?eroare=${encodeURIComponent("N-ai bifat nicio materie. Bifează rândurile pe care le validezi.")}`);
+    const goale = randuri.filter((r) => !String(r.categorie || "").trim()).length;
+    const r = await require("../lib/categorii-materii").valideaza(randuri, ctx.user);
+    // Categoriile schimbate pot atinge rețetele puse pe categorie: costul se recalculează.
+    await cost.recalculeazaRetete().catch(() => null);
+    redirect(ctx.res, `${inapoi}?ok=${encodeURIComponent(`${r.scrise} ${r.scrise === 1 ? "materie validată" : "materii validate"} (${r.schimbate} cu categoria schimbată pe produs).${goale ? ` ${goale} bifate fără categorie scrisă au rămas de validat.` : ""}`)}`);
+  });
+  router.post("/productie/retete/categorii-materii/:pid/redeschide", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    await require("../lib/categorii-materii").devalideaza(ctx.params.pid);
+    redirect(ctx.res, "/productie/retete/categorii-materii?ok=" + encodeURIComponent("Materia e din nou la „De validat”. Categoria de pe produs a rămas cum era până o validezi iar.") + "#de-validat");
+  });
+
   router.get("/productie/retete/noua", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const produse = await require("../lib/cod-vechi").pentruAles(
@@ -570,7 +677,7 @@ function register(router) {
               .join("")}
           </select>
         </label>
-        <p class="mic" style="margin:-6px 0 8px" data-ajutor-categorie>Alege o „CATEGORIE” (sus în listă) în loc de un produs când în producție intră orice produs din ea — de exemplu orice granulă LDPE cu același MFI. Depozitul dă marfa cea mai veche, de la orice producător; prețul e al lotului scos. Categoria se pune pe fiecare produs, în câmpul „Categorie” din nomenclator.</p>
+        <p class="mic" style="margin:-6px 0 8px" data-ajutor-categorie>Alege o „CATEGORIE” (sus în listă) în loc de un produs când în producție intră orice produs din ea — de exemplu orice granulă LDPE cu același MFI. Depozitul dă marfa cea mai veche, de la orice producător; prețul e al lotului scos. Categoriile materiilor prime se validează în <a href="/productie/retete/categorii-materii">Categoriile materiilor prime</a>.</p>
         <label class="field"><span>Cantitate pe o bucată de produs finit</span>
           <input type="number" name="cantitate" step="0.000001" min="0" required placeholder="ex. 0,85">
           <span class="ajutor">Dacă știi consumul pe lot, împarte-l la câte bucăți au ieșit din lot.</span>
