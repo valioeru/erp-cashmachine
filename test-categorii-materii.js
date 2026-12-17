@@ -1,16 +1,17 @@
 "use strict";
-// CATEGORIILE MATERIILOR PRIME: propuse de ERP, validate de om (lib/categorii-materii.js).
+// CATEGORIILE MATERIILOR PRIME: definite de om, cu materiile puse de om (lib/categorii-materii.js).
 //
-// CE A CERUT VALI, 17.12.2026: „Putem să facem și noi categorisirea materiilor
-// prime într-o pagină de configurare… nu, le sugerezi tu și noi modificăm / validăm."
+// CE A CERUT VALI, 17.12.2026: „Tu trebuie să dai categorii definite de noi, băgăm în ele diverse
+// materii prime care pot fi interschimbabile, iar la rețetă aleg ce e în stoc sau ce aleg eu dacă
+// sunt mai multe."
 //
 // CE APĂRĂ:
-//   • propunerea se citește din denumire: felul, polimerul, MFI-ul, culoarea;
-//     denumirea care nu spune destul rămâne fără propunere;
-//   • pe pagină apar doar materiile prime; nimic nu se scrie până nu validează omul;
-//   • se validează doar rândurile bifate, cu categoria scrisă de om (nu cea propusă);
-//   • validarea scrie categoria pe produs, cu jurnal, și categoria se poate pune în rețetă;
-//   • „Schimbă" întoarce materia la „De validat", fără să-i șteargă categoria.
+//   • categoriile le face omul; aceeași de două ori e refuzată; cea goală și nefolosită se șterge;
+//   • materiile se pun în categorie una câte una sau bifate; unități amestecate sunt refuzate;
+//   • categoria din nomenclator (cea cu adaosul) NU se atinge;
+//   • ERP-ul doar spune cu ce seamănă o materie, nu o mută singur;
+//   • categoria cu materii se poate pune în rețetă; categoria cu materii sau pusă în rețete nu se șterge;
+//   • materia scoasă din categorie: rândul de rețetă trece pe altă materie din ea; ultima nu se poate scoate.
 //
 // Pe PostgreSQL real (port 5433), prin psql.
 const path = require("path");
@@ -76,7 +77,7 @@ db.prepare = (sql) => ({
 
 const rute = { get: {}, post: {} };
 const router = { get: (p, h) => { if (!rute.get[p]) rute.get[p] = h; }, post: (p, h) => { if (!rute.post[p]) rute.post[p] = h; }, put: () => {}, delete: () => {} };
-for (const m of ["depozit-livrari", "ct-park", "produse", "retete"]) require(path.join(RAD, "modules", m + ".js")).register(router);
+for (const m of ["produse", "retete"]) require(path.join(RAD, "modules", m + ".js")).register(router);
 
 function res() {
   const o = { cod: 0, antet: {}, corp: "" };
@@ -118,74 +119,76 @@ const CM = require(path.join(RAD, "lib", "categorii-materii.js"));
 const ADMIN = { id: 99801, nume: "Cm Admin", rol: "admin" };
 const M1 = 99821, M2 = 99822, M3 = 99823, M4 = 99824, ALT = 99825, FIN = 99826;
 const PRODUSE = [M1, M2, M3, M4, ALT, FIN];
+const CAT = "Cmtest Granulă LDPE MFI 2", CAT2 = "Cmtest Tuburi";
+const P = "/productie/retete/categorii-materii";
 function curata() {
-  q(`DELETE FROM produse_categorii_jurnal WHERE produs_id IN (${PRODUSE.join(",")})`);
   q(`DELETE FROM retete_istoric WHERE produs_id IN (${PRODUSE.join(",")})`);
   q(`DELETE FROM retete_componente WHERE produs_id IN (${PRODUSE.join(",")})`);
   q(`DELETE FROM produse WHERE id IN (${PRODUSE.join(",")})`);
+  q(`DELETE FROM categorii_materii_prime WHERE nume LIKE 'Cmtest%'`);
   q(`DELETE FROM utilizatori WHERE id = ${ADMIN.id}`);
 }
 const col = (id, c) => unul(`SELECT ${c} FROM produse WHERE id = ${id}`);
+const definite = async () => (await CM.definite()).filter((d) => /^Cmtest/.test(d.nume)).map((d) => d.nume);
 
 (async () => {
-  console.log("── Propunerea, din denumire ─────────────────────────────────");
-  const P = (n) => CM.propune(n);
-  egal("granulă cu polimer; LLDPE nu e luat drept LDPE; metalocen", [P("Granula LLDPE Sabic 6821NE 25kg"), P("LDPE B21/2"), P("HDPE F00952"), P("mLLDPE Exceed 1018")], ["Granulă LLDPE", "Granulă LDPE", "Granulă HDPE", "Granulă mLLDPE"]);
-  egal("MFI-ul scris în denumire intră în categorie", [P("LDPE B21/2 MFI2 aditivat"), P("PP MFI 3.5 homopolimer")], ["Granulă LDPE MFI 2", "Granulă PP MFI 3,5"]);
-  egal("regranulat, cu polimer și culoare", [P("LDPE REGRANULAT COLOR_Ital plast"), P("LDPE REGRANULAT NATUR_Ital Plast (natur)"), P("REGRANULATE NAV103 100")], ["Regranulat LDPE color", "Regranulat LDPE natur", "Regranulat"]);
-  egal("folie și masterbatch", [P("FOLIE FILM 920 X 0.045 LDPE AL/NE CL234"), P("CB_08folie LDPE pungi 410X330"), P("Masterbatch alb 70%")], ["Folie LDPE", "Folie LDPE", "Masterbatch alb"]);
-  egal("denumirea care nu spune destul: fără propunere", [P("Tub carton 76"), P(""), P(null)], ["", "", ""]);
+  console.log("── Cu ce seamănă o materie (doar un ajutor) ─────────────────");
+  const S = (n) => CM.propune(n);
+  egal("din denumire: felul, polimerul, MFI-ul, culoarea", [S("Granula LLDPE Sabic 6821NE 25kg"), S("LDPE B21/2 MFI2 aditivat"), S("LDPE REGRANULAT NATUR_Ital Plast"), S("Masterbatch alb 70%"), S("Tub carton 76")], ["Granulă LLDPE", "Granulă LDPE MFI 2", "Regranulat LDPE natur", "Masterbatch alb", ""]);
 
-  console.log("\n── Pagina ───────────────────────────────────────────────────");
+  console.log("\n── Categoriile le face omul ─────────────────────────────────");
   curata();
   q(`INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol, activ) VALUES (${ADMIN.id}, 'Cm Admin', 'cm@test.ro', 'x', 'y', 'admin', 1)`);
   q(`INSERT INTO produse (id, cod, denumire, unitate_masura, categorie, gestiune, categorie_depozit) VALUES
       (${M1}, 'CM-1', 'Cmtest LDPE LD105BR Exxon', 'kg', 'diverse', 'Materie prima', NULL), (${M2}, 'CM-2', 'Cmtest LDPE 2102 Sabic', 'kg', 'diverse', NULL, 'materie primă'),
       (${M3}, 'CM-3', 'Cmtest LLDPE 6821', 'kg', 'Produse polietilena', 'Materie prima', NULL), (${M4}, 'CM-4', 'Cmtest tub carton', 'buc', NULL, 'Materie prima', NULL),
       (${ALT}, 'CM-A', 'Cmtest LDPE sac gata', 'buc', 'Saci', 'Marfuri', 'produse finite'), (${FIN}, 'CM-F', 'Cmtest sac 80 l', 'buc', NULL, NULL, NULL)`);
-  const mea = async () => (await CM.lista()).filter((m) => PRODUSE.includes(m.id));
-  let l = await mea();
-  egal("în listă sunt doar materiile prime (după gestiune sau categoria simplă), cu propunerea lor", l.map((m) => [m.id, m.propusa, m.deScris, m.validata]), [[M2, "Granulă LDPE", "Granulă LDPE", false], [M1, "Granulă LDPE", "Granulă LDPE", false], [M3, "Granulă LLDPE", "Granulă LLDPE", false], [M4, "", "", false]]);
-  let r = await cer("get", "/productie/retete/categorii-materii", ADMIN, { query: { q: "cmtest" } });
-  bine("pagina: materiile de validat, cu căsuța completată cu propunerea; cea fără propunere o spune", r.cod === 200 && r.corp.includes("data-categorii-de-validat") && r.corp.includes(`name="c_${M1}" value="Granulă LDPE"`) && r.corp.includes(`name="c_${M4}" value=""`) && r.corp.includes("fără propunere") && !r.corp.includes("Cmtest LDPE sac gata"), r.cod);
-  egal("nimic nu s-a scris doar din propunere", [col(M1, "categorie"), col(M1, "categorie_materie_validata_la")], ["diverse", null]);
-  r = await cer("get", "/productie/retete", ADMIN, { query: {} });
-  bine("din Rețete se ajunge la pagină", r.corp.includes("data-spre-categorii-materii"), r.cod);
-
-  console.log("\n── Validarea ────────────────────────────────────────────────");
-  r = await cer("post", "/productie/retete/categorii-materii", ADMIN, { body: { ["c_" + M1]: "Granulă LDPE" } });
-  bine("nimic bifat: nu se scrie nimic, cu mesaj", /eroare=/.test(unde(r)) && col(M1, "categorie") === "diverse", unde(r));
-  r = await cer("post", "/productie/retete/categorii-materii", ADMIN, { body: { ["v_" + M1]: "1", ["c_" + M1]: "  Granulă  LDPE MFI 2 ", ["v_" + M2]: "1", ["c_" + M2]: "Granulă LDPE MFI 2", ["c_" + M3]: "Granulă LLDPE", ["v_" + M4]: "1", ["c_" + M4]: "" } });
-  egal("se scriu doar cele bifate, cu categoria scrisă de om (curățată); nebifata și cea fără categorie rămân", [/ok=/.test(unde(r)), col(M1, "categorie"), col(M2, "categorie"), col(M3, "categorie"), col(M4, "categorie"), Boolean(col(M1, "categorie_materie_validata_la")), col(M1, "categorie_materie_validata_de"), col(M3, "categorie_materie_validata_la"), col(M4, "categorie_materie_validata_la")], [true, "Granulă LDPE MFI 2", "Granulă LDPE MFI 2", "Produse polietilena", null, true, "Cm Admin", null, null]);
-  egal("schimbarea rămâne în jurnalul categoriilor", q(`SELECT vechi, nou, de FROM produse_categorii_jurnal WHERE produs_id = ${M1}`).map((x) => [x.vechi, x.nou, x.de]), [["diverse", "Granulă LDPE MFI 2", "Cm Admin"]]);
-  l = await mea();
-  const rez = CM.rezumat(l);
-  egal("categoria validată: 2 produse, se poate pune în rețetă", rez.map((g) => [g.categorie, g.n, g.bun]), [["Granulă LDPE MFI 2", 2, true]]);
-  r = await cer("get", "/productie/retete/categorii-materii", ADMIN, { query: { q: "cmtest" } });
-  bine("pagina: cele validate au trecut jos, cu cine și când; rămân de validat celelalte două", r.corp.includes("data-redeschide") && r.corp.includes("Cm Admin") && r.corp.includes(`name="c_${M3}"`) && !r.corp.includes(`name="c_${M1}"`), r.cod);
-  r = await cer("post", `/produse/${FIN}/reteta`, ADMIN, { body: { componenta_id: "cat:Granulă LDPE MFI 2", cantitate: "0,02" } });
-  egal("categoria validată se pune în rețetă", [/categorie_ok=/.test(unde(r)), q(`SELECT componenta_id, categorie FROM retete_componente WHERE produs_id = ${FIN}`).map((x) => [Number(x.componenta_id), x.categorie])], [true, [[M1, "Granulă LDPE MFI 2"]]]);
-
-  console.log("\n── Categorii noi ────────────────────────────────────────────");
-  q(`DELETE FROM categorii_materii_prime WHERE nume LIKE 'Cmtest%' OR nume = 'Granulă LDPE MFI 2'`);
-  r = await cer("post", "/productie/retete/categorii-materii/categorie", ADMIN, { body: { nume: "  Cmtest  Granulă LDPE MFI 0,8 " } });
-  egal("categoria nouă se face, cu numele curățat", [/ok=/.test(unde(r)), (await CM.definite()).filter((d) => /^Cmtest/.test(d.nume)).map((d) => [d.nume, d.creat_de])], [true, [["Cmtest Granulă LDPE MFI 0,8", "Cm Admin"]]]);
-  r = await cer("post", "/productie/retete/categorii-materii/categorie", ADMIN, { body: { nume: "cmtest granulă ldpe mfi 0,8" } });
-  bine("aceeași categorie a doua oară (alte litere mari): refuzată", /eroare=/.test(unde(r)) && /exist/.test(decodeURIComponent(unde(r))), unde(r));
-  r = await cer("post", "/productie/retete/categorii-materii/categorie", ADMIN, { body: { nume: " " } });
+  let r = await cer("get", P, ADMIN, { query: { q: "cmtest" } });
+  bine("pagina, la început: formularul „Categorie nouă”, materiile prime fără categorie cu „seamănă cu”, fără produsul finit", r.cod === 200 && r.corp.includes("data-categorie-noua") && r.corp.includes("data-materii-fara-categorie") && r.corp.includes("Cmtest LDPE LD105BR Exxon") && r.corp.includes("data-seamana") && !r.corp.includes("Cmtest LDPE sac gata"), r.cod);
+  r = await cer("post", P + "/categorie", ADMIN, { body: { nume: "  Cmtest  Granulă LDPE MFI 2 " } });
+  egal("categoria nouă, cu numele curățat", [/ok=/.test(unde(r)), await definite()], [true, [CAT]]);
+  r = await cer("post", P + "/categorie", ADMIN, { body: { nume: "cmtest granulă ldpe mfi 2" } });
+  bine("aceeași a doua oară (alte litere): refuzată", /eroare=/.test(unde(r)) && /exist/.test(decodeURIComponent(unde(r))));
+  r = await cer("post", P + "/categorie", ADMIN, { body: { nume: " " } });
   bine("fără nume: refuzată", /eroare=/.test(unde(r)));
-  r = await cer("get", "/productie/retete/categorii-materii", ADMIN, { query: { q: "cmtest" } });
-  bine("pagina: formularul „Categorie nouă”, categoria în lista de ales și în tabel cu 0 produse și „Scoate”", r.corp.includes("data-categorie-noua") && r.corp.includes('<option value="Cmtest Granulă LDPE MFI 0,8">') && r.corp.includes("încă niciun produs validat în ea") && r.corp.includes("data-scoate-categorie"), r.cod);
-  r = await cer("post", "/productie/retete/categorii-materii", ADMIN, { body: { ["v_" + M3]: "1", ["c_" + M3]: "Cmtest Granulă LDPE MFI 0,8" } });
-  egal("materia validată pe categoria nouă", col(M3, "categorie"), "Cmtest Granulă LDPE MFI 0,8");
-  r = await cer("post", "/productie/retete/categorii-materii/categorie/scoate", ADMIN, { body: { nume: "Cmtest Granulă LDPE MFI 0,8" } });
-  egal("scoasă din listă: produsul își păstrează categoria", [/ok=/.test(unde(r)), (await CM.definite()).filter((d) => /^Cmtest/.test(d.nume)).length, col(M3, "categorie")], [true, 0, "Cmtest Granulă LDPE MFI 0,8"]);
-  q(`DELETE FROM categorii_materii_prime WHERE nume LIKE 'Cmtest%' OR nume = 'Granulă LDPE MFI 2'`);
+  await cer("post", P + "/categorie", ADMIN, { body: { nume: CAT2 } });
 
-  console.log("\n── Schimbă ──────────────────────────────────────────────────");
-  r = await cer("post", `/productie/retete/categorii-materii/${M2}/redeschide`, ADMIN, { body: {} });
-  l = await mea();
-  egal("materia se întoarce la „De validat”, cu categoria ei în căsuță (nu propunerea)", [col(M2, "categorie"), col(M2, "categorie_materie_validata_la"), l.find((m) => m.id === M2).validata, l.find((m) => m.id === M2).deScris], ["Granulă LDPE MFI 2", null, false, "Granulă LDPE MFI 2"]);
+  console.log("\n── Materiile le pune omul ───────────────────────────────────");
+  r = await cer("post", P + "/pune", ADMIN, { body: { categorie: CAT, materie_id: String(M1) } });
+  egal("o materie aleasă din listă: pusă în categorie; categoria din nomenclator neatinsă", [/ok=/.test(unde(r)), col(M1, "categorie_materie"), col(M1, "categorie")], [true, CAT, "diverse"]);
+  r = await cer("post", P + "/pune", ADMIN, { body: { categorie: CAT, ["m_" + M2]: "1", ["m_" + M3]: "1" } });
+  egal("mai multe bifate deodată", [col(M2, "categorie_materie"), col(M3, "categorie_materie")], [CAT, CAT]);
+  r = await cer("post", P + "/pune", ADMIN, { body: { categorie: CAT, materie_id: String(M4) } });
+  bine("materie în altă unitate (buc într-o categorie în kg): refuzată, cu motivul", /eroare=/.test(unde(r)) && /unit/.test(decodeURIComponent(unde(r))) && col(M4, "categorie_materie") === null, unde(r));
+  r = await cer("post", P + "/pune", ADMIN, { body: { categorie: "Cmtest Inventată", materie_id: String(M4) } });
+  bine("categorie nedefinită: refuzată — ERP-ul nu face categorii singur", /eroare=/.test(unde(r)) && col(M4, "categorie_materie") === null && (await definite()).length === 2, unde(r));
+  r = await cer("post", P + "/pune", ADMIN, { body: { categorie: CAT } });
+  bine("nimic ales: refuzat", /eroare=/.test(unde(r)));
+  const cat = CM.peCategorii((await CM.lista()).filter((m) => PRODUSE.includes(m.id)), (await CM.definite()).filter((d) => /^Cmtest/.test(d.nume)));
+  egal("categoriile: cea cu trei materii se poate pune în rețetă; cea goală nu", cat.map((g) => [g.categorie, g.materii.length, g.bun, g.goala]), [[CAT, 3, true, false], [CAT2, 0, false, true]]);
+  r = await cer("get", P, ADMIN, { query: { q: "cmtest" } });
+  bine("pagina: categoria cu materiile ei și „Scoate din categorie”; cea goală are „Șterge categoria”; în listă rămâne doar tubul", r.corp.includes(`data-categorie="${CAT}"`) && r.corp.includes("data-scoate-materie") && r.corp.includes("data-scoate-categorie") && r.corp.includes("se poate pune în rețetă") && new RegExp(`name="m_${M4}"`).test(r.corp) && !new RegExp(`name="m_${M1}"`).test(r.corp), r.cod);
+
+  console.log("\n── În rețetă ────────────────────────────────────────────────");
+  r = await cer("get", `/produse/${FIN}`, ADMIN, { query: {} });
+  bine("în lista de componente apare doar categoria cu materii, nu cea goală și nu categoriile din nomenclator", r.corp.includes(`value="cat:${CAT}" data-optiune-categorie>CATEGORIE · ${CAT} — alegi materia la producție (3 materii)`) && !r.corp.includes(`value="cat:${CAT2}"`) && !r.corp.includes('value="cat:diverse"'), r.cod);
+  r = await cer("post", `/produse/${FIN}/reteta`, ADMIN, { body: { componenta_id: "cat:" + CAT, cantitate: "0,02" } });
+  egal("categoria pusă în rețetă", [/categorie_ok=/.test(unde(r)), q(`SELECT componenta_id, categorie FROM retete_componente WHERE produs_id = ${FIN}`).map((x) => [Number(x.componenta_id), x.categorie])], [true, [[M1, CAT]]]);
+  r = await cer("post", `/produse/${FIN}/reteta`, ADMIN, { body: { componenta_id: "cat:diverse", cantitate: "1" } });
+  bine("o categorie din nomenclator nu se poate pune în rețetă", /categorie_eroare=/.test(unde(r)), unde(r));
+
+  console.log("\n── Scoaterea ────────────────────────────────────────────────");
+  r = await cer("post", P + "/categorie/scoate", ADMIN, { body: { nume: CAT } });
+  bine("categoria cu materii nu se șterge", /eroare=/.test(unde(r)) && (await definite()).includes(CAT), unde(r));
+  r = await cer("post", `${P}/materie/${M1}/scoate`, ADMIN, { body: {} });
+  egal("materia scrisă pe rândul rețetei, scoasă din categorie: rândul trece pe altă materie din ea", [/ok=/.test(unde(r)), col(M1, "categorie_materie"), q(`SELECT componenta_id, categorie FROM retete_componente WHERE produs_id = ${FIN}`).map((x) => [Number(x.componenta_id), x.categorie])], [true, null, [[M2, CAT]]]);
+  await cer("post", `${P}/materie/${M3}/scoate`, ADMIN, { body: {} });
+  r = await cer("post", `${P}/materie/${M2}/scoate`, ADMIN, { body: {} });
+  bine("ultima materie a unei categorii puse în rețetă nu se poate scoate", /eroare=/.test(unde(r)) && col(M2, "categorie_materie") === CAT, unde(r));
+  q(`DELETE FROM retete_componente WHERE produs_id = ${FIN}`);
+  r = await cer("post", `${P}/materie/${M2}/scoate`, ADMIN, { body: {} });
+  r = await cer("post", P + "/categorie/scoate", ADMIN, { body: { nume: CAT } });
+  egal("goală și nefolosită: se șterge", [/ok=/.test(unde(r)), await definite()], [true, [CAT2]]);
 
   curata();
   console.log(esecuri ? `\n${esecuri} ESECURI` : "\nTot bine.");

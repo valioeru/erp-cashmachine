@@ -123,6 +123,7 @@ function curata() {
   q(`DELETE FROM retete_istoric WHERE produs_id IN (${PRODUSE.join(",")})`);
   q(`DELETE FROM retete_componente WHERE produs_id IN (${PRODUSE.join(",")})`);
   q(`DELETE FROM produse WHERE id IN (${PRODUSE.join(",")})`);
+  q(`DELETE FROM categorii_materii_prime WHERE nume LIKE 'Rutest%'`);
   q(`DELETE FROM utilizatori WHERE id = ${ADMIN.id}`);
 }
 const rand = (p, c) => q(`SELECT cantitate, cantitate_scrisa, um_scrisa FROM retete_componente WHERE produs_id = ${p} AND componenta_id = ${c}`).map((x) => [Number(x.cantitate), x.cantitate_scrisa == null ? null : Number(x.cantitate_scrisa), x.um_scrisa])[0] || null;
@@ -144,6 +145,8 @@ const rand = (p, c) => q(`SELECT cantitate, cantitate_scrisa, um_scrisa FROM ret
       (${FIN}, 'RU-FIN', 'Rutest sac 80 l', 'buc', NULL, NULL), (${FIN2}, 'RU-FIN2', 'Rutest sac 120 l', 'buc', NULL, NULL),
       (${KG}, 'RU-KG', 'Rutest granulă LDPE', 'kg', 'Rutest Granulă LDPE', 10), (${K2}, 'RU-K2', 'Rutest granulă LDPE 2', 'kg', 'Rutest Granulă LDPE', 10),
       (${BUC}, 'RU-BUC', 'Rutest tub carton', 'buc', NULL, 1), (${ML}, 'RU-ML', 'Rutest bandă', 'ml', NULL, 2)`);
+  q(`INSERT INTO categorii_materii_prime (nume) VALUES ('Rutest Granulă LDPE')`);
+  q(`UPDATE produse SET categorie_materie = 'Rutest Granulă LDPE' WHERE id IN (${KG}, ${K2})`);
   let r = await cer("get", `/produse/${FIN}`, ADMIN, { query: {} });
   bine("formularul: cantitatea e text (primește virgulă) și are lista de unități", r.cod === 200 && /<input name="cantitate" inputmode="decimal"[^>]*data-cantitate-reteta/.test(r.corp) && r.corp.includes("data-um-reteta") && r.corp.includes('<option value="g">g</option>') && !/type="number"[^>]*name="cantitate"/.test(r.corp), r.cod);
   r = await cer("post", `/produse/${FIN}/reteta`, ADMIN, { body: { componenta_id: String(KG), cantitate: "20", um: "g" } });
