@@ -343,6 +343,111 @@ function register(router) {
   });
 
   // ---- Import extras -------------------------------------------------------
+  // ---- Financiar → Extrase: extrasele pe luni, pe firme, bănci și conturi -------
+  // Vali, 17.12.2026 (lib/extrase-luni.js).
+  router.get("/financiar/extrase", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const EL = require("../lib/extrase-luni");
+    const q = ctx.query || {};
+    const luna = EL.lunaBuna(q.luna);
+    const d = await EL.peLuna(luna);
+    const ro = (z) => String(z || "").slice(0, 10).split("-").reverse().join(".");
+    const numeLuna = (l) => { const [a, m] = l.split("-"); return ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie"][Number(m) - 1] + " " + a; };
+    const perioada = (g) => (g.de_la === g.pana_la ? ro(g.de_la) : `${ro(g.de_la)} – ${ro(g.pana_la)}`);
+    const firmaAleasa = Number(q.firma) || 0;
+    const sumar = { conturi: 0, incasari: 0, plati: 0, tranzactii: 0 };
+    const contHtml = (c) => {
+      // Totalurile de sus se adună doar pe lei: valutele nu se amestecă.
+      if (!c.valuta || String(c.valuta).toUpperCase() === "RON") { sumar.incasari += c.incasari; sumar.plati += c.plati; }
+      sumar.conturi++; sumar.tranzactii += c.tranzactii;
+      const stare = !c.extrase.length
+        ? `<span class="badge rosu">niciun extras pe ${esc(numeLuna(luna))}</span>`
+        : c.goluri.length
+        ? `<span class="badge galben">de urcat</span> ${c.goluri.map((g) => esc(perioada(g))).join(", ")}`
+        : `<span class="badge verde">${c.completa ? "luna întreagă" : "la zi"}</span> urcat până la ${ro(c.acoperit)} inclusiv`;
+      const verif = !c.verificare
+        ? ""
+        : c.verificare.bun
+        ? `<span class="badge verde" data-extras-se-inchide>se închide la ban</span>`
+        : `<span class="badge rosu" data-extras-nu-se-inchide>nu se închide</span> din tranzacții ies ${money(c.verificare.socotit)}, extrasul spune ${money(c.soldCapat)} (diferență ${money(c.verificare.diferenta)})`;
+      return `<div class="detail-box" data-extras-cont="${esc(c.cont)}" style="margin-top:12px">
+          <h3 style="margin:0 0 6px">${esc([c.banca, c.valuta].filter(Boolean).join(" · "))} <span style="font-weight:400;font-size:13px;color:var(--text-muted)">${esc(c.cont)}</span></h3>
+          <div class="cards" style="margin:6px 0">
+            <div class="card"><div class="label">Sold la ${ro(d.prima)}</div><div class="value" style="font-size:18px">${c.soldInceput == null ? "—" : money(c.soldInceput)}</div></div>
+            <div class="card"><div class="label">Încasări</div><div class="value" style="font-size:18px">${money(c.incasari)}</div></div>
+            <div class="card"><div class="label">Plăți</div><div class="value" style="font-size:18px">${money(c.plati)}</div></div>
+            <div class="card"><div class="label">Sold la ${c.acoperit ? ro(c.acoperit) : "—"}</div><div class="value" style="font-size:18px">${c.soldCapat == null ? "—" : money(c.soldCapat)}</div></div>
+          </div>
+          <p style="margin:6px 0;font-size:13px">${stare}${verif ? " · " + verif : ""} · ${c.tranzactii} ${c.tranzactii === 1 ? "tranzacție" : "tranzacții"}</p>
+          ${c.extrase.length
+            ? `<details><summary style="cursor:pointer;font-size:13px">Extrasele urcate (${c.extrase.length})</summary>${table(
+                ["Perioada", "Sold inițial", "Sold final", "Tranzacții", "Urcat", "Fișier"],
+                c.extrase.map((e) => [
+                  esc(perioada(e)),
+                  e.sold_initial == null ? "—" : money(e.sold_initial),
+                  e.sold_final == null ? "—" : money(e.sold_final),
+                  String(e.tranzactii || 0),
+                  `<span style="font-size:12px">${esc(String(e.urcat_la || "").slice(0, 16))}${e.urcat_de_nume ? " · " + esc(e.urcat_de_nume) : ""}</span>`,
+                  e.drive_link ? `<a href="${esc(e.drive_link)}" target="_blank" rel="noopener">în Drive</a>` : `<span style="font-size:12px;color:var(--text-muted)">${esc(e.fisier || "nu e în Drive")}</span>`,
+                ])
+              )}</details>`
+            : ""}
+          ${c.toateTranzactiile.length
+            ? `<details data-extras-tranzactii><summary style="cursor:pointer;font-size:13px">Tranzacțiile lunii (${c.toateTranzactiile.length})</summary>${table(
+                ["Data", "Partener", "Detalii", "Încasare", "Plată", ""],
+                c.toateTranzactiile.map((t) => [
+                  esc(ro(t.data)),
+                  esc(t.partener_nume || "—"),
+                  `<span style="font-size:12px">${esc(String(t.descriere || "").slice(0, 160))}</span>`,
+                  Number(t.suma) > 0 ? money(t.suma) : "",
+                  Number(t.suma) < 0 ? money(-Number(t.suma)) : "",
+                  `<a href="/banca/${t.id}" style="font-size:12px">deschide</a>`,
+                ])
+              )}</details>`
+            : ""}
+        </div>`;
+    };
+    const firmeHtml = d.firme
+      .filter((f) => !firmaAleasa || Number(f.firma.id) === firmaAleasa)
+      .map((f) => `<section data-extras-firma="${Number(f.firma.id)}" style="margin-top:22px">
+          <h2 style="margin-bottom:2px">${esc(f.firma.nume)}</h2>
+          ${f.conturi.length
+            ? f.conturi.map(contHtml).join("")
+            : `<p style="color:var(--text-muted)" data-extras-fara-conturi>Niciun extras urcat încă pentru această firmă. Urcă-l mai jos: ERP-ul recunoaște firma și contul din fișier.</p>`}
+        </section>`)
+      .join("");
+    const body = `
+      ${subnavFinanciar("/financiar/extrase", ctx.user)}
+      <h1>Extrase de cont — ${esc(numeLuna(luna))}</h1>
+      <p class="explic" style="max-width:900px">Extrasele urcate, citite și așezate pe luni: fiecare firmă, fiecare bancă, fiecare cont. Sumele lunii se adună din tranzacții, ținute o singură dată fiecare:
+        un extras nou care se suprapune cu unul vechi aduce doar ce e nou și <strong>nu suprascrie nimic</strong>. Evidența începe cu decembrie 2026.</p>
+      ${q.importate !== undefined ? `<p class="flash" role="status" data-mesaj-import>${q.extras ? esc(String(q.extras)) + " " : ""}Extras urcat: <strong>${Number(q.importate) || 0}</strong> tranzacții noi, ${Number(q.sarite) || 0} erau deja urcate și au fost sărite.${q.drive === "0" ? " Fișierul n-a ajuns în Drive." : ""}</p>` : ""}
+      <form class="filtre" method="get" action="/financiar/extrase">
+        <select name="luna" onchange="this.form.submit()" aria-label="Luna">${EL.luni().map((l) => `<option value="${l}"${l === luna ? " selected" : ""}>${esc(numeLuna(l))}</option>`).join("")}</select>
+        <select name="firma" onchange="this.form.submit()" aria-label="Firma"><option value="">toate firmele</option>${d.firme.filter((f) => f.firma.id).map((f) => `<option value="${Number(f.firma.id)}"${Number(f.firma.id) === firmaAleasa ? " selected" : ""}>${esc(f.firma.nume)}</option>`).join("")}</select>
+        <noscript><button class="btn small" type="submit">Arată</button></noscript>
+      </form>
+      __SUMAR__
+      ${firmeHtml}
+      ${d.faraCont.length ? `<p style="margin-top:18px;font-size:13px;color:var(--text-muted)" data-extras-fara-cont>${d.faraCont.length} tranzacții din ${esc(numeLuna(luna))} au venit din fișiere fără cont (CSV simplu) și nu se pot pune pe o bancă; le găsești în <a href="/banca">Bancă</a>.</p>` : ""}
+      <div class="detail-box" style="margin-top:22px" data-extras-urca>
+        <h2 style="margin-top:0">Urcă un extras</h2>
+        <p style="font-size:13px;color:var(--text-muted)">PDF-ul „Extras de cont” de la BRD sau CSV-ul din George Business de la BCR, câte un fișier pe cont. Firma, banca, contul și perioada se citesc din fișier. Poți urca extrase suprapuse: tranzacțiile deja urcate sunt sărite.</p>
+        <form method="post" action="/banca/import" enctype="multipart/form-data" class="filtre">
+          <input type="hidden" name="inapoi" value="extrase">
+          <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf" required>
+          <button class="btn" type="submit">Urcă extrasul</button>
+        </form>
+        <p style="font-size:12px;color:var(--text-muted)">Potrivirea cu facturile și notele contabile se fac în <a href="/banca">Bancă</a>.</p>
+      </div>`.replace("__SUMAR__", () => `<div class="cards" data-extrase-sumar>
+        <div class="card"><div class="label">Conturi</div><div class="value">${sumar.conturi}</div></div>
+        <div class="card"><div class="label">Încasări în lei</div><div class="value">${money(sumar.incasari)}</div></div>
+        <div class="card"><div class="label">Plăți în lei</div><div class="value">${money(sumar.plati)}</div></div>
+        <div class="card"><div class="label">Tranzacții</div><div class="value">${sumar.tranzactii}</div></div>
+      </div>`);
+    send(ctx.res, 200, layout({ user: ctx.user, title: "Extrase de cont", active: "/financiar", body }));
+  });
+
   router.post("/banca/import", async (ctx) => {
     const files = (ctx.body.__files && ctx.body.__files.fisier) || [];
     const file = files[0];
@@ -515,6 +620,11 @@ function register(router) {
     const lei = (n) => Number(n).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const ro = (d) => String(d || "").split("-").reverse().join(".");
     const despre = extras ? `&extras=${encodeURIComponent(`Extras ${extras.banca} ${extras.titular}, ${ro(extras.de)} – ${ro(extras.la)}: ${extras.tranzactii.length} tranzacții, sold final ${lei(extras.sold_final)} ${extras.valuta}, verificat la ban cu totalurile din extras.`)}` : "";
+    // Urcat din Financiar → Extrase: omul se întoarce acolo, pe luna extrasului.
+    if (String((ctx.body || {}).inapoi || "") === "extrase") {
+      const lunaExtras = String((extras ? extras.la : ultimaZi) || "").slice(0, 7);
+      return redirect(ctx.res, `/financiar/extrase?${lunaExtras ? "luna=" + lunaExtras + "&" : ""}importate=${importate}&sarite=${sarite}${driveNota}${despre}`);
+    }
     redirect(ctx.res, `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${driveNota}${despre}`);
   });
 
