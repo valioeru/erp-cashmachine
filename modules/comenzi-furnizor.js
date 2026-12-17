@@ -285,7 +285,13 @@ async function trimiseInDepozit(comandaId) {
 // „De alocat pe raft". Prețul de intrare e în lei pe UM: prețul comenzii ori
 // cursul ei (sau BNR-ul zilei comenzii, ca pe pagină); fără curs rămâne gol și
 // depozitul îl scrie la paleți.
-async function inDepozit(user, c, randuri, data) {
+// `document`: factura sau avizul furnizorului, scris la recepția din
+// Procurement (Vali, 17.12.2026: „recepția se va face în Procurement și acolo
+// să am datele pentru notele contabile neapărat"). Rămâne pe recepție ca
+// „documentul furnizorului": după el își găsește nota recepției factura
+// (lib/note-contabile.js) și tot după el se ia prețul de pe factură
+// (lib/pret-intrare.js). Fără el rămâne, ca înainte, numărul comenzii.
+async function inDepozit(user, c, randuri, data, document) {
   const deTrimis = (randuri || []).filter((x) => nr(x.cant) > EPS_CANT);
   if (!deTrimis.length) return null;
   const REC = require("./receptie");
@@ -317,7 +323,7 @@ async function inDepozit(user, c, randuri, data) {
       {
         sursa: "furnizor",
         partener_id: c.furnizor_id || null,
-        document_extern: c.numar || `comanda #${c.id}`,
+        document_extern: text(document).slice(0, 120) || c.numar || `comanda #${c.id}`,
         data: eData(data) ? data : azi(),
         anuntata_de: (user && user.nume) || "",
         observatii: `Recepția comenzii ${c.numar || "#" + c.id} din Procurement`,
@@ -2383,7 +2389,9 @@ function register(router) {
           </tbody>
         </table>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 2fr;gap:12px;margin-top:10px">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:10px">
+          <label class="field"><span>Factura sau avizul furnizorului (număr)</span><input name="document_furnizor" maxlength="120" autocomplete="off" data-document-furnizor placeholder="ex. FACT 12345 sau AVZ 77" value="${esc(text(q.doc))}">
+            <span class="mic" style="color:var(--text-muted);font-weight:400">Obligatoriu pentru marfa care vine acum: după el se leagă nota contabilă a recepției de factură.</span></label>
           <label class="field"><span>Data recepției</span><input type="date" name="data_receptie" value="${esc(String(c.data_receptie || azi()).slice(0, 10))}"></label>
           <label class="field"><span>&nbsp;</span>
             <label style="font-weight:400"><input type="checkbox" name="tot" value="1" data-tot> a intrat tot ce era comandat</label>
@@ -2512,8 +2520,14 @@ function register(router) {
       }
       plan.push({ l, v, vineAcum, p });
     }
+    // Documentul furnizorului e obligatoriu pentru marfa care vine acum (Vali, 17.12.2026): fără el, nota
+    // contabilă a recepției n-are după ce să-și găsească factura.
+    const documentFurnizor = text(b.document_furnizor).slice(0, 120);
+    if (!documentFurnizor && plan.some((x) => x.vineAcum > EPS_CANT)) {
+      erori.push("Scrie numărul facturii sau al avizului cu care a venit marfa: de el se leagă nota contabilă a recepției.");
+    }
     if (erori.length) {
-      return redirect(ctx.res, `/procurement/comenzi/${id}?eroare_receptie=${encodeURIComponent(("Recepția nu s-a salvat. " + erori.join(" ")).slice(0, 900))}`);
+      return redirect(ctx.res, `/procurement/comenzi/${id}?eroare_receptie=${encodeURIComponent(("Recepția nu s-a salvat. " + erori.join(" ")).slice(0, 900))}${documentFurnizor ? "&doc=" + encodeURIComponent(documentFurnizor) : ""}#receptie`);
     }
 
     const schimbari = [];
@@ -2547,7 +2561,7 @@ function register(router) {
     let dus = null;
     if (deTrimis.length) {
       try {
-        dus = await inDepozit(ctx.user, c, deTrimis, dataRec);
+        dus = await inDepozit(ctx.user, c, deTrimis, dataRec, documentFurnizor);
       } catch (e) {
         console.error(`[comenzi-furnizor] comanda ${c.numar}: marfa n-a intrat în depozit:`, e.message);
         dus = { eroare: e.message };

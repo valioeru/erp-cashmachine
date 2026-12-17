@@ -1322,6 +1322,10 @@ async function puneMarfa(ctx, b, grupuri, cantitatePalet, opt) {
         .prepare("UPDATE ct_paleti SET iesire_plan = ?, iesire_comanda_id = ? WHERE id = ?")
         .run(String(b.iesire_plan), nr(b.iesire_comanda_id) || null, id)
         .catch(() => null);
+      // Direct în producție: comanda de producție pentru care pleacă (Vali, 17.12.2026).
+      if (String(b.iesire_plan) === "productie" && nr(b.iesire_productie_id)) {
+        await db.prepare("UPDATE ct_paleti SET iesire_productie_id = ? WHERE id = ?").run(nr(b.iesire_productie_id), id).catch(() => null);
+      }
     }
     for (const locId of locuri) await db.prepare("INSERT INTO ct_ocupari (palet_id, loc_id) VALUES (?, ?)").run(id, locId);
     // Linia paletului (lib/ct-palet-linii.js): conținutul lui, de unde se vor

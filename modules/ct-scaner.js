@@ -495,7 +495,7 @@ function register(router) {
     const pid = parseInt(ctx.params.id, 10) || 0;
     const plan = await db.prepare("SELECT iesire_plan FROM ct_paleti WHERE id = ?").get(pid).catch(() => null);
     if (plan && plan.iesire_plan) {
-      await db.prepare("UPDATE ct_paleti SET iesire_plan = NULL, iesire_comanda_id = NULL WHERE id = ?").run(pid);
+      await db.prepare("UPDATE ct_paleti SET iesire_plan = NULL, iesire_comanda_id = NULL, iesire_productie_id = NULL WHERE id = ?").run(pid);
       console.log(`[ct-scaner] ${r.palet.cod} pus pe raft de ${(ctx.user && ctx.user.nume) || "?"}: nu mai e pregătit pentru ieșire (era ${plan.iesire_plan})`);
     }
     const pePlan = plan && plan.iesire_plan ? " Nu mai e pregătit pentru ieșire: îl scoți din nou, tot sau o parte, când e cazul." : "";

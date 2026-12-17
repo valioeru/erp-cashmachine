@@ -25,6 +25,14 @@
 //                      fulfillment se face câte un palet fără loc, legat de
 //                      recepție sau de cerere; partea de raft deschide Intrarea
 //                      cu cantitatea ei. Ce nu se alocă rămâne în listă.
+//                      Din 17.12.2026 și „Direct în producție" (Vali: „aici să
+//                      poți da și direct în producție… să am datele pentru
+//                      notele contabile neapărat"): materia nu mai urcă pe
+//                      raft, ci pleacă pe comanda de producție aleasă. Se face
+//                      tot paletul ei, legat de recepție și cu prețul de pe
+//                      recepție — din el ies nota recepției, nota materiei date
+//                      în producție și costul lotului produs —, iar ieșirea se
+//                      deschide cu paletul bifat și comanda de producție aleasă.
 //   Pregătite pentru ieșire
 //                    → paleții făcuți pentru client sau fulfillment, cu butonul
 //                      care deschide ieșirea din CT-Park (la comandă iese avizul,
@@ -111,6 +119,11 @@ async function sectiune(user, query) {
     )
     .all()
     .catch(() => []);
+  // Comenzile de producție în lucru, pentru „Direct în producție".
+  const productii = await require("../lib/loturi").productiiDeschise().catch(() => []);
+  const optProductii =
+    `<option value="">— comanda de producție —</option>` +
+    productii.map((c) => `<option value="${c.id}">${esc(c.numar || "#" + c.id)} · ${esc(String(c.tip_produs || "").slice(0, 60))}${c.client ? " · " + esc(c.client) : ""}</option>`).join("");
   const optComenzi = (ales) =>
     `<option value="">— comanda —</option>` +
     comenzi
@@ -163,6 +176,8 @@ async function sectiune(user, query) {
             <label class="gata-cant" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;font-size:13px">La client, pe comandă <span><input name="q_client" inputmode="decimal" placeholder="0" style="width:90px;text-align:right" aria-label="Cantitate la client"> ${esc(x.um)}</span></label>
             <select name="comanda_id" aria-label="Comanda clientului">${optComenzi(x.comanda_id)}</select>
             <label class="gata-cant" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;font-size:13px">În fulfillment <span><input name="q_fulfillment" inputmode="decimal" placeholder="0" style="width:90px;text-align:right" aria-label="Cantitate în fulfillment"> ${esc(x.um)}</span></label>
+            <label class="gata-cant" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;font-size:13px">Direct în producție <span><input name="q_productie" inputmode="decimal" placeholder="0" style="width:90px;text-align:right" aria-label="Cantitate direct în producție" data-direct-productie> ${esc(x.um)}</span></label>
+            <select name="comanda_productie_id" aria-label="Comanda de producție">${optProductii}</select>
             <label class="gata-cant" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;font-size:13px">Pe raft în CT-Park <span><input name="q_raft" inputmode="decimal" placeholder="0" style="width:90px;text-align:right" aria-label="Cantitate pe raft"> ${esc(x.um)}</span></label>
             <label style="display:flex;gap:6px;align-items:flex-start;margin:0;font-size:12px;color:var(--text-muted)">
               <input type="checkbox" name="peste" value="1" style="margin-top:2px"> <span>a venit mai mult decât scrie aici — se salvează cantitatea pe care o scriu</span></label>
@@ -193,7 +208,7 @@ async function sectiune(user, query) {
   const randGata = (p) => `<tr>
         <td style="min-width:220px"><strong>${esc(p.denumire)}</strong>
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
-            <a class="btn small" href="${esc(p.iesire)}">${p.destinatie === "comanda" ? "Scoate la client →" : p.destinatie === "fulfillment" ? "Scoate în fulfillment →" : "Scoate →"}</a>
+            <a class="btn small" href="${esc(p.iesire)}">${p.destinatie === "comanda" ? "Scoate la client →" : p.destinatie === "fulfillment" ? "Scoate în fulfillment →" : p.destinatie === "productie" ? "Dă în producție →" : "Scoate →"}</a>
             <a class="btn small secondary" data-pregatit-pe-raft="${p.id}" href="/stocuri/ct-park/scaner/intrare/palet/${p.id}" title="Îl pui înapoi pe raft: nu mai e pregătit pentru ieșire; îl scoți din nou, tot sau o parte, când e cazul">${p.adrese ? "Mută pe alt loc" : "Înapoi pe raft"}</a>
             ${p.adrese ? "" : `<form method="post" action="/stocuri/ct-park/gata/palet/${p.id}/renunta" class="inline-form" style="margin:0"
                   onsubmit="return confirm('Desfaci paletul ${esc(p.cod)}? Cantitatea lui se întoarce în lista de alocat.')">
@@ -211,7 +226,7 @@ async function sectiune(user, query) {
             : p.destinatie === "fulfillment"
               ? "în fulfillment"
               : p.destinatie === "productie"
-                ? "în producție"
+                ? `în producție${p.productie_id ? ": " + linkDaca(user, `/productie/${p.productie_id}`, p.productie_numar || "#" + p.productie_id) : ""}`
                 : esc(p.destinatie)
         }<div class="mic" style="color:var(--text-muted)">din ${esc(p.din)}</div></td>
         <td>${linkDaca(user, `/stocuri/ct-park/palet/${p.id}`, p.cod || "#" + p.id)}<div class="mic" style="color:var(--text-muted)">${p.adrese ? "pe <strong>" + esc(p.adrese) + "</strong>" : "fără loc pe raft"}</div></td>
@@ -251,7 +266,7 @@ async function sectiune(user, query) {
         cererile marcate „intrată în stoc” care n-au loc în CT-Park. <strong>Fă paleții și etichetele</strong> face toți
         paleții rândului odată, după prezentarea de la recepție (<code>3 x 400</code> = trei paleți de câte 400); îi lipești
         eticheta și îi pui pe raft de mai jos, cu locul propus lângă marfa la fel. Poți și să împarți pe cantități: o parte
-        la client, o parte în fulfillment, o parte pe raft — ce nu aloci rămâne aici. Ce vine din producție se ia cu
+        la client, o parte în fulfillment, o parte direct în producție (pe o comandă de producție), o parte pe raft — ce nu aloci rămâne aici. Ce vine din producție se ia cu
         cantitatea anunțată; dacă a venit altceva, deschide recepția și numără.
         A rămas materie după ce s-a produs? <a href="/depozit/de-livrat#rest-productie" data-spre-rest-productie>Întoarce restul din producție</a>:
         paletul lui apare apoi mai jos, la cei fără loc pe raft.
@@ -293,7 +308,7 @@ async function sectiune(user, query) {
         gata.length
           ? `<h3 id="pregatite" style="margin:16px 0 4px;font-size:15px">Pregătite pentru ieșire <span class="badge albastru">${gata.length}</span></h3>
       <p style="margin:0 0 8px;font-size:13px;color:var(--text-muted);max-width:900px">
-        Paleții alocați la client sau în fulfillment, încă în depozit. „Scoate” deschide ieșirea din CT-Park cu paletul bifat
+        Paleții alocați la client, în fulfillment sau direct în producție, încă în depozit. „Scoate” deschide ieșirea din CT-Park cu paletul bifat
         (la client iese și avizul); „Renunță” desface paletul și îi întoarce cantitatea în lista de alocat.
         „Întoarce pe stoc” păstrează paletul cu eticheta lui, dar nu-l mai trimite nicăieri: trece la paleții fără loc pe raft, de unde îi dai loc.
       </p>
@@ -409,12 +424,19 @@ function register(router) {
       const n = Number(t.replace(/\s/g, "").replace(",", "."));
       return Number.isFinite(n) ? n : NaN;
     };
-    const parti = { client: citit(b.q_client), fulfillment: citit(b.q_fulfillment), raft: citit(b.q_raft) };
+    const parti = { client: citit(b.q_client), fulfillment: citit(b.q_fulfillment), productie: citit(b.q_productie), raft: citit(b.q_raft) };
     if (Object.values(parti).some((v) => !Number.isFinite(v) || v < 0)) return inapoi(ctx, "gata_eroare", "Cantitățile se scriu ca numere, de la zero în sus.");
-    const total = Math.round((parti.client + parti.fulfillment + parti.raft) * 1000) / 1000;
-    if (!(total > GP.EPS)) return inapoi(ctx, "gata_eroare", "Scrie cât pleacă la client, cât în fulfillment sau cât pui pe raft.");
+    const total = Math.round((parti.client + parti.fulfillment + parti.productie + parti.raft) * 1000) / 1000;
+    if (!(total > GP.EPS)) return inapoi(ctx, "gata_eroare", "Scrie cât pleacă la client, cât în fulfillment, cât dai în producție sau cât pui pe raft.");
     const cid = parseInt(b.comanda_id, 10) || 0;
     if (parti.client > GP.EPS && !cid) return inapoi(ctx, "gata_eroare", "Alege comanda clientului pe care pleacă partea pentru client.");
+    // Direct în producție: pe o comandă de producție în lucru, ca lotul și prețul materiei să rămână pe ea.
+    const cpid = parseInt(b.comanda_productie_id, 10) || 0;
+    if (parti.productie > GP.EPS) {
+      if (!cpid) return inapoi(ctx, "gata_eroare", "Alege comanda de producție pe care pleacă partea dată în producție.");
+      const deschise = await require("../lib/loturi").productiiDeschise().catch(() => []);
+      if (!deschise.some((c) => Number(c.id) === cpid)) return inapoi(ctx, "gata_eroare", "Comanda de producție aleasă nu mai e în lucru. Alege alta.");
+    }
     const peste = String(b.peste || "") === "1";
 
     // Cât e de alocat acum, și de unde se face paletul.
@@ -429,7 +451,7 @@ function register(router) {
       ramas = rand ? rand.ramas : 0;
       um = rand ? rand.um : "";
       const REC = require("./receptie");
-      faPalet = (dest, q) => REC.livrareDirecta(ctx.user, x.receptie_id, x.linie_id, dest, dest === "comanda" ? cid : "", q, { peste });
+      faPalet = (dest, q) => REC.livrareDirecta(ctx.user, x.receptie_id, x.linie_id, dest, dest === "comanda" ? cid : "", q, { peste, comanda_productie_id: dest === "productie" ? cpid : "" });
       intrare = `${INTRARE}?receptie_linie=${x.linie_id}`;
     } else {
       const a = await GP.cerere(ctx.params.id);
@@ -437,24 +459,23 @@ function register(router) {
       ramas = a.ramas;
       um = a.um;
       faPalet = async (dest, q) => {
-        const ids = await require("./ct-park").puneMarfa(
-          { user: ctx.user },
-          {
-            produs_id: a.produs_id || "",
-            um: a.um,
-            furnizor_id: a.furnizor_id || "",
-            categorie: a.categorie,
-            observatii: `Direct ${dest === "fulfillment" ? "în fulfillment" : "la client"} din ${a.numar}`,
-            aprovizionare_id: a.aprovizionare_id,
-            iesire_plan: dest,
-            iesire_comanda_id: dest === "comanda" ? cid : "",
-          },
-          [[]],
-          q,
-          { faraPret: true }
-        );
+        const CT = require("./ct-park");
+        const marfa = {
+          produs_id: a.produs_id || "",
+          um: a.um,
+          furnizor_id: a.furnizor_id || "",
+          categorie: a.categorie,
+          observatii: `Direct ${dest === "fulfillment" ? "în fulfillment" : dest === "productie" ? "în producție" : "la client"} din ${a.numar}`,
+          aprovizionare_id: a.aprovizionare_id,
+          iesire_plan: dest,
+          iesire_comanda_id: dest === "comanda" ? cid : "",
+          iesire_productie_id: dest === "productie" ? cpid : "",
+        };
+        // Spre producție prețul e obligatoriu, ca la raft (modules/receptie.js, livrareDirecta).
+        if (dest === "productie" && !(await CT.pretInRegula(marfa))) return { eroare: `Marfa din ${a.numar} n-are preț de intrare. Pune-o întâi pe raft, cu prețul scris, sau scrie prețul pe produs; apoi o dai în producție.` };
+        const ids = await CT.puneMarfa({ user: ctx.user }, marfa, [[]], q, { faraPret: dest !== "productie" });
         if (!ids.length) return { eroare: "Paletul nu s-a putut face." };
-        const qs = new URLSearchParams({ palet: String(ids[0]), destinatie: dest, ...(dest === "comanda" ? { comanda_id: String(cid) } : {}), motiv: `livrare directă din ${a.numar}` });
+        const qs = new URLSearchParams({ palet: String(ids[0]), destinatie: dest, ...(dest === "comanda" ? { comanda_id: String(cid) } : {}), ...(dest === "productie" ? { comanda_productie_id: String(cpid) } : {}), motiv: `${dest === "productie" ? "direct în producție" : "livrare directă"} din ${a.numar}` });
         return { ok: true, url: "/stocuri/ct-park/iesire?" + qs.toString(), palet: Number(ids[0]) };
       };
       intrare = `${INTRARE}?aprovizionare=${a.aprovizionare_id}`;
@@ -470,8 +491,8 @@ function register(router) {
 
     // Întâi paleții pentru ieșire; partea de raft se pune din Intrare.
     const facute = [];
-    for (const dest of ["comanda", "fulfillment"]) {
-      const q = dest === "comanda" ? parti.client : parti.fulfillment;
+    for (const dest of ["comanda", "fulfillment", "productie"]) {
+      const q = dest === "comanda" ? parti.client : dest === "fulfillment" ? parti.fulfillment : parti.productie;
       if (!(q > GP.EPS)) continue;
       const r = await faPalet(dest, q);
       if (!r || r.eroare) return inapoi(ctx, "gata_eroare", (r && r.eroare) || "Paletul nu s-a putut face.");
@@ -480,7 +501,7 @@ function register(router) {
     if (parti.raft > GP.EPS) return redirect(ctx.res, `${intrare}&cantitate=${encodeURIComponent(String(parti.raft))}${peste ? "&peste=1" : ""}`);
     // O singură ieșire: se deschide direct, ca până acum.
     if (facute.length === 1) return redirect(ctx.res, facute[0].url);
-    const spus = facute.map((f) => `${cant(f.q)} ${um} ${f.dest === "comanda" ? "la client" : "în fulfillment"}`.replace(/\s+/g, " "));
+    const spus = facute.map((f) => `${cant(f.q)} ${um} ${f.dest === "comanda" ? "la client" : f.dest === "fulfillment" ? "în fulfillment" : "în producție"}`.replace(/\s+/g, " "));
     return redirect(
       ctx.res,
       `${INTRARE}?gata_ok=${encodeURIComponent(`Pregătit: ${spus.join(", ")}. Le scoți de jos, din „Pregătite pentru ieșire”.`)}#pregatite`

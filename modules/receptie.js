@@ -1458,6 +1458,8 @@ async function livrareDirecta(user, id, lid, destinatieCeruta, comandaCeruta, ca
   }
   const cantitate = ceruta == null ? ramas : Math.round(ceruta * 1000) / 1000;
   const cidPlan = destinatie === "comanda" ? parseInt(comandaCeruta, 10) || r.comanda_id || null : null;
+  // Direct în producție (Vali, 17.12.2026): pentru ce comandă de producție pleacă.
+  const cpPlan = destinatie === "productie" ? parseInt(opt && opt.comanda_productie_id, 10) || null : null;
   const CT = require("./ct-park");
   // Fără denumire nu se face palet (modules/ct-park.js, areNume).
   if (!CT.areNume({ produs_id: l.produs_id, produs_text: l.produs_text })) {
@@ -1466,27 +1468,37 @@ async function livrareDirecta(user, id, lid, destinatieCeruta, comandaCeruta, ca
   // De la cine e marfa: furnizorul recepției sau, la marfa din producție,
   // furnizorul ales acolo pentru material (lib/furnizor-comanda.js).
   const fz = await require("../lib/furnizor-comanda").furnizorReceptiei(r);
+  const marfa = {
+    produs_id: l.produs_id || "",
+    produs_text: l.produs_id ? "" : l.produs_text || "",
+    um: l.um || l.unitate_masura || "",
+    lot: l.lot || "",
+    pret_unitar: l.pret_unitar == null ? "" : String(l.pret_unitar),
+    furnizor_id: fz.furnizor_id || "",
+    furnizor_text: fz.furnizor_id ? "" : fz.furnizor_text || "",
+    observatii: `Direct ${destinatie === "productie" ? "în producție" : "la livrare"} din recepția ${r.numar || "#" + r.id}`,
+    receptie_id: r.id,
+    receptie_linie_id: l.id,
+    iesire_plan: destinatie,
+    iesire_comanda_id: cidPlan || "",
+    iesire_productie_id: cpPlan || "",
+  };
+  // SPRE PRODUCȚIE PREȚUL E OBLIGATORIU (Vali, 17.12.2026: „să am datele pentru
+  // notele contabile neapărat"): din prețul paletului ies nota recepției, nota
+  // materiei date în producție și costul lotului produs. Marfa făcută de noi
+  // rămâne scutită, ca la raft (modules/ct-park.js, intraSiFaraPret).
+  if (destinatie === "productie" && !(await CT.pretInRegula(marfa))) {
+    return { eroare: `Rândul din recepția ${r.numar || "#" + r.id} n-are preț de intrare. Scrie-l pe recepție, apoi dă marfa în producție: fără el, comanda de producție și notele contabile ar rămâne fără cost.`, faraPret: true };
+  }
   const ids = await CT.puneMarfa(
     { user },
-    {
-      produs_id: l.produs_id || "",
-      produs_text: l.produs_id ? "" : l.produs_text || "",
-      um: l.um || l.unitate_masura || "",
-      lot: l.lot || "",
-      pret_unitar: l.pret_unitar == null ? "" : String(l.pret_unitar),
-      furnizor_id: fz.furnizor_id || "",
-      furnizor_text: fz.furnizor_id ? "" : fz.furnizor_text || "",
-      observatii: `Direct la livrare din recepția ${r.numar || "#" + r.id}`,
-      receptie_id: r.id,
-      receptie_linie_id: l.id,
-      iesire_plan: destinatie,
-      iesire_comanda_id: cidPlan || "",
-    },
+    marfa,
     [[]],
     cantitate,
-    // Pleacă direct, fără raft: prețul se ia dacă ERP-ul îl știe, dar lipsa
-    // lui nu oprește livrarea (modules/ct-park.js, pretDeIntrare).
-    { faraPret: true }
+    // Pleacă direct la client sau în fulfillment, fără raft: prețul se ia dacă
+    // ERP-ul îl știe, dar lipsa lui nu oprește livrarea (modules/ct-park.js,
+    // pretDeIntrare).
+    { faraPret: destinatie !== "productie" }
   );
   if (!ids.length) return { eroare: "Paletul pentru livrare nu s-a putut face." };
   const cid = cidPlan || "";
@@ -1494,7 +1506,8 @@ async function livrareDirecta(user, id, lid, destinatieCeruta, comandaCeruta, ca
     palet: String(ids[0]),
     destinatie,
     ...(cid ? { comanda_id: String(cid) } : {}),
-    motiv: `livrare directă din recepția ${r.numar || "#" + r.id}`,
+    ...(cpPlan ? { comanda_productie_id: String(cpPlan) } : {}),
+    motiv: `${destinatie === "productie" ? "direct în producție" : "livrare directă"} din recepția ${r.numar || "#" + r.id}`,
   });
   return { ok: true, url: "/stocuri/ct-park/iesire?" + q.toString(), palet: Number(ids[0]), cantitate };
 }
