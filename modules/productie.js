@@ -2482,10 +2482,12 @@ function register(router) {
     if (!poateAlegeFurnizor(ctx.user)) return redirect(ctx.res, inapoi);
     const r = await require("../lib/necesar-sugerat").cereTot(id, ctx.user);
     if (!r.gasita) return redirect(ctx.res, "/productie");
+    // Rândurile pe categorie cu mai multe materii pe stoc (sau niciuna) le alege omul (lib/necesar-sugerat.js).
+    const alese = (r.deAles || []).length ? ` La ${r.deAles.length === 1 ? "categoria" : "categoriile"} ${r.deAles.map((x) => "„" + x + "”").join(", ")} alege tu materia din listă și apasă „Cere”.` : "";
     const mesaj = r.adaugate
-      ? `${r.adaugate} ${r.adaugate === 1 ? "materie primă cerută" : "materii prime cerute"} din depozit, cu cantitățile propuse. Depozitul le vede la „De dat în producție”.${r.fara.length ? " Fără cantitate au rămas: " + r.fara.join(", ") + "." : ""}`
+      ? `${r.adaugate} ${r.adaugate === 1 ? "materie primă cerută" : "materii prime cerute"} din depozit, cu cantitățile propuse. Depozitul le vede la „De dat în producție”.${r.fara.length ? " Fără cantitate au rămas: " + r.fara.join(", ") + "." : ""}${alese}`
       : "";
-    redirect(ctx.res, inapoi + (mesaj ? "?ok_materie=" + encodeURIComponent(mesaj) : r.fara.length ? "?eroare_materie=" + encodeURIComponent("Nimic de cerut automat: ingredientele n-au cantitate propusă. Scrie cât la fiecare și apasă „Cere”.") : ""));
+    redirect(ctx.res, inapoi + (mesaj ? "?ok_materie=" + encodeURIComponent(mesaj) : r.fara.length ? "?eroare_materie=" + encodeURIComponent("Nimic de cerut automat: ingredientele n-au cantitate propusă. Scrie cât la fiecare și apasă „Cere”." + alese) : alese ? "?eroare_materie=" + encodeURIComponent("Nimic de cerut automat." + alese) : ""));
   });
   router.post("/productie/:id/materie/:cheie/scoate", async (ctx) => {
     const id = parseInt(ctx.params.id, 10);

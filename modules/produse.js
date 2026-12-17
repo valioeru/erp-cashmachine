@@ -884,7 +884,7 @@ function register(router) {
         ["Componentă", "Cantitate necesară", "UM", ""],
         componente.map((c) => [
           categoriiRetetei.has(Number(c.componenta_id))
-            ? ((k) => `<span class="badge albastru" data-componenta-categorie>CATEGORIE</span> <strong>${esc(k.categorie)}</strong> <span style="color:var(--text-muted);font-size:12px">— orice produs din ea, cel mai vechi de pe stoc (FIFO)</span>
+            ? ((k) => `<span class="badge albastru" data-componenta-categorie>CATEGORIE</span> <strong>${esc(k.categorie)}</strong> <span style="color:var(--text-muted);font-size:12px">— materia se alege la producție: cea de pe stoc, sau care vrei dacă sunt mai multe</span>
                 <div style="font-size:12px;color:var(--text-muted)">${k.produse.map((m) => `${esc(m.denumire)} (${cantG(m.stoc)} ${esc(m.unitate_masura || "")} pe stoc)`).join(" · ")}</div>`)(categoriiRetetei.get(Number(c.componenta_id)))
             : esc(c.denumire),
           ((v) => esc(v.text) + (v.egal ? ` <span style="font-size:12px;color:var(--text-muted)" data-egal-in-um>${esc(v.egal)}</span>` : ""))(require("../lib/reteta-unitate").arata(c, c.unitate_masura)),
@@ -943,7 +943,7 @@ function register(router) {
               <label class="field"><span>Adaugă componentă</span>
                 <select name="componenta_id" required data-cautabil>${
                   // Categoriile întâi (Vali, 17.12.2026: „componenta să fie generică, nu produsul"; lib/materie-generica.js).
-                  categoriiGen.map((k) => `<option value="cat:${esc(k.categorie)}" data-optiune-categorie>CATEGORIE · ${esc(k.categorie)} — orice produs din ea, FIFO (${k.n} ${k.n === 1 ? "produs" : "produse"})</option>`).join("") +
+                  categoriiGen.map((k) => `<option value="cat:${esc(k.categorie)}" data-optiune-categorie>CATEGORIE · ${esc(k.categorie)} — alegi materia la producție (${k.n} ${k.n === 1 ? "materie" : "materii"})</option>`).join("") +
                   // Materiile generice întâi: de obicei pe ele le cauți (lib/materie-generica.js).
                   genericeToate.concat(toateProdusele.filter((p) => Number(p.e_generic) !== 1)).map((p) => `<option value="${p.id}">${Number(p.e_generic) === 1 ? "GENERIC · " : ""}${p.cod ? esc(p.cod) + " - " : ""}${esc(p.denumire)}${Number(p.e_generic) === 1 ? " (FIFO, orice producător)" : ""}</option>`).join("")
                 }</select>
@@ -955,7 +955,7 @@ function register(router) {
               <button type="submit" class="btn small">Adaugă în rețetă</button>
               <p class="mic" style="margin:6px 0 0">Variante de materie primă (alta în locul unei componente, aleasă la intrarea în producție):
                 <a href="/productie/retete/${produs.id}#variante">pe pagina rețetei</a>.</p>
-              <p class="mic" style="margin:4px 0 0">Alege o „CATEGORIE” în loc de un produs când în producție intră orice produs din ea (de exemplu orice granulă LDPE cu același MFI): depozitul dă marfa cea mai veche, de la orice producător, iar prețul e al lotului scos. Categoria se pune pe fiecare produs, în câmpul „Categorie”.</p>
+              <p class="mic" style="margin:4px 0 0">Alege o „CATEGORIE” în loc de o materie anume când în producție poate intra oricare din materiile ei; materia se alege la comanda de producție (cea de pe stoc, sau care vrei dacă sunt mai multe). Categoriile se fac în <a href="/productie/retete/categorii-materii">Categoriile materiilor prime</a>.</p>
             </form>`
           : ""
       }
@@ -1054,7 +1054,7 @@ function register(router) {
       const r = await require("../lib/materie-generica").puneCategoria({ produsId: ctx.params.id, categorie: String(componenta_id).slice(4), cantitate: q.cantitate, user: ctx.user });
       if (r.ok) await RU.tineMinteCategorie(db, ctx.params.id, r.categorie, q);
       if (r.ok) await require("../lib/cost").recalculeazaRetete().catch(() => null);
-      return redirect(ctx.res, `/produse/${ctx.params.id}?${r.ok ? "categorie_ok=" + encodeURIComponent(`Rețeta cere acum categoria „${r.categorie}”: orice produs din ea (${r.produse}), cel mai vechi de pe stoc.`) : "categorie_eroare=" + encodeURIComponent(r.eroare)}#reteta-adauga`);
+      return redirect(ctx.res, `/produse/${ctx.params.id}?${r.ok ? "categorie_ok=" + encodeURIComponent(`Rețeta cere acum categoria „${r.categorie}” (${r.produse} ${r.produse === 1 ? "materie" : "materii"}): materia se alege la producție.`) : "categorie_eroare=" + encodeURIComponent(r.eroare)}#reteta-adauga`);
     }
     if (componenta_id && q.ok) {
       await RT.pune({ produsId: ctx.params.id, componentaId: componenta_id, cantitate: q.cantitate, sursa: "om", user: ctx.user });
