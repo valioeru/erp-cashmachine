@@ -193,6 +193,15 @@ const CA_ACUM = [[1, 20000, 0.42], [2, 100, 7.1]];
     bine("fără rând în istoric", BAZA.istoric.length === 0, BAZA.istoric);
   }
 
+  console.log("\nFără preț nu se salvează nici modificarea (Vali, 18.12.2026)");
+  {
+    for (const [ce, pret] of [["gol", ""], ["zero", "0"]]) {
+      const r = await cheama("POST", "/comenzi/:id/editare", { id: "5" }, formular([[1, 20000, pret], [2, 100, 7.1]]), ADMIN);
+      bine(`prețul ${ce} pe o linie: formularul se întoarce cu „Linia 1 nu are preț”`, r.stare !== 302 && /Linia 1 nu are preț/.test(r.text || ""), r.stare + " " + String(r.unde || ""));
+    }
+    bine("…comanda a rămas neatinsă", BAZA.istoric.length === 0, BAZA.istoric);
+  }
+
   console.log("\nSalvare fără nicio schimbare");
   {
     const r = await cheama("POST", "/comenzi/:id/editare", { id: "5" }, formular(CA_ACUM), OWNER_CLIENT);
