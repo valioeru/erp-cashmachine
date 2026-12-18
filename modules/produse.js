@@ -380,7 +380,9 @@ function register(router) {
             </form>
           </details>`
         : "";
-      return tva + setare + peCategorii;
+      // Gestiunile: listă, gestiuni noi și mutarea codurilor (Vali, 18.12.2026; modules/gestiuni-produse.js).
+      const gestiuni = '<p style="margin:0 0 10px"><a class="btn small secondary" href="/produse/gestiuni" data-link-gestiuni>Gestiuni: listă, gestiuni noi, mută coduri</a></p>';
+      return gestiuni + tva + setare + peCategorii;
     },
     fields: [
       {
