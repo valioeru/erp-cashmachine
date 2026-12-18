@@ -140,6 +140,25 @@ function register(router) {
           <div class="form-actions" style="margin-top:8px"><a class="btn secondary small" href="/depozit/aprovizionare">Validează sau închide cererile</a></div>
         </div>`
       : "";
+    // CERUT DE FULFILMENT (Vali, 18.12.2026; lib/ff-comenzi.js): marfa pe care fulfilmentul o cere pentru
+    // comenzile Sameday trimise spre el. Se dă cu „Adu în fulfillment"; cererea se închide singură la intrare.
+    const FF = await require("../lib/ff-comenzi").cereriDeschise().catch((e) => { console.error("[de-livrat] cererile fulfilmentului:", e.message); return []; });
+    const cereriFulfilment = FF.length
+      ? `<h2 id="cerut-fulfilment" style="margin-top:26px">Cerut de fulfilment — ${FF.length}</h2>
+         <div class="detail-box" data-cereri-fulfilment style="margin-bottom:14px;border-left:5px solid #22262b">
+          <p style="margin:0 0 8px;max-width:820px;color:var(--text-muted);font-size:13px">Marfă cerută de fulfilment pentru comenzile Sameday. Apasă pe palet ca să o dai: paletul (sau partea din el) iese din depozit și intră în stocul de fulfilment, iar cererea se închide singură.</p>
+          <div style="overflow-x:auto">${table(["Produs", "Cerut", "Pentru comanda", "Cerut de", "De pe paleții (cei mai vechi întâi)", ""], FF.map((f) => [
+            `${f.cod ? `<span class="badge gri">${esc(f.cod)}</span> ` : ""}${esc(f.denumire)}`,
+            `<b style="font-size:16px">${IN.cant(f.ramas)} ${esc(f.um || "")}</b>${f.adus > 0 ? `<div style="font-size:12px;color:var(--text-muted)">din ${IN.cant(f.cantitate)}; venit ${IN.cant(f.adus)}</div>` : ""}`,
+            f.comanda_id ? `<a href="/comenzi/${f.comanda_id}">${esc(f.comanda_numar || "#" + f.comanda_id)}</a>` : "—",
+            `${esc(f.cerut_de || "")}<div style="font-size:12px;color:var(--text-muted)">${esc(String(f.creata_la || "").slice(0, 16))}</div>`,
+            f.paleti.length
+              ? f.paleti.map((p) => `<a href="/fulfillment/intrare?palet=${p.palet_id}${Number(p.cantitate) > f.ramas + 0.0005 ? "&cantitate=" + f.ramas : ""}" data-da-fulfilment="${p.palet_id}">${esc(p.cod)}</a> · ${p.loc ? esc(p.loc) : "fără loc"} · ${IN.cant(p.cantitate)} ${esc(p.um || "")}`).join("<br>")
+              : '<span class="badge rosu">nu e pe stoc</span>',
+            poateDepozit(ctx.user) ? `<form method="post" action="/fulfillment/cereri/${f.id}/inchide" class="inline-form"><input type="hidden" name="inapoi" value="depozit"><button class="btn small secondary" type="submit" data-inchide-cerere-ff="${f.id}" title="Nu avem marfa sau nu mai e de dat">Închide</button></form>` : "",
+          ]))}</div>
+        </div>`
+      : "";
     const nrProductie = DP.comenzi.filter((x) => x.deDat).length + DP.cereri.length;
     // RĂMAS DIN PRODUCȚIE (Vali, 17.12.2026): marfa dată pe comenzi care nu mai au card — terminate — sau fără
     // comandă. Fără lista asta, restul nu se mai putea întoarce după ce producția termina comanda.
@@ -207,9 +226,11 @@ function register(router) {
         <div class="card"><div class="label">De scos din depozit</div><div class="value">${lista.filter((x) => !x.inProductie).length}</div><div style="font-size:12px">${lista.filter((x) => !x.inProductie).reduce((s, x) => s + x.linii.length, 0)} produse</div></div>
         <div class="card" style="border-left:4px solid #2f5d9c"><div class="label">În producție</div><div class="value" data-cate-in-productie>${lista.filter((x) => x.inProductie).length}</div><div style="font-size:12px">urmează să intre în depozit</div></div>
         <div class="card" style="border-left:4px solid #c07018"><div class="label">De dat în producție</div><div class="value" data-cate-de-dat-productie>${nrProductie}</div><div style="font-size:12px">${carduriProductie || cereriProductie ? '<a href="#de-dat-productie">vezi mai jos</a>' : "nimic cerut"}${rest.length ? ` · <a href="#rest-productie" data-rest-link>de întors din producție: ${rest.length}</a>` : ""}</div></div>
+        ${FF.length ? `<div class="card" style="border-left:4px solid #22262b"><div class="label">Cerut de fulfilment</div><div class="value" data-cate-cerut-fulfilment>${FF.length}</div><div style="font-size:12px"><a href="#cerut-fulfilment">vezi mai jos</a></div></div>` : ""}
         ${admin ? `<div class="card"><div class="label">De îndrumat</div><div class="value">${deIndrumat.length}</div><div style="font-size:12px"><a href="#de-indrumat">vezi mai jos</a></div></div>` : ""}
       </div>
       ${carduri}
+      ${cereriFulfilment}
       ${sectiuneProductie}
       ${sectiuneAdmin}`;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Depozit — de livrat", active: "/depozit", body }));

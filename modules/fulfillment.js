@@ -46,6 +46,7 @@ function subtabs(activ) {
   const linkuri = [
     [CALE, "Comenzile zilei"],
     [`${CALE}/pending`, "În așteptare"],
+    [`${CALE}/comenzi`, "Comenzi Sameday de livrat"],
     [`${CALE}/stoc`, "Stoc"],
     [`${CALE}/intrare`, "Intrare din depozit"],
     [`${CALE}/retururi`, "Retururi"],
@@ -258,6 +259,94 @@ function register(router) {
       }
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Fulfillment", active: CALE, body }));
+  });
+
+  // ---- Comenzile Sameday trimise spre fulfilment (Vali, 18.12.2026; lib/ff-comenzi.js) ----
+  // Administratorul trimite comanda zilnică Sameday „spre fulfilment". Aici se vede ce e pe
+  // stocul de fulfilment, se cere depozitului ce lipsește (omul scrie cât) și se livrează:
+  // stocul de fulfilment scade, iese avizul, iar comanda se poate factura.
+  router.get(`${CALE}/comenzi`, async (ctx) => {
+    const FC = require("../lib/ff-comenzi");
+    const AV = require("../lib/aviz");
+    const lista = await FC.comenzi();
+    const carduri = lista
+      .map((s) => {
+        const c = s.comanda;
+        const randuri = s.linii.map((l) => [
+          `${l.cod ? `<span class="badge gri">${esc(l.cod)}</span> ` : ""}${esc(l.denumire)}`,
+          `${cant(l.comandat)} ${esc(l.um)}${l.livrat > 0 ? `<div style="font-size:12px;color:var(--text-muted)">livrat ${cant(l.livrat)}</div>` : ""}`,
+          l.deLivrat > FC.EPS ? `<b>${cant(l.deLivrat)}</b>` : '<span class="badge verde">livrat tot</span>',
+          l.deLivrat > FC.EPS ? (l.lipsa > FC.EPS ? `${cant(l.pleaca)} <span class="badge rosu" data-ff-lipsa>lipsesc ${cant(l.lipsa)}</span>` : `<span class="badge verde">${cant(l.pleaca)} pe stoc</span>`) : "—",
+          l.cerut > FC.EPS ? `<span class="badge galben" data-ff-cerut>${cant(l.cerut)} cerute</span>` : "—",
+          l.deLivrat > FC.EPS && l.lipsa > FC.EPS
+            ? `<form method="post" action="${CALE}/comenzi/${c.id}/cere" class="inline-form" style="display:flex;gap:6px;align-items:center">
+                 <input type="hidden" name="linie_id" value="${l.id}">
+                 <input name="cantitate" inputmode="decimal" autocomplete="off" value="${l.deCerut > FC.EPS ? String(l.deCerut).replace(".", ",") : ""}" placeholder="cât ceri" style="width:110px" required> ${esc(l.um)}
+                 <button class="btn small secondary" type="submit" data-ff-cere="${l.id}">Cere din depozit</button></form>`
+            : "",
+        ]);
+        const cereri = s.cereri.length
+          ? `<div style="margin-top:8px;font-size:13px"><b>Cerute depozitului:</b> ${s.cereri
+              .map((x) => {
+                const l = s.linii.find((y) => Number(y.id) === Number(x.linie_id));
+                return `<form method="post" action="${CALE}/cereri/${x.id}/inchide" class="inline-form" style="display:inline-flex;gap:6px;align-items:center;margin-right:12px">
+                  ${cant(x.cantitate)} ${esc(x.um || "")} ${esc(l ? l.denumire : "")}${nr(x.adus) > 0 ? ` (venit ${cant(x.adus)})` : ""} · ${esc(x.cerut_de || "")}
+                  <button class="btn small secondary" type="submit" data-ff-renunta="${x.id}" title="Cererea nu mai e de adus">renunță</button></form>`;
+              })
+              .join("")}</div>`
+          : "";
+        return `<div class="detail-box" data-ff-comanda="${c.id}" style="margin-bottom:14px;border-left:5px solid #22262b">
+          <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between">
+            <div><strong style="font-size:17px">${esc(c.numar || "#" + c.id)}</strong> · ${esc(c.client)} <span class="badge negru">spre fulfilment</span></div>
+            <div style="font-size:13px">livrare: <b>${dataRo(c.data_livrare_promisa || c.data_livrare_ceruta) || "—"}</b></div>
+          </div>
+          <div style="overflow-x:auto;margin-top:8px">${table(["Produs", "Comandat", "De livrat", "Din stocul de fulfilment", "Cerut depozitului", "Cere ce lipsește"], randuri)}</div>
+          ${cereri}
+          <form method="post" action="${CALE}/comenzi/${c.id}/livreaza" class="inline-form" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px">
+            ${s.poatePleca
+              ? `${AV.alegeFirma("cm", { compact: true })}
+                 <button class="btn" type="submit" data-ff-livreaza="${c.id}">${s.totPeStoc ? "Livrează din fulfilment și fă avizul" : "Livrează ce e pe stoc și fă avizul"}</button>
+                 ${s.totPeStoc ? "" : '<span style="font-size:13px;color:var(--text-muted)">pleacă doar ce e pe stoc; restul rămâne pe comandă</span>'}`
+              : '<span style="font-size:13px;color:var(--danger)">Nimic din comandă nu e pe stocul de fulfilment: cere marfa din depozit.</span>'}
+            <a class="btn secondary small" href="/comenzi/${c.id}">Comanda</a>
+          </form>
+        </div>`;
+      })
+      .join("");
+    const body = `
+      ${subtabs(`${CALE}/comenzi`)}
+      ${mesaje(ctx.query)}
+      <h1 style="margin:6px 0 2px">Comenzi Sameday de livrat din fulfilment</h1>
+      <p style="margin:0 0 12px;color:var(--text-muted);font-size:13px;max-width:980px">
+        Comenzile Sameday pe care administratorul le-a trimis „spre fulfilment”. Marfa pleacă din stocul de aici:
+        la „Livrează” stocul de fulfilment scade, se face avizul, iar comanda se poate factura. Ce lipsește se cere
+        depozitului, cu cantitatea scrisă de tine; cererea apare la Depozit → De livrat și se închide singură când
+        marfa intră aici, prin <a href="${CALE}/intrare">Intrare din depozit</a>.
+      </p>
+      ${carduri || '<p data-ff-nimic>Nicio comandă Sameday trimisă spre fulfilment acum. O trimite un administrator, de pe pagina comenzii: „spre fulfilment”.</p>'}
+    `;
+    send(ctx.res, 200, layout({ user: ctx.user, title: "Fulfillment — comenzi de livrat", active: CALE, body }));
+  });
+
+  router.post(`${CALE}/comenzi/:id/cere`, async (ctx) => {
+    const b = ctx.body || {};
+    const r = await require("../lib/ff-comenzi").cere({ comandaId: ctx.params.id, linieId: b.linie_id, cantitate: b.cantitate, user: ctx.user });
+    redirect(ctx.res, `${CALE}/comenzi?${r.ok ? "ok=" + encodeURIComponent(`Cerut depozitului: ${cant(r.cantitate)} ${r.um} ${r.denumire}.`) : "eroare=" + encodeURIComponent(r.eroare)}`);
+  });
+
+  router.post(`${CALE}/cereri/:id/inchide`, async (ctx) => {
+    const r = await require("../lib/ff-comenzi").inchideCerere(ctx.params.id, ctx.user);
+    // Depozitul închide cererea din lista lui și rămâne acolo.
+    const inapoi = String((ctx.body || {}).inapoi || "") === "depozit" ? "/depozit/de-livrat" : `${CALE}/comenzi`;
+    redirect(ctx.res, `${inapoi}?${r.ok ? "ok=" + encodeURIComponent("Cererea către depozit a fost închisă.") : "eroare=" + encodeURIComponent(r.eroare)}`);
+  });
+
+  router.post(`${CALE}/comenzi/:id/livreaza`, async (ctx) => {
+    const r = await require("../lib/ff-comenzi").livreaza({ comandaId: ctx.params.id, user: ctx.user, firma: (ctx.body || {}).firma });
+    if (!r.ok) return redirect(ctx.res, `${CALE}/comenzi?eroare=${encodeURIComponent(r.eroare)}`);
+    const ce = r.linii.map((l) => `${cant(l.cantitate)} ${l.um} ${l.denumire}`).join("; ");
+    const text = `Livrat din fulfilment: ${ce}. ` + (r.aviz ? `Aviz ${r.aviz.serie} ${r.aviz.numar}.` : `Avizul NU s-a făcut (${r.avizEroare}); fă-l din Avize.`) + (r.totul ? " Comanda e gata de livrare și se poate factura." : " Restul rămâne de livrat.");
+    redirect(ctx.res, `${CALE}/comenzi?ok=${encodeURIComponent(text)}`);
   });
 
   // ---- Ce stă în urmă ---------------------------------------------------
@@ -509,14 +598,14 @@ function register(router) {
                    ${paleti
                      .map(
                        (p) =>
-                         `<option value="${p.id}">${esc(p.nume)} · ${cant(p.cantitate)} ${esc(p.um || "")}${p.lot ? " · lot " + esc(p.lot) : ""} · ${esc(p.adrese || "")}</option>`
+                         `<option value="${p.id}"${Number(ctx.query.palet) === Number(p.id) ? " selected" : ""}>${esc(p.nume)} · ${cant(p.cantitate)} ${esc(p.um || "")}${p.lot ? " · lot " + esc(p.lot) : ""} · ${esc(p.adrese || "")}</option>`
                      )
                      .join("")}
                  </select>
                </label>
                <div style="display:grid;grid-template-columns:1fr 2fr;gap:14px">
                  <label class="field">Cât aduci
-                   <input type="number" name="cantitate" min="0" step="0.001" placeholder="gol = tot paletul">
+                   <input type="number" name="cantitate" min="0" step="0.001" placeholder="gol = tot paletul" value="${nr(ctx.query.cantitate) > 0 ? esc(String(nr(ctx.query.cantitate))) : ""}">
                  </label>
                  <label class="field">Observații<input name="observatii" placeholder="ex. pentru comenzile de marți"></label>
                </div>
@@ -598,6 +687,9 @@ function register(router) {
         ctx.user ? ctx.user.id : null,
         String(b.observatii || "").slice(0, 300) || null
       );
+
+    // Marfa cerută de fulfilment pentru comenzile Sameday a venit: cererile deschise ale produsului se scad (lib/ff-comenzi.js).
+    await require("../lib/ff-comenzi").laIntrare(palet.produs_id, cat, ctx.user).catch((e) => console.error("[fulfillment] cererile către depozit:", e.message));
 
     if (tot) {
       // Paletul întreg pleacă: iese din depozit și își eliberează locurile.
