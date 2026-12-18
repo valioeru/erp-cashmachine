@@ -169,6 +169,23 @@ function curata() {
   const dimProprii = await cer("/calculator/cutii", ADMIN, { q_carton: "s" + BC, q_lung: "1500", q_lat: "800" });
   bine("dimensiunile scrise de om rămân ale lui", dimProprii.corp.includes('name="q_lung" value="1500"'));
 
+  // Vali, 18.12.2026: „pe lângă cartonul selectat, să poți băga și un preț al plăcii manual".
+  const placaCutie = (h) => Number(((h.match(/Placă \(carton\)<\/span>[\s\S]{0,120}?(\d[\d.]*,\d+|\d+)/) || [])[1] || "0").replace(/\./g, "").replace(",", "."));
+  bine("pagina are câmpul „Preț placă, scris de mână”, cu moneda", pg.corp.includes('name="q_pret_placa" data-pret-placa') && pg.corp.includes('name="q_pret_moneda"') && !pg.corp.includes("data-pret-placa-manual"));
+  const mEur = await cer("/calculator/cutii", ADMIN, { q_lung: "2000", q_lat: "1000", q_placi: "1", q_pret_placa: "1,2" });
+  bine("1,2 €/placă pe o placă de 2 m²: caseta spune 600 €/1000 m²", mEur.corp.includes("data-pret-placa-manual") && /preț scris de mână[\s\S]{0,200}1,2 € \/ placă[\s\S]{0,80}600 €\/1000 m²/.test(mEur.corp), (mEur.corp.match(/data-pret-placa-manual[\s\S]{0,400}/) || [""])[0].replace(/\s+/g, " ").slice(0, 300));
+  egal("…și cartonul din costul cutiei e exact prețul scris: 1,2 €/cutie", placaCutie(mEur.corp), 1.2);
+  bine("…câmpul rămâne completat, ca linkul să țină calculul", /name="q_pret_placa"[^>]*value="1,2"/.test(mEur.corp));
+  const mDoua = await cer("/calculator/cutii", ADMIN, { q_lung: "2000", q_lat: "1000", q_placi: "2", q_pret_placa: "1.2" });
+  egal("două plăci pe cutie: 2,4 €/cutie", placaCutie(mDoua.corp), 2.4);
+  const mLei = await cer("/calculator/cutii", ADMIN, { q_lung: "2000", q_lat: "1000", q_placi: "1", q_pret_placa: String(curs * 2).replace(".", ","), q_pret_moneda: "RON" });
+  bine("în lei: se împarte la curs (2 € pe placă → 1.000 €/1000 m²)", mLei.corp.includes("lei / placă") && /÷ curs/.test(mLei.corp) && Math.abs(placaCutie(mLei.corp) - 2) < 0.0002, placaCutie(mLei.corp));
+  const mPeste = await cer("/calculator/cutii", ADMIN, { q_carton: "s" + BC, q_lot: "1500", q_pret_placa: "0,5" });
+  bine("cu un carton ales și preț de mână: câștigă prețul de mână, cartonul dă doar formatul", mPeste.corp.includes("data-pret-placa-manual") && !mPeste.corp.includes("data-carton-ales") && /dă doar formatul plăcii/.test(mPeste.corp) && mPeste.corp.includes('name="q_lung" value="2007"') && Math.abs(placaCutie(mPeste.corp) - 0.5) < 0.0002, placaCutie(mPeste.corp));
+  bine("…iar costul cutiei diferă de cel cu prețul din stoc", costCutie(mPeste.corp) > 0 && costCutie(mPeste.corp) !== costCutie(scump.corp), [costCutie(mPeste.corp), costCutie(scump.corp)].join(" / "));
+  const mZero = await cer("/calculator/cutii", ADMIN, { q_carton: "s" + BC, q_lot: "1500", q_pret_placa: "0" });
+  bine("0 sau gol: rămâne prețul cartonului ales", !mZero.corp.includes("data-pret-placa-manual") && mZero.corp.includes("data-carton-ales") && costCutie(mZero.corp) === costCutie(scump.corp));
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri` : "\nToate verificările trec.");
   process.exit(esecuri ? 1 : 0);
