@@ -215,6 +215,27 @@ const pal = (cod, c, zi) => {
   bine("paletul întors așteaptă raftul în Intrare marfă", (await require(path.join(RAD, "lib", "ct-scaner.js")).faraLoc("toate")).some((p) => p.cod === "RT-DPT-B-1"));
   r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(iesB), cantitate: "260", inapoi: "rest" } });
   bine("întors tot: ieșirea iese din listă", /ok=/.test(unde(r)) && !(await DP.deIntors(14, [])).some((d) => d.iesire_id === iesB));
+  // Vali, 18.12.2026: „dacă pun cantitate 0 întoarsă, adică am folosit tot, și dau întoarcere, nu dispare din listă".
+  const iesA = Number(unul(`SELECT i.id FROM ct_iesiri i JOIN ct_paleti p ON p.id = i.palet_id WHERE i.comanda_productie_id = ${CP2} AND p.cod = 'RT-DPT-A-1'`));
+  bine("ieșirea cealaltă e încă în listă, cu 150 de întors", (await DP.deIntors(14, [])).some((d) => d.iesire_id === iesA && d.ramas === 150));
+  const paletiInainte = Number(unul("SELECT COUNT(*) FROM ct_paleti"));
+  const costInainte = (await CL.productie(CP2)).materie;
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", COLEG, { body: { iesire_id: String(iesA), cantitate: "0", inapoi: "rest" } });
+  bine("un agent nu închide restul cu 0", /eroare=/.test(unde(r)) && (await DP.deIntors(14, [])).some((d) => d.iesire_id === iesA));
+  r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(iesA), cantitate: "0", inapoi: "rest", rest_zile: "14" } });
+  bine("cu 0 (s-a folosit tot): fără eroare, înapoi la lista de rest", /ok=/.test(unde(r)) && /folosit%20tot/.test(unde(r)) && /rest_zile=14#rest-productie$/.test(unde(r)), unde(r));
+  bine("…rândul iese din listă", !(await DP.deIntors(14, [])).some((d) => d.iesire_id === iesA) && !(await DP.deIntors(45, [])).some((d) => d.iesire_id === iesA));
+  egal("…fără palet nou și fără schimbare de cost", [Number(unul("SELECT COUNT(*) FROM ct_paleti")) - paletiInainte, (await CL.productie(CP2)).materie], [0, costInainte]);
+  egal("…cu cine și când a închis", q(`SELECT rest_inchis_de, rest_inchis_la IS NOT NULL AS pus FROM ct_iesiri WHERE id = ${iesA}`).map((x) => [x.rest_inchis_de, x.pus]), [["Dp Depozit", "t"]]);
+  bine("…iar marfă neconformă se mai poate întoarce din ea", (await require(path.join(RAD, "lib", "neconform.js")).iesiriProductie(45)).some((x) => Number(x.id) === iesA));
+  egal("„0,0” și „0.000” sunt tot zero; „0,5” și gol nu", ["0,0", "0.000", " 0 ", "0,5", "", "10"].map(require(path.join(RAD, "lib", "neconform.js")).eZero), [true, true, true, false, false, false]);
+  r = await cer("get", "/depozit/de-livrat", DEP, { query: {} });
+  bine("pagina spune ce face 0", r.corp.includes("scrie <b>0</b>") && !r.corp.includes(`data-intoarce-rest-terminat="${iesA}"`));
+  // Pe cardul unei comenzi în lucru: rândul rămâne (e istoricul a ce s-a dat), dar fără „Întoarce".
+  q(`UPDATE comenzi_productie SET status = 'in_lucru', finalizata_etape_la = NULL WHERE id = ${CP2}`);
+  r = await cer("get", "/depozit/de-livrat", DEP, { query: {} });
+  bine("pe cardul comenzii în lucru, ieșirea închisă arată „folosit tot”", r.corp.includes(`data-de-dat-productie="${CP2}"`) && r.corp.includes("data-rest-inchis"), r.corp.includes("data-rest-inchis"));
+  q(`UPDATE comenzi_productie SET status = 'finalizata' WHERE id = ${CP2}`);
   q(`UPDATE ct_iesiri SET data = '2026-10-01' WHERE comanda_productie_id = ${CP2}`);
   bine("ieșirile mai vechi de 14 zile nu mai sunt în lista scurtă", !(await DP.deIntors(14, [])).some((d) => d.productie_id === CP2));
   r = await cer("get", "/depozit/de-livrat", DEP, { query: { rest_zile: "45" } });

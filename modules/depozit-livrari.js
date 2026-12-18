@@ -87,7 +87,9 @@ function register(router) {
                 `<a href="/stocuri/ct-park/palet/${d.palet_id}">${esc(d.palet || "#" + d.palet_id)}</a><div style="font-size:12px;color:var(--text-muted)">lot ${esc(d.lot || "—")} · ${dataRo(d.data)}</div>`,
                 esc(d.denumire),
                 `${IN.cant(d.cantitate)} ${esc(d.um)}${d.intors ? `<div style="font-size:12px;color:var(--text-muted)">întors ${IN.cant(d.intors)}</div>` : ""}`,
-                poateDepozit(ctx.user) && d.cantitate > 0.0005
+                d.rest_inchis
+                  ? '<span class="badge verde" data-rest-inchis>folosit tot</span>'
+                  : poateDepozit(ctx.user) && d.cantitate > 0.0005
                   ? `<form method="post" action="/depozit/de-livrat/intoarce-rest" class="inline-form" style="display:flex;gap:6px;align-items:center">
                        <input type="hidden" name="iesire_id" value="${d.iesire_id}">
                        <input name="cantitate" inputmode="decimal" autocomplete="off" placeholder="cât se întoarce" style="width:130px" required> ${esc(d.um)}
@@ -147,7 +149,7 @@ function register(router) {
     const restProductie = poateDepozit(ctx.user)
       ? `<div class="detail-box" id="rest-productie" data-rest-productie style="margin-bottom:14px;background:#fdf3e6;border-left:5px solid ${ORANJ}">
           <strong>Rămas din producție — întoarce restul</strong> <span class="badge" style="background:${ORANJ};color:#fff" data-rest-cate>${rest.length}</span>
-          <p style="margin:4px 0 8px;max-width:820px;color:var(--text-muted);font-size:13px">Marfa dată în producție în ultimele ${zileRest} zile, pe comenzi deja terminate sau fără comandă. Dacă a rămas ceva după ce s-a produs, scrie cât și apasă „Întoarce”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft.
+          <p style="margin:4px 0 8px;max-width:820px;color:var(--text-muted);font-size:13px">Marfa dată în producție în ultimele ${zileRest} zile, pe comenzi deja terminate sau fără comandă. Dacă a rămas ceva după ce s-a produs, scrie cât și apasă „Întoarce”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft. Dacă s-a folosit tot, scrie <b>0</b> și apasă „Întoarce”: rândul iese din listă, fără nicio mișcare de stoc.
             ${zileRest === DPL.ZILE_REST_MAX ? `<a href="/depozit/de-livrat#rest-productie">Doar ultimele ${DPL.ZILE_REST} zile</a>` : `<a href="/depozit/de-livrat?rest_zile=${DPL.ZILE_REST_MAX}#rest-productie" data-rest-mai-vechi>Arată ${DPL.ZILE_REST_MAX} de zile</a>`}</p>
           ${rest.length
             ? `<input type="search" data-rest-cauta placeholder="caută după palet, marfă sau comanda de producție" autocomplete="off" style="width:100%;max-width:420px;margin-bottom:8px">
@@ -228,11 +230,13 @@ function register(router) {
     if (!ctx.user) return redirect(ctx.res, "/login");
     if (!poateDepozit(ctx.user)) return redirect(ctx.res, "/depozit/de-livrat?eroare=" + encodeURIComponent("Restul îl întoarce depozitul."));
     const b = ctx.body || {};
-    const r = await require("../lib/neconform").dinProductie({ iesireId: b.iesire_id, cantitate: b.cantitate, user: ctx.user, bun: true });
+    const NC = require("../lib/neconform");
+    // „0" = s-a folosit tot: nu se întoarce nimic, ieșirea doar iese din listă (Vali, 18.12.2026).
+    const r = NC.eZero(b.cantitate) ? await NC.inchideRest({ iesireId: b.iesire_id, user: ctx.user }) : await NC.dinProductie({ iesireId: b.iesire_id, cantitate: b.cantitate, user: ctx.user, bun: true });
     // Din lista „Rămas din producție" te întorci tot la ea, cu aceeași fereastră de zile.
     const dinRest = String(b.inapoi || "") === "rest";
     const zile = dinRest && /^\d{1,3}$/.test(String(b.rest_zile || "")) ? `&rest_zile=${b.rest_zile}` : "";
-    redirect(ctx.res, `/depozit/de-livrat?${r.ok ? "ok=" + encodeURIComponent(`S-au întors în depozit ${IN.cant(r.cantitate)} ${r.um}, pe paletul ${r.cod}. Așteaptă raftul în Intrare marfă.`) : "eroare=" + encodeURIComponent(r.eroare)}${zile}#${dinRest ? "rest-productie" : "de-dat-productie"}`);
+    redirect(ctx.res, `/depozit/de-livrat?${r.ok && r.inchis ? "ok=" + encodeURIComponent(`Nimic de întors din paletul ${r.cod}: s-a folosit tot. Rândul a ieșit din listă.`) : r.ok ? "ok=" + encodeURIComponent(`S-au întors în depozit ${IN.cant(r.cantitate)} ${r.um}, pe paletul ${r.cod}. Așteaptă raftul în Intrare marfă.`) : "eroare=" + encodeURIComponent(r.eroare)}${zile}#${dinRest ? "rest-productie" : "de-dat-productie"}`);
   });
 
   router.post("/comenzi/:id/indrumare", async (ctx) => {
