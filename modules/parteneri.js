@@ -179,7 +179,15 @@ function register(router) {
                    title="Ia de la ANAF, după CUI, Nr. Reg. Com. pentru toți partenerii români care nu-l au încă. Ce e deja scris nu se schimbă.">
                    Completează Reg. Com. din ANAF
                  </button>
-               </form>`
+               </form>
+               <form method="post" action="/parteneri/cui-tva-anaf" class="inline-form"
+                     onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Se întreabă ANAF…'">
+                 <button class="btn secondary" type="submit"
+                   title="Întreabă ANAF, după CUI, cine e înregistrat în scopuri de TVA și pune sau scoate „RO” din fața CUI-ului. Merge și singur, o dată pe săptămână.">
+                   Verifică TVA (RO) la ANAF
+                 </button>
+               </form>
+               <a class="btn secondary" href="/parteneri/cui-tva">CUI-uri schimbate</a>`
             : ""
         }
       </div>
@@ -311,6 +319,51 @@ function register(router) {
     const buf = XLS.carte([foaie, filtre]);
     const eticheta = tip === "client" ? "clienti" : tip === "furnizor" ? "furnizori" : "parteneri";
     send(ctx.res, 200, buf, XLS.antete(`${eticheta}-cash-machine-${acum.slice(0, 10)}`, buf.length));
+  });
+
+  // CUI cu „RO” sau fără, după ANAF (lib/cui-tva.js). Vali, 18.12.2026.
+  // Înaintea CRUD-ului, din același motiv ca exportul.
+  router.post("/parteneri/cui-tva-anaf", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const inapoi = (camp, m) => redirect(ctx.res, `/parteneri?${camp}=${encodeURIComponent(m)}`);
+    if (!poateExporta(ctx.user)) return inapoi("eroare", "Doar administratorul poate verifica TVA-ul la ANAF.");
+    const CT = require("../lib/cui-tva");
+    let r;
+    try {
+      r = await CT.actualizeaza({ cine: ctx.user.nume || "administrator" });
+    } catch (e) {
+      console.error("[parteneri] ANAF TVA:", e.message);
+      return inapoi("eroare", "Nu s-a putut întreba ANAF: " + e.message + " Nu s-a schimbat nimic.");
+    }
+    return inapoi("ok", CT.rezumat(r) + (r.schimbati.length ? " Lista: Parteneri → CUI-uri schimbate." : ""));
+  });
+
+  router.get("/parteneri/cui-tva", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poateExporta(ctx.user)) return redirect(ctx.res, "/parteneri");
+    const CT = require("../lib/cui-tva");
+    const [lista, ultima] = [await CT.schimbari(500), await CT.ultima()];
+    const body = `
+      <p><a class="btn secondary" href="/parteneri">← Parteneri</a></p>
+      <p style="color:var(--text-muted);max-width:760px">„RO” în fața CUI-ului înseamnă înregistrat în scopuri de TVA.
+        ERP-ul întreabă ANAF o dată pe săptămână și corectează singur CUI-urile românești. Ultima verificare:
+        <strong>${esc(ultima || "încă nu s-a făcut")}</strong>. CUI-urile străine și partenerii negăsiți la ANAF rămân neatinși.</p>
+      ${
+        lista.length
+          ? table(
+              ["Când", "Partener", "Era", "Acum", "La ANAF", "Cine"],
+              lista.map((m) => [
+                esc(String(m.la || "").slice(0, 16)),
+                `<a href="/parteneri/${m.partener_id}">${esc(m.nume || "#" + m.partener_id)}</a>`,
+                esc(m.vechi || ""),
+                `<strong>${esc(m.nou || "")}</strong>`,
+                Number(m.platitor) === 1 ? "plătitor de TVA" : "neplătitor",
+                esc(m.de || ""),
+              ])
+            )
+          : `<p>Niciun CUI schimbat până acum.</p>`
+      }`;
+    send(ctx.res, 200, layout({ user: ctx.user, title: "CUI-uri schimbate după ANAF", active: "/parteneri", body }));
   });
 
   // Nr. Reg. Com. de la ANAF, pentru toți partenerii români care nu-l au.

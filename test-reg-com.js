@@ -108,6 +108,8 @@ function contine(eticheta, corp, bucati, interzise) {
 }
 
 const CURATENIE = [
+  "DELETE FROM parteneri_cui_tva WHERE partener_id BETWEEN 97201 AND 97209",
+  "DELETE FROM setari_app WHERE cheie = 'cui_tva_anaf_ultima'",
   "DELETE FROM avize_linii WHERE aviz_id IN (SELECT id FROM avize WHERE partener_id BETWEEN 97201 AND 97209)",
   "DELETE FROM avize WHERE partener_id BETWEEN 97201 AND 97209",
   "DELETE FROM parteneri WHERE id BETWEEN 97201 AND 97209",
@@ -186,6 +188,53 @@ function refaContor() {
   rr = await cer("post", "/parteneri/reg-com-anaf");
   egal("o eroare ANAF nu schimbă nimic și spune de ce", [/eroare=Nu s-a putut întreba ANAF: ANAF a răspuns cu 503/.test(locatie(rr)), unul("SELECT reg_com FROM parteneri WHERE id = 97201")], [true, null]);
   exec("UPDATE parteneri SET reg_com = 'J2010002107232' WHERE id = 97201");
+
+  // --- CUI cu „RO” sau fără, după ANAF (Vali, 18.12.2026) -----------------------------------
+  const CT = require(path.join(RAD, "lib", "cui-tva.js"));
+  egal("forma CUI-ului", [CT.forma("27244210", true), CT.forma("RO 27244210", false), CT.forma("ro27244210", true), CT.forma("DE811569869", true), CT.forma("27244210", null), CT.forma("27244210", undefined)],
+    ["RO27244210", "27244210", "RO27244210", null, null, null]);
+  // ANAF-ul adevărat, cu răspuns fals: scpTVA se citește din locul din v9 și din cel vechi.
+  {
+    const raspuns = { found: [
+      { date_generale: { cui: 10 }, inregistrare_scop_Tva: { scpTVA: true } },
+      { date_generale: { cui: 20 }, inregistrare_scop_Tva: { scpTVA: false } },
+      { date_generale: { cui: 30, scpTVA: true } },
+      { date_generale: { cui: 40 }, inregistrare_scop_Tva: { scpTVA: "da" } },
+      { date_generale: { cui: 50 } },
+    ], notFound: [] };
+    const x = await cautaReal(["10", "20", "30", "40", "50"], { fetchFn: async () => ({ ok: true, json: async () => raspuns }), pauzaMs: 0 });
+    egal("plătitor de TVA citit din răspuns; ce nu e true/false rămâne necunoscut", [10, 20, 30, 40, 50].map((c) => x.gasite.get(c).platitorTva), [true, false, true, null, null]);
+  }
+  exec(`UPDATE parteneri SET cui = 'RO 12345678' WHERE id = 97204`);
+  exec(`INSERT INTO parteneri (id, nume, cui, tip) VALUES (97206, 'NECLAR SRL', 'RO111222', 'client')`);
+  ANAF.cauta = async () => ({
+    gasite: new Map([[27244210, { platitorTva: true }], [27846339, { platitorTva: true }], [12345678, { platitorTva: false }], [111222, { platitorTva: null }]]),
+    negasite: [87654321],
+  });
+  rr = await cer("post", "/parteneri/cui-tva-anaf", { user: { id: 3, nume: "Agent", rol: "vanzari" } });
+  egal("ne-adminul nu pornește verificarea de TVA", [/eroare=.*administratorul/.test(locatie(rr)), unul("SELECT cui FROM parteneri WHERE id = 97202")], [true, "27846339"]);
+  rr = await cer("post", "/parteneri/cui-tva-anaf");
+  egal("RO pus la plătitor, scos la neplătitor; străinul, negăsitul și neclarul rămân",
+    q("SELECT id, cui FROM parteneri WHERE id BETWEEN 97201 AND 97206 ORDER BY id").map((x) => [x.id, x.cui]),
+    [["97201", "RO27244210"], ["97202", "RO27846339"], ["97203", "DE811569869"], ["97204", "12345678"], ["97205", "87654321"], ["97206", "RO111222"]]);
+  egal("fiecare schimbare e scrisă cu forma veche",
+    q("SELECT partener_id, vechi, nou, platitor FROM parteneri_cui_tva WHERE partener_id BETWEEN 97201 AND 97209 ORDER BY partener_id").map((x) => [x.partener_id, x.vechi, x.nou, x.platitor]),
+    [["97202", "27846339", "RO27846339", "1"], ["97204", "RO 12345678", "12345678", "0"]]);
+  if (!/ok=CUI corectat după ANAF la \d+ parteneri/.test(locatie(rr))) rau("mesajul de după nu spune câți", locatie(rr).slice(0, 200));
+  else ok("mesajul spune câți s-au corectat");
+  rr = await cer("post", "/parteneri/cui-tva-anaf");
+  egal("a doua trecere nu mai schimbă nimic", unul("SELECT COUNT(*) FROM parteneri_cui_tva WHERE partener_id BETWEEN 97201 AND 97209"), "2");
+  rr = await cer("get", "/parteneri/cui-tva");
+  contine("pagina cu CUI-uri schimbate le arată", rr.corp, ["DEJA SCRIS SRL", "RO27846339", "ASOCIATIA TEST", "neplătitor"]);
+  egal("verificarea automată: o dată pe săptămână",
+    [CT.eVremea("", "2026-12-18 10:00:00"), CT.eVremea("2026-12-18 09:00:00", "2026-12-18 23:00:00"), CT.eVremea("2026-12-12 09:00:00", "2026-12-18 10:00:00"), CT.eVremea("2026-12-11 09:00:00", "2026-12-18 10:00:00")],
+    [true, false, false, true]);
+  egal("după o trecere, cea automată așteaptă", CT.eVremea(await CT.ultima()), false);
+  exec("UPDATE parteneri SET cui = '27846339' WHERE id = 97202");
+  ANAF.cauta = async () => { throw new Error("ANAF a răspuns cu 503. Încearcă din nou peste câteva minute."); };
+  rr = await cer("post", "/parteneri/cui-tva-anaf");
+  egal("o eroare ANAF nu schimbă niciun CUI", [/eroare=Nu s-a putut întreba ANAF/.test(locatie(rr)), unul("SELECT cui FROM parteneri WHERE id = 97202")], [true, "27846339"]);
+  exec("UPDATE parteneri SET cui = '12345678' WHERE id = 97204");
   ANAF.cauta = cautaReal;
 
   // --- fișa partenerului ------------------------------------------------------------------------
