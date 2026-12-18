@@ -123,9 +123,9 @@ function curata() {
   }
   q(`DELETE FROM note_reguli WHERE modificat_de = 'Nc Stefania'`);
   q(`DELETE FROM conta_model WHERE firma_cif IN ('98661','98662')`);
-  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id IN (98651,98652,98653,98654,98655,98656)`);
-  q(`DELETE FROM facturi_linii WHERE factura_id IN (98651,98652,98653,98654,98655,98656)`);
-  q(`DELETE FROM facturi WHERE id IN (98652,98653,98654,98655,98656)`);
+  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id IN (98651,98652,98653,98654,98655,98656,98657,98658)`);
+  q(`DELETE FROM facturi_linii WHERE factura_id IN (98651,98652,98653,98654,98655,98656,98657,98658)`);
+  q(`DELETE FROM facturi WHERE id IN (98652,98653,98654,98655,98656,98657,98658)`);
   q(`DELETE FROM retete_componente WHERE produs_id = 98622`);
   q(`DELETE FROM parteneri WHERE id = 98612`);
   q(`DELETE FROM conta_conturi WHERE firma_cif IN ('98661','98662')`);
@@ -452,6 +452,65 @@ const scurt = (n) => n && [n.cont_debit, n.cont_credit, Number(n.suma), n.stare]
   bine("luna deschisă: nota recepției trece direct pe furnizor (401), iar factura rămâne doar cu TVA-ul", d7.operatiune === "receptie" && /^401/.test(d7.cont_credit) && !e7, JSON.stringify([d7, e7]));
   q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FV7}`);
   stergeV();
+
+  console.log("\n── Factura de leasing: fiecare contract pe analiticul lui ───");
+  // Vali, 18.12.2026: „leasing-urile nu le vreau pe toate în același cont, vreau fiecare contract pe analiticul lui".
+  egal("felul liniei se citește din denumire", ["Rata - principal - Ctr 188117", "Rata - dobanda - Ctr 188117", "Diferente de curs rata - principal - Ctr 188122", "Diferente de curs rata - dobanda - Ctr 188122", "Diferente de curs valutar - plata - Ctr 188121", "Rată - principal - Ctr. nr. 185261", "Rata asigurare CASCO", "Servicii transport", "Rata - principal"].map((d) => { const x = NC.linieLeasing(d); return x ? x.fel + (x.contract ? ":" + x.contract : "") : null; }),
+    ["principal:188117", "dobanda", "curs", "curs", "curs", "principal:185261", null, null, "principal"]);
+  const FL = 98657, FL2 = 98658;
+  const notele = (f) => q(`SELECT rol, cont_debit, cont_credit, suma, stare, operatiune FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${f} ORDER BY rol`).map((x) => [x.rol, x.cont_debit, x.cont_credit, Number(x.suma), x.stare]);
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FL}, 'BCR', 4824768, ${FZ}, 'achizitie', '2031-07-04', 'emisa', 'BCR L.4824768', ${F1}, 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES
+       (${FL}, NULL, 'Rata - principal - Ctr 188119', 1, 296.02, 21), (${FL}, NULL, 'Rata - principal - Ctr 188117', 1, 6136.84, 21),
+       (${FL}, NULL, 'Diferente de curs rata - principal - Ctr 188117', 1, 99.46, 21), (${FL}, NULL, 'Diferente de curs rata - principal - Ctr 188119', 1, 4.80, 21),
+       (${FL}, NULL, 'Rata - dobanda - Ctr 188119', 1, 69.84, 21), (${FL}, NULL, 'Rata - dobanda - Ctr 188117', 1, 1447.42, 21),
+       (${FL}, NULL, 'Diferente de curs rata - dobanda - Ctr 188117', 1, 23.46, 21), (${FL}, NULL, 'Diferente de curs valutar - plata - Ctr 188117', 1, 7.07, 21),
+       (${FL}, NULL, 'Rata - principal - Ctr 188117', 1, 10, 21)`);
+  await NC.genereaza();
+  const fz401 = notele(FL).length ? notele(FL)[0][2] : "";
+  egal("rata fiecărui contract pe 167.<contract>, dobânda pe 666, diferențele de curs pe 668, TVA-ul pe 4426", notele(FL), [
+    ["cost:167.188117", "167.188117", fz401, 6146.84, "propusa"], ["cost:167.188119", "167.188119", fz401, 296.02, "propusa"],
+    ["cost:666", "666", fz401, 1517.26, "propusa"], ["cost:668", "668", fz401, 134.79, "propusa"], ["tva", "4426", fz401, 1699.93, "propusa"]]);
+  bine("toate rândurile sunt pe furnizor (401)", /^401/.test(fz401), fz401);
+  bine("nu mai e nicio notă cu tot costul într-un singur cont", !notele(FL).some((x) => x[0] === "cost"));
+  egal("suma rândurilor de cost e valoarea fără TVA a facturii", Math.round(notele(FL).filter((x) => /^cost:/.test(x[0])).reduce((s2, x) => s2 + x[3], 0) * 100) / 100, 8094.91);
+  // O rată fără număr de contract n-are analitic: nu se scrie pe „167." gol, rămâne pe contul furnizorului / de lămurit.
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FL}, NULL, 'Rata - principal', 1, 77, 21)`);
+  await NC.genereaza();
+  bine("rata fără număr de contract nu ajunge pe un 167 fără analitic", !notele(FL).some((x) => /^167\.?$/.test(x[1])) && notele(FL).some((x) => x[3] === 77 && !/^167/.test(x[1])), JSON.stringify(notele(FL)));
+  q(`DELETE FROM facturi_linii WHERE factura_id = ${FL} AND denumire = 'Rata - principal'`);
+  // O notă veche, încă PROPUSĂ, cu tot costul într-un cont, nu ține locul: e înlocuită de rândurile pe contracte.
+  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id = ${FL}`);
+  q(`INSERT INTO note_contabile (firma_id, data, operatiune, sursa_tip, sursa_id, rol, document, cont_debit, cont_credit, suma, explicatie, partener_id, stare, generat_la) VALUES (${F1}, '2031-07-04', 'factura_furnizor', 'factura', ${FL}, 'cost', 'BCR L.4824768', '668', '401', 8094.91, 'Nc leasing propus', ${FZ}, 'propusa', '2031-07-04 10:00:00')`);
+  await NC.genereaza();
+  bine("nota propusă cu tot costul pe 668 dispare și vin rândurile pe contracte", !notele(FL).some((x) => x[0] === "cost") && notele(FL).some((x) => x[0] === "cost:167.188117"), JSON.stringify(notele(FL)));
+  // Conturile se schimbă din „Conturile facturilor", ca la celelalte.
+  r = await NC.schimbaContFactura("leasing_dobanda", "6661", FIN);
+  bine("contul dobânzii se poate schimba din pagină", r.ok === true, JSON.stringify(r));
+  await NC.genereaza();
+  bine("…și nota propusă îl urmează", notele(FL).some((x) => x[0] === "cost:6661" && x[3] === 1517.26) && !notele(FL).some((x) => x[0] === "cost:666"), JSON.stringify(notele(FL)));
+  await NC.schimbaContFactura("leasing_dobanda", "666", FIN);
+  await NC.genereaza();
+  egal("pus înapoi pe 666", notele(FL).filter((x) => /^cost:66/.test(x[0])).map((x) => x[0]), ["cost:666", "cost:668"]);
+  // O linie care nu e nici rată, nici dobândă, nici diferență de curs merge pe contul obișnuit al furnizorului (aici de lămurit).
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FL}, NULL, 'Taxa administrare contract', 1, 50, 21)`);
+  await NC.genereaza();
+  bine("linia de alt fel rămâne pe rândul ei, cu contul furnizorului sau de lămurit", notele(FL).some((x) => x[3] === 50 && /^cost:/.test(x[0]) && !/^cost:(167|666|668)/.test(x[0])), JSON.stringify(notele(FL)));
+  // Factura care are deja costul într-o singură notă ținută de om (cele din decembrie, scrise pe 668) rămâne cu ea.
+  q(`INSERT INTO facturi (id, serie, numar, partener_id, directie, data_emiterii, status, document_extern, firma_id, activ) VALUES (${FL2}, 'BCR', 4826234, ${FZ}, 'achizitie', '2031-07-04', 'emisa', 'BCR L.4826234', ${F1}, 1)`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FL2}, NULL, 'Rata - principal - Ctr 185781', 1, 1773.58, 21), (${FL2}, NULL, 'Rata - dobanda - Ctr 185781', 1, 391.19, 21)`);
+  q(`INSERT INTO note_contabile (firma_id, data, operatiune, sursa_tip, sursa_id, rol, document, cont_debit, cont_credit, suma, explicatie, partener_id, stare, generat_la) VALUES (${F1}, '2031-07-04', 'factura_furnizor', 'factura', ${FL2}, 'cost', 'BCR L.4826234', '668', '401', 2164.77, 'Nc leasing vechi', ${FZ}, 'validata', '2031-07-04 10:00:00')`);
+  await NC.genereaza();
+  egal("factura cu costul deja validat într-o notă nu primește și rândurile pe contracte", notele(FL2).filter((x) => /^cost/.test(x[0])).map((x) => [x[0], x[1], x[3], x[4]]), [["cost", "668", 2164.77, "validata"]]);
+  // O factură obișnuită, cu o linie care doar începe cu „Rata", nu e de leasing.
+  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id IN (${FL},${FL2})`);
+  q(`DELETE FROM facturi_linii WHERE factura_id IN (${FL},${FL2})`);
+  q(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${FL}, NULL, 'Rata asigurare CASCO', 1, 300, 21), (${FL}, NULL, 'Diferente de curs', 1, 5, 21)`);
+  await NC.genereaza();
+  egal("factură cu „Rata asigurare” și o diferență de curs: nu e de leasing, rămâne cu o singură notă de cost", notele(FL).filter((x) => /^cost/.test(x[0])).map((x) => [x[0], x[3]]), [["cost", 305]]);
+  q(`DELETE FROM note_contabile WHERE sursa_tip = 'factura' AND sursa_id IN (${FL},${FL2})`);
+  q(`DELETE FROM facturi_linii WHERE factura_id IN (${FL},${FL2})`);
+  q(`DELETE FROM facturi WHERE id IN (${FL},${FL2})`);
 
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
