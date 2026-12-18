@@ -176,6 +176,40 @@ const ies = (pal) => q(`SELECT destinatie, consum_motiv, consum_solicitant FROM 
   bine("insigna „mostre”", CS.etichetaComenzii({ status: "livrata", mostre: 1 }).includes("data-mostre") && !CS.etichetaComenzii({ status: "livrata", mostre: 1 }).includes("nefacturat"));
   egal("comanda obișnuită livrată rămâne „nefacturată”", CS.textComenzii({ status: "livrata" }), "livrată · nefacturată");
 
+  console.log("\n── Trecută la mostre după ce a plecat (Vali, 18.12.2026) ──");
+  // K2 a plecat ca o comandă obișnuită: livrată, nefacturată.
+  q(`UPDATE comenzi SET status = 'livrata' WHERE id = ${K2}`);
+  q(`DELETE FROM comenzi_istoric WHERE comanda_id IN (${K1},${K2})`);
+  const FIN = { id: ADMIN.id, nume: "Mo Financiar", rol: "financiar" };
+  egal("înainte: „livrată · nefacturată”", CS.textComenzii(q(`SELECT * FROM comenzi WHERE id = ${K2}`)[0]), "livrată · nefacturată");
+  r = await cer("get", `/comenzi/${K2}`, AGENT, { query: {} });
+  bine("agentul nu are butonul", r.cod === 200 && !r.corp.includes("data-sunt-mostre"), r.cod);
+  r = await cer("post", `/comenzi/${K2}/mostre`, AGENT, { body: { mostre: "1" } });
+  bine("…și nici nu poate trece comanda la mostre", /mostre_eroare=/.test(unde(r)) && Number(cmd(K2).mostre) === 0, unde(r));
+  r = await cer("get", `/comenzi/${K2}`, ADMIN, { query: {} });
+  bine("administratorul are butonul „Sunt mostre” pe comanda nefacturată", r.corp.includes("data-sunt-mostre") && !r.corp.includes("data-nu-sunt-mostre"));
+  r = await cer("post", `/comenzi/${K2}/mostre`, FIN, { body: { mostre: "1" } });
+  bine("financiarul o trece la mostre", /mostre_ok=/.test(unde(r)) && Number(cmd(K2).mostre) === 1, unde(r));
+  const dupa = q(`SELECT * FROM comenzi WHERE id = ${K2}`)[0];
+  egal("…acum apare „livrată · mostre”, nu „nefacturată”", [CS.textComenzii(dupa), CS.etichetaComenzii(dupa).includes("data-mostre"), CS.etichetaComenzii(dupa).includes("nefacturat")], ["livrată · mostre", true, false]);
+  bine("…ieșirea ei din depozit a devenit bon de consum de mostre", /Mostre pentru Mo Client SRL — comanda MO-K2/.test(ies(PAL2).consum_motiv || ""), JSON.stringify(ies(PAL2)));
+  egal("…cu urmă în istoricul comenzii", q(`SELECT ce, nou, utilizator_nume FROM comenzi_istoric WHERE comanda_id = ${K2}`).map((x) => [x.ce, x.nou, x.utilizator_nume]), [["mostre", "comandă de mostre (nu se facturează)", "Mo Financiar"]]);
+  r = await cer("get", `/comenzi/${K2}`, ADMIN, { query: {} });
+  bine("pagina: banner de mostre și butonul de întoarcere", r.corp.includes("data-comanda-de-mostre") && r.corp.includes("data-nu-sunt-mostre") && !r.corp.includes("data-sunt-mostre"));
+  r = await cer("post", `/comenzi/${K2}/mostre`, ADMIN, { body: { mostre: "1" } });
+  bine("a doua oară nu schimbă nimic și nu scrie iar în istoric", /mostre_ok=/.test(unde(r)) && Number(unul(`SELECT COUNT(*) FROM comenzi_istoric WHERE comanda_id = ${K2}`)) === 1);
+  r = await cer("post", `/comenzi/${K2}/mostre`, ADMIN, { body: { mostre: "0" } });
+  egal("greșeală: înapoi la comandă obișnuită, iar ieșirea nu mai e bon de consum", [Number(cmd(K2).mostre), CS.textComenzii(q(`SELECT * FROM comenzi WHERE id = ${K2}`)[0]), ies(PAL2).consum_motiv], [0, "livrată · nefacturată", null]);
+  q(`UPDATE comenzi SET facturata_la = '2026-12-18 10:00:00' WHERE id = ${K2}`);
+  r = await cer("post", `/comenzi/${K2}/mostre`, ADMIN, { body: { mostre: "1" } });
+  bine("comanda deja facturată nu se trece la mostre", /mostre_eroare=/.test(unde(r)) && /factur/.test(decodeURIComponent(unde(r))) && Number(cmd(K2).mostre) === 0, unde(r));
+  r = await cer("get", `/comenzi/${K2}`, ADMIN, { query: {} });
+  bine("…și nici nu are butonul", !r.corp.includes("data-sunt-mostre"));
+  q(`UPDATE comenzi SET facturata_la = NULL, status = 'anulata' WHERE id = ${K2}`);
+  r = await cer("post", `/comenzi/${K2}/mostre`, ADMIN, { body: { mostre: "1" } });
+  bine("nici comanda anulată", /mostre_eroare=/.test(unde(r)) && Number(cmd(K2).mostre) === 0);
+  q(`DELETE FROM comenzi_istoric WHERE comanda_id IN (${K1},${K2})`);
+
   curata();
   console.log(esecuri ? `\n${esecuri} ESECURI` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);

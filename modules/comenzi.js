@@ -2278,6 +2278,9 @@ function register(router) {
       ${baraStatus(comanda, { cuProductie: productie.length > 0 || aprovizionari.some((a) => a.sursa === "productie") })}
       ${CST.banner(comanda)}
       ${CMO.banner(comanda)}
+      ${ctx.query.mostre_ok ? `<div class="flash" data-mostre-ok>${esc(String(ctx.query.mostre_ok))}</div>` : ""}
+      ${ctx.query.mostre_eroare ? `<div class="flash" data-mostre-eroare style="border-color:var(--danger);color:var(--danger)">${esc(String(ctx.query.mostre_eroare))}</div>` : ""}
+      ${CMO.buton(comanda, ctx.user)}
       ${ctx.query.anulare_ok ? `<div class="flash" data-anulare-ok>${esc(String(ctx.query.anulare_ok))}</div>` : ""}
       ${ctx.query.anulare_eroare ? `<div class="flash" data-anulare-eroare style="border-color:var(--danger);color:var(--danger)">${esc(String(ctx.query.anulare_eroare))}</div>` : ""}
       ${comanda.rest_anulat_la ? `<div class="flash" data-rest-anulat>Restul comenzii a fost anulat pe ${esc(String(comanda.rest_anulat_la).slice(0, 10).split("-").reverse().join("."))}${comanda.rest_anulat_de ? " de " + esc(comanda.rest_anulat_de) : ""}${comanda.anulare_motiv ? ": " + esc(comanda.anulare_motiv) : ""}. Ce s-a livrat rămâne livrat.</div>` : ""}
@@ -2917,6 +2920,16 @@ function register(router) {
       (faraPret ? ` ${faraPret} ${faraPret === 1 ? "poziție e" : "poziții sunt"} încă fără preț.` : "");
     ctx.res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" });
     return ctx.res.end(PF.pagina(doc, linii, { bara, titlu: "COMANDĂ", numeFisier: "Comanda", numarSimplu: true, subsol, textAnulat: "ANULATĂ" }));
+  });
+
+  // Comanda plecată fără bifa „mostre" se trece la mostre de aici (Vali, 18.12.2026; lib/comanda-mostre.js).
+  router.post("/comenzi/:id/mostre", async (ctx) => {
+    const id = Number(ctx.params.id) || 0;
+    const r = await CMO.marcheazaDupa({ comandaId: id, vrea: String((ctx.body || {}).mostre || "") === "1", user: ctx.user });
+    const text = !r.ok ? r.eroare : r.mostre
+      ? "Comanda e de mostre: nu se facturează și apare „mostre”, nu „nefacturată”." + (r.bonuri ? ` ${r.bonuri} ${r.bonuri === 1 ? "ieșire din depozit a devenit" : "ieșiri din depozit au devenit"} bon de consum.` : "")
+      : "Comanda nu mai e de mostre: se facturează ca oricare alta.";
+    redirect(ctx.res, `/comenzi/${id}?${r.ok ? "mostre_ok" : "mostre_eroare"}=${encodeURIComponent(text)}`);
   });
 
   router.get("/comenzi/:id/editare", async (ctx) => {
