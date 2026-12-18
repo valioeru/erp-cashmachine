@@ -380,6 +380,8 @@ async function start() {
   setInterval(parcheazaCodVechi, 6 * 60 * 60 * 1000).unref();
   // Costurile rețetelor, la zi cu prețurile FIFO din depozit: la pornire și din 15 în 15 minute (lib/cost.js).
   require("./lib/cost").porneste();
+  // CUI-ul partenerilor, cu „RO” sau fără, după ANAF: la pornire și apoi o dată pe săptămână (lib/cui-tva.js).
+  require("./lib/cui-tva").porneste();
   setInterval(() => {
     require("./modules/curs").seed().catch(() => null);
   }, 6 * 60 * 60 * 1000).unref();
