@@ -116,6 +116,7 @@ function curatenie() {
   for (const s of [
     "DELETE FROM facturi_linii WHERE factura_id IN (SELECT id FROM facturi WHERE serie IN ('PFTEST','WHTEST'))",
     "DELETE FROM facturi WHERE serie IN ('PFTEST','WHTEST')",
+    "DELETE FROM parteneri_adrese_livrare WHERE adresa LIKE '%PFTEST%'",
     "DELETE FROM parteneri WHERE cui IN ('RO-PF-1','RO-PF-2','RO-PF-3','12345678','RO12345678') OR nume LIKE 'PFTEST %'",
     "DELETE FROM firme WHERE cui IN ('PF-CM','PF-WH')",
   ]) { try { exec1(s); } catch (e) {} }
@@ -229,6 +230,9 @@ egal("un partener fără nicio factură nu dispare din lista întreagă",
 
 // --- 5. exportul: persoana de contact și adresa (Vali, 18.12.2026) ----------
 q("UPDATE parteneri SET persoana_contact = ? WHERE id = ?", ["Ion PFTEST Contact", idAlfa]);
+q("UPDATE parteneri SET adresa_livrare = ?, livrare_contact = ?, livrare_telefon = ? WHERE id = ?", ["Depozit PFTEST, Sos. Livrarii 9", "Gica PFTEST Livrare", "0733 000 111", idAlfa]);
+q("INSERT INTO parteneri_adrese_livrare (partener_id, denumire, adresa, contact, telefon, activ) VALUES (?, ?, ?, ?, ?, 1), (?, ?, ?, ?, ?, 0)",
+  [idAlfa, "Punct Cluj", "Str. PFTEST Doi 2, Cluj", "Ana PFTEST", "0744 222 333", idAlfa, "Scoasa", "Str. PFTEST Scoasa 3", "", ""]);
 const ex = res();
 await rute.get["/parteneri/export.xlsx"]({ user: VALI, params: {}, query: { q: "PFTEST" }, body: {}, res: ex, req: { url: "/parteneri/export.xlsx" } });
 {
@@ -247,9 +251,12 @@ await rute.get["/parteneri/export.xlsx"]({ user: VALI, params: {}, query: { q: "
     }
   }
   egal("exportul e un Excel adevărat", sf >= 0, true);
-  for (const t of ["Persoană de contact", "Adresă", "Localitate", "Județ", "Ion PFTEST Contact", "Str. Uzinei 4", "Buzău"])
+  for (const t of ["Persoană de contact", "Adresă", "Localitate", "Județ", "Ion PFTEST Contact", "Str. Uzinei 4", "Buzău",
+    "Adresă de livrare", "Contact livrare", "Telefon livrare", "Alte adrese de livrare",
+    "Depozit PFTEST, Sos. Livrarii 9", "Gica PFTEST Livrare", "0733 000 111", "Punct Cluj: Str. PFTEST Doi 2, Cluj (Ana PFTEST, 0744 222 333)"])
     egal("exportul are „" + t + "”", tot.includes(t), true);
   // Ordinea: contactul și adresa stau lângă telefon, înaintea agentului.
+  egal("adresa de livrare scoasă nu apare", tot.includes("PFTEST Scoasa"), false);
   egal("coloanele noi stau între Telefon și Agent",
     tot.indexOf("Telefon") < tot.indexOf("Persoană de contact") && tot.indexOf("Județ") < tot.indexOf("Agent"), true);
 }

@@ -105,6 +105,7 @@ async function culegeParteneri(q) {
        )
        SELECT p.id, p.nume, p.tip, p.stare, p.cui, p.email, p.telefon,
               p.persoana_contact, p.adresa, p.localitate, p.judet,
+              p.adresa_livrare, p.livrare_contact, p.livrare_telefon,
               u.nume AS agent,
               COALESCE(a.rulaj, 0) AS rulaj,
               COALESCE(a.sold, 0) AS sold,
@@ -252,6 +253,23 @@ function register(router) {
         .map((id) => numeFirma.get(id) || id)
         .join(", ");
 
+    // Celelalte adrese de livrare ale fiecărui partener (lib/adrese-livrare.js),
+    // toate într-o celulă, despărțite cu „|”: un rând pe partener, ca fișierul
+    // să rămână bun de sortat și de filtrat. Cea obișnuită stă pe fișă și are
+    // coloanele ei.
+    const alteAdrese = new Map();
+    const adr = await db
+      .prepare("SELECT partener_id, denumire, adresa, contact, telefon FROM parteneri_adrese_livrare WHERE COALESCE(activ, 1) = 1 ORDER BY partener_id, id")
+      .all()
+      .catch(() => []);
+    for (const x of adr) {
+      const om = [x.contact, x.telefon].map((v) => String(v || "").trim()).filter(Boolean).join(", ");
+      const text = (String(x.denumire || "").trim() ? String(x.denumire).trim() + ": " : "") + String(x.adresa || "").trim() + (om ? " (" + om + ")" : "");
+      const k = String(x.partener_id);
+      if (!alteAdrese.has(k)) alteAdrese.set(k, []);
+      alteAdrese.get(k).push(text);
+    }
+
     // Exportul duce TOATE rândurile filtrului, nu primele 300 ca ecranul:
     // pe ecran limita e ca să nu stea pagina, într-un fișier ar fi o tăiere
     // tăcută exact a cozii pe care omul voia s-o vadă.
@@ -269,6 +287,10 @@ function register(router) {
         { titlu: "Adresă", cheie: "adresa", tip: "text", latime: 44 },
         { titlu: "Localitate", cheie: "localitate", tip: "text", latime: 18 },
         { titlu: "Județ", cheie: "judet", tip: "text", latime: 14 },
+        { titlu: "Adresă de livrare", cheie: "livrare", tip: "text", latime: 44 },
+        { titlu: "Contact livrare", cheie: "livrare_contact", tip: "text", latime: 22 },
+        { titlu: "Telefon livrare", cheie: "livrare_telefon", tip: "text", latime: 16 },
+        { titlu: "Alte adrese de livrare", cheie: "alte_livrari", tip: "text", latime: 60 },
         { titlu: "Agent", cheie: "agent", tip: "text", latime: 20 },
         { titlu: "Firma cu care a lucrat", cheie: "firme", tip: "text", latime: 26 },
         { titlu: "Rulaj 12 luni (lei, cu TVA)", cheie: "rulaj", tip: "bani", latime: 20 },
@@ -286,6 +308,10 @@ function register(router) {
         adresa: r.adresa || "",
         localitate: r.localitate || "",
         judet: r.judet || "",
+        livrare: r.adresa_livrare || "",
+        livrare_contact: r.livrare_contact || "",
+        livrare_telefon: r.livrare_telefon || "",
+        alte_livrari: (alteAdrese.get(String(r.id)) || []).join(" | "),
         agent: r.agent || "",
         firme: firmeText(r.firme),
         rulaj: Number(r.rulaj) || 0,
