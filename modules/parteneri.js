@@ -104,6 +104,7 @@ async function culegeParteneri(q) {
           GROUP BY f.partener_id
        )
        SELECT p.id, p.nume, p.tip, p.stare, p.cui, p.email, p.telefon,
+              p.persoana_contact, p.adresa, p.localitate, p.judet,
               u.nume AS agent,
               COALESCE(a.rulaj, 0) AS rulaj,
               COALESCE(a.sold, 0) AS sold,
@@ -263,6 +264,11 @@ function register(router) {
         { titlu: "CUI", cheie: "cui", tip: "text", latime: 14 },
         { titlu: "Email", cheie: "email", tip: "text", latime: 26 },
         { titlu: "Telefon", cheie: "telefon", tip: "text", latime: 16 },
+        // Vali, 18.12.2026: „la export să apară și pers. de contact și adresa".
+        { titlu: "Persoană de contact", cheie: "contact", tip: "text", latime: 24 },
+        { titlu: "Adresă", cheie: "adresa", tip: "text", latime: 44 },
+        { titlu: "Localitate", cheie: "localitate", tip: "text", latime: 18 },
+        { titlu: "Județ", cheie: "judet", tip: "text", latime: 14 },
         { titlu: "Agent", cheie: "agent", tip: "text", latime: 20 },
         { titlu: "Firma cu care a lucrat", cheie: "firme", tip: "text", latime: 26 },
         { titlu: "Rulaj 12 luni (lei, cu TVA)", cheie: "rulaj", tip: "bani", latime: 20 },
@@ -276,6 +282,10 @@ function register(router) {
         cui: r.cui || "",
         email: r.email || "",
         telefon: r.telefon || "",
+        contact: r.persoana_contact || "",
+        adresa: r.adresa || "",
+        localitate: r.localitate || "",
+        judet: r.judet || "",
         agent: r.agent || "",
         firme: firmeText(r.firme),
         rulaj: Number(r.rulaj) || 0,
