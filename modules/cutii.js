@@ -402,7 +402,21 @@ function register(router) {
     }
     const m2Lot = (cerut.placa_lung / 1000) * (cerut.placa_lat / 1000) * cerut.placi * cerut.lot;
     const ales = cheieCarton ? CC.pretAles(surse, cheieCarton, { curs: Number(a.curs) || 0, m2Lot }) : null;
-    const rC = ales ? calculeaza(Object.assign({}, a, { pret_carton: ales.pret_carton }), tipuri) : r;
+    // PREȚUL PLĂCII SCRIS DE MÂNĂ (Vali, 18.12.2026): „pe lângă cartonul selectat, să poți băga și un preț
+    // al plăcii manual". Prețul unei plăci, în € sau în lei, cum l-a dat furnizorul. Când e scris, el face
+    // costul cartonului, peste prețul cartonului ales și peste cel din asumpții; cartonul ales rămâne
+    // doar pentru formatul plăcii. Calculatorul lucrează în €/1000 m², deci prețul plăcii se împarte la
+    // aria ei (și la curs, dacă e în lei). Transportul plăcii rămâne cel din asumpții.
+    const pretPlaca = q.q_pret_placa === undefined || q.q_pret_placa === "" ? 0 : numar(q.q_pret_placa);
+    const monedaPlaca = String(q.q_pret_moneda || "EUR").toUpperCase() === "RON" ? "RON" : "EUR";
+    const ariePlacaCeruta = (cerut.placa_lung / 1000) * (cerut.placa_lat / 1000);
+    const cursPlaca = Number(a.curs) || 0;
+    const pretPlacaEur = pretPlaca > 0 ? (monedaPlaca === "RON" ? (cursPlaca > 0 ? pretPlaca / cursPlaca : 0) : pretPlaca) : 0;
+    const manual = pretPlacaEur > 0 && ariePlacaCeruta > 0
+      ? { pret_placa: pretPlaca, moneda: monedaPlaca, pret_placa_eur: pretPlacaEur, arie: ariePlacaCeruta, pret_carton: (pretPlacaEur / ariePlacaCeruta) * 1000 }
+      : null;
+    const rC = manual ? calculeaza(Object.assign({}, a, { pret_carton: manual.pret_carton }), tipuri)
+      : ales ? calculeaza(Object.assign({}, a, { pret_carton: ales.pret_carton }), tipuri) : r;
     const rapid = rC.unTip(cerut);
     const celalalt = rC.unTip(Object.assign({}, cerut, {
       linie: cerut.linie === "autoformare" ? "lipire" : "autoformare",
@@ -427,6 +441,10 @@ function register(router) {
           <label class="field" style="grid-column:1 / -1"><span>Carton</span><select name="q_carton" data-carton-cutii
             onchange="var o=this.options[this.selectedIndex],f=this.form;if(o.getAttribute('data-lung')){f.q_lung.value=o.getAttribute('data-lung');f.q_lat.value=o.getAttribute('data-lat');}">${optCarton}</select>
             <span class="ajutor">Din stoc: prețul paleților din CT-Park, de la cel intrat cel mai demult (FIFO), pentru câte plăci cere lotul. Din liste: listele de prețuri urcate pe furnizor (Parteneri → furnizorul → „Liste de prețuri”). Formatul plăcii se completează din carton.</span></label>
+          <label class="field" style="grid-column:span 2"><span>Preț placă, scris de mână <span class="mic">opțional</span></span>
+            <span style="display:flex;gap:6px"><input type="text" inputmode="decimal" autocomplete="off" name="q_pret_placa" data-pret-placa value="${pretPlaca > 0 ? esc(String(pretPlaca).replace(".", ",")) : ""}" placeholder="ex. 0,95" style="flex:1;min-width:0">
+              <select name="q_pret_moneda" style="width:auto"><option value="EUR"${monedaPlaca === "EUR" ? " selected" : ""}>€ / placă</option><option value="RON"${monedaPlaca === "RON" ? " selected" : ""}>lei / placă</option></select></span>
+            <span class="ajutor">Prețul unei plăci, cum l-a dat furnizorul. Dacă îl scrii, calculul merge pe el, nu pe prețul cartonului ales mai sus. Gol = prețul cartonului ales sau cel din asumpții.</span></label>
           <label class="field"><span>Flux de producție</span><select name="q_linie">${optLinie(cerut.linie)}</select></label>
           <label class="field"><span>Lungime placă <span class="mic">mm</span></span><input type="number" step="any" name="q_lung" value="${esc(String(cerut.placa_lung))}"></label>
           <label class="field"><span>Lățime placă <span class="mic">mm</span></span><input type="number" step="any" name="q_lat" value="${esc(String(cerut.placa_lat))}"></label>
@@ -444,7 +462,18 @@ function register(router) {
 
     const rapidRez = `
       ${
-        ales
+        manual
+          ? `<div class="detail-box" data-pret-placa-manual style="margin:0 0 8px;border-left:4px solid var(--primary)">
+               Carton: <strong>preț scris de mână</strong> — <strong>${esc(nrCarton(manual.pret_placa, 4))} ${manual.moneda === "RON" ? "lei" : "€"} / placă</strong> = <strong>${esc(nrCarton(manual.pret_carton, 2))} €/1000 m²</strong>
+               <div class="mic">Placă ${esc(nrCarton(cerut.placa_lung, 0))} × ${esc(nrCarton(cerut.placa_lat, 0))} mm = ${esc(nrCarton(manual.arie, 3))} m²${manual.moneda === "RON" ? `; ${esc(nrCarton(manual.pret_placa, 4))} lei ÷ curs ${esc(nrCarton(cursPlaca, 4))} = ${esc(nrCarton(manual.pret_placa_eur, 4))} €` : ""}.${ales ? ` Cartonul ales (${esc(ales.eticheta)}, ${esc(nrCarton(ales.pret_carton, 2))} €/1000 m²) dă doar formatul plăcii.` : ""} Transportul plăcii rămâne cel din asumpții.</div></div>`
+          : pretPlaca > 0
+            ? `<div class="flash flash-rosu" data-pret-placa-nefolosit>Prețul plăcii scris de mână nu s-a putut folosi (${monedaPlaca === "RON" && !(cursPlaca > 0) ? "lipsește cursul" : "placa n-are dimensiuni"}); calculul e făcut fără el.</div>`
+            : ""
+      }
+      ${
+        manual
+          ? ""
+          : ales
           ? `<div class="detail-box" data-carton-ales style="margin:0 0 8px;border-left:4px solid var(--primary)${ales.lipsaStoc ? ";border-color:var(--warn)" : ""}">
                Carton: <strong>${esc(ales.eticheta)}</strong> — <strong>${esc(nrCarton(ales.pret_carton, 2))} €/1000 m²</strong>
                <div class="mic">${esc(ales.detalii)}</div></div>`
