@@ -158,6 +158,22 @@ function liniiCuPretRau(produsIds, cantitati, preturiCitite) {
     " pe care să le pot citi. Scrie zecimalele cu virgulă sau cu punct — de exemplu 0,16 — și fără separator de mii."
   );
 }
+// COMANDA FĂRĂ PREȚ NU SE MAI SALVEAZĂ (Vali, 18.12.2026): „să nu se mai poată băga comenzi fără preț".
+// Fiecare linie cu produs și cantitate trebuie să aibă preț mai mare ca zero. Până acum câmpul gol
+// trecea drept 0, iar comanda ajungea la depozit, la producție și la facturare fără valoare.
+// Nu se cere preț la comanda de mostre (nu se facturează) și la cea pentru stocul propriu.
+function liniiFaraPret(produsIds, cantitati, preturiCitite) {
+  const fara = [];
+  produsIds.forEach((id, i) => {
+    const p = preturiCitite[i];
+    if (parseInt(id, 10) && Number(cantitati[i] || 0) > 0 && p && p.ok && !(Number(p.valoare) > 0)) fara.push(i + 1);
+  });
+  if (!fara.length) return "";
+  return (
+    (fara.length === 1 ? `Linia ${fara[0]} nu are preț.` : `Liniile ${fara.join(", ")} nu au preț.`) +
+    " O comandă nu se poate salva fără preț pe fiecare produs. Dacă sunt mostre, bifează „Comandă de mostre”."
+  );
+}
 const pretIn = (v, moneda) => BNR.scriePret(v) + " " + (SIMBOL[moneda] || moneda || "lei");
 
 // Termenul de plată pe pagina comenzii (Vali, 17.11.2026; lib/termen-plata.js).
@@ -1989,6 +2005,11 @@ function register(router) {
 
     const preturiRele = liniiCuPretRau(produsIds, cantitati, preturiCitite);
     if (preturiRele) return await formularComandaNoua(ctx, { eroare: preturiRele, valori });
+    // Fără preț nu se salvează; mostrele și comanda pentru stocul propriu n-au de ce să aibă.
+    if (!valori.mostre && !valori.pentru_stoc && !(await CST.eClientulPropriu(idClient).catch(() => false))) {
+      const faraPret = liniiFaraPret(produsIds, cantitati, preturiCitite);
+      if (faraPret) return await formularComandaNoua(ctx, { eroare: faraPret, valori });
+    }
 
     // Furnizorul: obligatoriu doar pe liniile al căror produs e pe stoc cu
     // furnizor știut, și doar dintre furnizorii de pe paleți. Lista din
@@ -3043,6 +3064,13 @@ function register(router) {
     }
     const preturiRele = liniiCuPretRau(produsIds, cantitati, preturiCitite);
     if (preturiRele) return await opreste(preturiRele);
+    // Fără preț nu se salvează nici modificarea (Vali, 18.12.2026). Bifa de mostre, dacă formularul n-o are, e cea de pe comandă.
+    {
+      const eMostre = b.mostre_camp !== undefined ? valori.mostre === "1" : Number(comanda.mostre) === 1;
+      const deStoc = valori.pentru_stoc === "1" || Number(comanda.pentru_stoc) === 1 || (await CST.eClientulPropriu(comanda.partener_id).catch(() => false));
+      const faraPret = eMostre || deStoc ? "" : liniiFaraPret(produsIds, cantitati, preturiCitite);
+      if (faraPret) return await opreste(faraPret);
+    }
     if (!valori.livrare_partiala) return await opreste("Spune dacă clientul acceptă livrare parțială.");
     if (!valori.branding) return await opreste("Alege dacă produsele sunt cu branding Cash Machine sau nepersonalizate.");
     const transportCitit = require("../lib/transport-comanda").citeste({ transport_cost: valori.transport_cost, transport_refacturat: valori.transport_refacturat ? "1" : "" });

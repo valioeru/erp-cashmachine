@@ -217,6 +217,26 @@ const cateComenzi = () => Number(q("SELECT COUNT(*) AS n FROM comenzi WHERE part
     rau("formularul întors nu păstrează ce era ales");
   else ok("formularul întors păstrează livrarea aleasă, cu brandingul de ales");
 
+  // --- fără preț nu se salvează (Vali, 18.12.2026) -------------------------------
+  // „Să nu se mai poată băga comenzi fără preț." Câmpul gol trecea drept 0.
+  const complet = { partener_id: "96302", livrare_partiala: "nu", livrare_mod: "intern", branding: "cash_machine" };
+  for (const [ce, pret] of [["gol", ""], ["zero", "0"], ["zero cu virgulă", "0,00"]]) {
+    r = await cer("/comenzi", { metoda: "post", body: { ...complet, numar: "CMD-FARA", "produs_id[]": ["96401"], "cantitate[]": ["5"], "pret_unitar[]": [pret] } });
+    egal(`cu prețul ${ce} nu se salvează`, cateComenzi(), 0);
+  }
+  if (!/Linia 1 nu are preț/.test(r.corp)) rau("nu spune care linie n-are preț", (r.corp.match(/class="flash[^>]*>[^<]{0,160}/) || [""])[0]);
+  else ok("spune care linie n-are preț");
+  if (!/name="cantitate\[\]"[^>]*value="5"/.test(r.corp)) rau("formularul întors nu păstrează ce a scris omul");
+  else ok("formularul întors păstrează cantitatea scrisă");
+  r = await cer("/comenzi", { metoda: "post", body: { ...complet, numar: "CMD-FARA2", "produs_id[]": ["96401", "96401"], "cantitate[]": ["5", "3"], "pret_unitar[]": ["12", ""] } });
+  egal("o singură linie fără preț oprește toată comanda", cateComenzi(), 0);
+  if (!/Linia 2 nu are preț/.test(r.corp)) rau("nu arată linia a doua");
+  else ok("arată linia a doua, cea fără preț");
+  // Linia fără cantitate nu e o linie: nu i se cere preț.
+  r = await cer("/comenzi", { metoda: "post", body: { ...complet, numar: "CMD-FARA3", mostre_camp: "1", mostre: "1", "produs_id[]": ["96401"], "cantitate[]": ["2"], "pret_unitar[]": [""] } });
+  egal("comanda de mostre se salvează și fără preț", cateComenzi(), 1);
+  execFileSync("psql", ["-X", "-q", "-c", "DELETE FROM comenzi_linii WHERE comanda_id IN (SELECT id FROM comenzi WHERE partener_id = 96302); DELETE FROM comenzi_istoric WHERE comanda_id IN (SELECT id FROM comenzi WHERE partener_id = 96302); DELETE FROM interactiuni WHERE partener_id = 96302; DELETE FROM comenzi WHERE partener_id = 96302"], { env: ENV, stdio: ["ignore", "ignore", "pipe"] });
+
   // --- comanda bună trece ------------------------------------------------------
   r = await cer("/comenzi", {
     metoda: "post",
