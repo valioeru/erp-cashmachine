@@ -71,7 +71,7 @@ async function incasariPeLuni(agentId, deLaLuna) {
               COALESCE(SUM(pl.suma * al.procent / 100.0), 0) AS incasat,
               COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0), 0) AS baza,
               COUNT(DISTINCT f.id) AS facturi
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          ${cb.joinRaport("f")}
          JOIN ${ALOC_FACTURA} al ON al.factura_id = f.id
@@ -102,8 +102,9 @@ async function facturiCareAuAdusComision(agentId, luna) {
               COALESCE(SUM(pl.suma), 0) AS incasat_factura,
               COALESCE(SUM(pl.suma * al.procent / 100.0), 0) AS incasat_partea_mea,
               COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0), 0) AS baza,
-              MAX(${cb.factorComision("f")}) AS factor
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+              MAX(${cb.factorComision("f")}) AS factor,
+              MAX(pl.storno) AS storno
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          ${cb.joinRaport("f")}
          JOIN ${ALOC_FACTURA} al ON al.factura_id = f.id
@@ -760,6 +761,9 @@ function register(router) {
         Încasările intrate în ${numeLuna(lunaAcum)}, factură cu factură. Comisionul se dă din valoarea
         <strong>fără TVA</strong>: TVA-ul e banul statului, doar trece prin contul firmei.
         Pe fiecare rând: <code>bază fără TVA × ${pct}%</code>. Totalul coloanei e chiar cifra de sus.
+        <span data-explic-storno>Din decembrie 2026, facturile <strong>cu minus</strong> (stornări, reduceri) intră și ele, în ziua în care
+        sunt emise, și scad comisionul lunii — o stornare nu apare niciodată ca încasare. Nu scade doar stornarea care
+        anulează, la aceeași valoare, o factură pe care nu s-a încasat nimic.</span>
       </p>
       ${
         bazaFacturi.length
@@ -780,7 +784,16 @@ function register(router) {
                   !x.manual && x.factor != null && nr(x.factor) < 0.999999
                     ? ` <span class="badge galben" data-ajustata="${nr(x.factor)}">${esc(CA.eticheta({ fel: nr(x.factor) <= 0 ? "exclusa" : "partial", factor: x.factor }))}</span>`
                     : ""
-                }${x.manual ? "" : ` <a class="link-btn" data-ajusteaza href="/crm/comision/factura/${x.id}?agent=${agentId}" title="Scoate din calcul, pune parțial sau trece încasată cu OP">ajustează</a>`}${
+                }${
+                  // Factura cu minus (stornare, reducere) — intră în ziua în care e emisă și scade comisionul lunii.
+                  !x.manual && nr(x.storno) === 1
+                    ? ` <span class="badge gri" data-storno title="Factură cu minus: intră în calcul în ziua în care e emisă, cu toată valoarea ei, și scade comisionul lunii.">cu minus</span>`
+                    : ""
+                }${
+                  x.manual || (nr(x.storno) === 1 && !esteAdmin)
+                    ? ""
+                    : ` <a class="link-btn" data-ajusteaza href="/crm/comision/factura/${x.id}?agent=${agentId}" title="Scoate din calcul, pune parțial sau trece încasată cu OP">ajustează</a>`
+                }${
                   x.manual
                     ? ` <span data-manual="${x.fel === "avans" ? "avans" : "adaugat"}" class="badge" style="background:${
                         x.fel === "avans" ? "var(--danger)" : "var(--warn,#c47f17)"

@@ -2166,7 +2166,7 @@ function register(router) {
         `SELECT al.utilizator_id AS agent,
                 COALESCE(SUM(pl.suma * al.procent / 100.0),0) AS s,
                 COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0),0) AS s_net
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id=pl.factura_id
          ${cb.joinRaport("f")}
          JOIN ${ALOC_FACTURA} al ON al.factura_id = f.id
@@ -3584,9 +3584,9 @@ function register(router) {
       .prepare(
         `SELECT al.utilizator_id AS agent, SUBSTR(pl.data, 1, 7) AS luna,
                 COALESCE(SUM(pl.suma * al.procent / 100.0
-                             ${cuTva ? "" : "* CASE WHEN COALESCE(t.total,0) > 0 THEN COALESCE(n.net,0) / t.total ELSE 1 END"}), 0) AS suma,
+                             ${cuTva ? "" : "* CASE WHEN COALESCE(t.total,0) > 0 OR (pl.storno = 1 AND COALESCE(t.total,0) < 0) THEN COALESCE(n.net,0) / t.total ELSE 1 END"}), 0) AS suma,
                 COUNT(*) AS nr
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          JOIN ${ALOC_FACTURA} al ON al.factura_id = f.id
          LEFT JOIN ${SUB_NET} n ON n.factura_id = f.id
@@ -3670,7 +3670,8 @@ function register(router) {
       x.totalMasurat += Number(r.masurat) || 0;
     }
 
-    const randuri = [...date.values()].filter((r) => r.totalF > 0 || r.totalI > 0).sort((a, b) => b.totalF - a.totalF || b.totalI - a.totalI);
+    // Și agentul rămas pe minus (doar facturi cu minus în perioadă) trebuie să se vadă.
+    const randuri = [...date.values()].filter((r) => Math.abs(r.totalF) > 0.005 || Math.abs(r.totalI) > 0.005).sort((a, b) => b.totalF - a.totalF || b.totalI - a.totalI);
     const totalPeColoana = coloane.map((k) => ({
       k,
       f: randuri.reduce((s, r) => s + (r.pe.get(k) ? r.pe.get(k).f : 0), 0),

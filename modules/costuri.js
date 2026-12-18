@@ -9,6 +9,8 @@
 // Fiecare modificare de salariu/mașină se salvează ca rând NOU, valabil de la
 // o dată încolo. Rapoartele pe lunile trecute rămân corecte.
 const db = require("../lib/db");
+// Plățile plus facturile cu minus (de la 01.12.2026) — lib/comision-baza.js.
+const cb = require("../lib/comision-baza");
 const { esc, money, layout, table } = require("../lib/render");
 const { send, redirect } = require("../lib/router");
 
@@ -120,7 +122,7 @@ function register(router) {
     const incasari = await db
       .prepare(
         `SELECT p.agent_id AS agent, COALESCE(SUM(pl.suma),0) AS s
-         FROM (SELECT * FROM plati WHERE activ = 1) pl JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id JOIN parteneri p ON p.id = f.partener_id
+         FROM ${cb.PLATI} pl JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id JOIN parteneri p ON p.id = f.partener_id
          WHERE f.directie='vanzare' AND f.status NOT IN ('anulata','necunoscut') AND f.intercompany = 0
            AND SUBSTR(pl.data,1,7) IN (${luniInterval.map(() => "?").join(",")}) AND p.agent_id IS NOT NULL
          GROUP BY p.agent_id`

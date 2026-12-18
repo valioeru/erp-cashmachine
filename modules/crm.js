@@ -714,7 +714,7 @@ function register(router) {
                 COALESCE(SUM(pl.suma * al.procent / 100.0),0) AS incasat,
                 COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0),0) AS baza,
                 COUNT(DISTINCT f.id) AS nr_facturi, COUNT(DISTINCT p.id) AS nr_clienti
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          ${cb.joinRaport("f")}
          JOIN parteneri p ON p.id = f.partener_id
@@ -741,7 +741,7 @@ function register(router) {
       .prepare(
         `SELECT SUBSTR(pl.data,1,7) AS luna,
                 COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0),0) AS incasat
-         FROM (SELECT * FROM plati WHERE activ = 1) pl JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id=pl.factura_id JOIN parteneri p ON p.id=f.partener_id
+         FROM ${cb.PLATI} pl JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id=pl.factura_id JOIN parteneri p ON p.id=f.partener_id
          ${cb.joinRaport("f")}
          JOIN ${ALOC_FACTURA} al ON al.factura_id = f.id
          WHERE f.directie='vanzare' AND f.status NOT IN ('anulata','necunoscut') AND f.intercompany = 0 AND al.utilizator_id = ?
@@ -796,7 +796,7 @@ function register(router) {
                 COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0),0) AS baza,
                 MAX(al.procent) AS procent_alocat,
                 COUNT(DISTINCT f.id) AS nr_facturi, MAX(pl.data) AS ultima_incasare
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          ${cb.joinRaport("f")}
          JOIN parteneri p ON p.id = f.partener_id
@@ -862,7 +862,7 @@ function register(router) {
                 COALESCE(SUM(pl.suma * al.procent / 100.0),0) AS incasat,
                 COALESCE(SUM(${cb.incasatNet("pl", "f")} * al.procent / 100.0),0) AS baza,
                 MAX(pl.data) AS data_incasare
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          ${cb.joinRaport("f")}
          JOIN parteneri p ON p.id = f.partener_id

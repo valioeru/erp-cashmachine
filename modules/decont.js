@@ -25,6 +25,8 @@
 // luna de start încoace. Așa, dacă se corectează o factură veche, tot lanțul
 // se îndreaptă singur — nu rămâne un sold greșit înghețat undeva.
 const db = require("../lib/db");
+// Plățile plus facturile cu minus (de la 01.12.2026) — lib/comision-baza.js.
+const cb = require("../lib/comision-baza");
 
 // Costul unei linii se ia în calcul doar dacă e credibil. O linie cu preț de
 // achiziție de peste cinci ori mai mare decât ce s-a încasat pe ea (plus 100
@@ -115,12 +117,13 @@ async function incasariPeAgent(luna) {
               f.id AS factura_id,
               f.data_emiterii AS emisa,
               pl.data AS platita,
+              pl.storno AS storno,
               COALESCE(pl.suma, 0) AS platit,
               COALESCE(n.net, 0) AS net,
               COALESCE(b.brut, 0) AS brut,
               COALESCE(c.cost, 0) AS cost_marfa,
               COALESCE(c.venit_cu_cost, 0) AS venit_cu_cost
-         FROM (SELECT * FROM plati WHERE activ = 1) pl
+         FROM ${cb.PLATI} pl
          JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = pl.factura_id
          JOIN parteneri p ON p.id = f.partener_id
          LEFT JOIN (SELECT factura_id, SUM(cantitate * pret_unitar) AS net FROM facturi_linii GROUP BY factura_id) n
@@ -169,7 +172,14 @@ async function incasariPeAgent(luna) {
     const net = Number(r.net) || 0;
     const platit = Number(r.platit) || 0;
     // cât din factură s-a încasat în luna asta
-    const parte = brut > 0 ? Math.min(1, platit / brut) : net > 0 ? Math.min(1, platit / net) : 0;
+    //
+    // Factura cu minus (Vali, 18.12.2026: „ia în calcul și facturile cu
+    // minus… ia-le oricum atunci când apar"): rândul ei din cb.PLATI are suma
+    // egală cu totalul ei, deci partea e 1 și intră întreagă, cu minus — și
+    // netul, și costul mărfii de pe ea. O plată veche pusă pe un storno de
+    // dinainte de 01.12.2026 rămâne pe dinafară, ca până acum.
+    const eStorno = Number(r.storno) === 1 && brut < 0;
+    const parte = eStorno ? Math.min(1, platit / brut) : brut > 0 ? Math.min(1, platit / brut) : net > 0 ? Math.min(1, platit / net) : 0;
     const incasatNet = net * parte;
     const costMarfa = (Number(r.cost_marfa) || 0) * parte;
     const a = peAgent.get(r.agent_id) || { incasat_net: 0, cost_marfa: 0, facturi: new Set(), fara_cost: 0 };
@@ -179,6 +189,14 @@ async function incasariPeAgent(luna) {
     // „Fără cost" înseamnă acum „cost estimat cu rata firmei", nu „cost zero" —
     // de când costul nu mai rămâne niciodată gol, singura întrebare onestă e cât
     // din el e măsurat. Partea neacoperită de venit_cu_cost e cea estimată.
+    // La factura cu minus totul e cu semn schimbat: partea cu cost estimat
+    // scade din „fără cost", altfel acoperirea ar ieși mai proastă decât e.
+    if (eStorno) {
+      const netCuCostS = Math.max(net, Math.min(0, Number(r.venit_cu_cost) || 0));
+      a.fara_cost += Math.min(0, (net - netCuCostS) * parte);
+      peAgent.set(r.agent_id, a);
+      continue;
+    }
     const netCuCost = Math.min(net, Number(r.venit_cu_cost) || 0);
     a.fara_cost += Math.max(0, (net - netCuCost) * parte);
     peAgent.set(r.agent_id, a);
@@ -357,7 +375,8 @@ function register(router) {
     const { reguli, ultima } = await calculeaza(luna);
     const pierdute = Number(ultima.pierdute_termen) || 0;
     const anVechi = Number(ultima.pierdute_an_vechi) || 0;
-    const randuri = ultima.randuri.filter((r) => r.incasat_net > 0 || r.cost_total > 0 || r.report_vechi < 0);
+    // Și agentul care are luna doar pe minus (numai stornări) trebuie să se vadă.
+    const randuri = ultima.randuri.filter((r) => Math.abs(r.incasat_net) > 0.005 || r.cost_total > 0 || r.report_vechi < 0);
 
     const totalMarja = randuri.reduce((s, r) => s + r.marja, 0);
     const totalCost = randuri.reduce((s, r) => s + r.cost_total, 0);
