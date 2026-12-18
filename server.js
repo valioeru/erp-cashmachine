@@ -22,6 +22,8 @@ require("./modules/parteneri").register(router);
 // rute ale modulului stau sub „/configurari/cod-produs", deci nu calcă pe
 // nimic de aici.
 require("./modules/cod-produs").register(router);
+// Înaintea produselor, din același motiv ca mai sus: „/produse/gestiuni" nu e un id de produs.
+require("./modules/gestiuni-produse").register(router);
 require("./modules/produse").register(router);
 require("./modules/stocuri").register(router);
 require("./modules/inventar").register(router);
