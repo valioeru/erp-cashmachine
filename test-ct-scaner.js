@@ -314,7 +314,27 @@ async function ruleaza() {
   // ------------------------------------------------------------------------
   console.log("\n4. Scanerul: acasă și pagina de intrare");
   const acasa = await cer("get", BAZA, DEPOZIT);
-  bine("acasă: două butoane, INTRARE și IEȘIRE", acasa.cod === 200 && /class="sc-mare sc-intrare" href="\/stocuri\/ct-park\/scaner\/intrare"/.test(acasa.corp) && /class="sc-mare sc-iesire" href="\/stocuri\/ct-park\/scaner\/iesire"/.test(acasa.corp));
+  bine("acasă: trei butoane mari, LIVRĂRI, RECEPȚII și PRINT", acasa.cod === 200 && /data-buton-livrari/.test(acasa.corp) && acasa.corp.includes(`href="${BAZA}/livrari"`) && acasa.corp.includes(`href="${BAZA}/receptii"`) && acasa.corp.includes(`href="${BAZA}/print"`));
+  {
+    const lv = await cer("get", `${BAZA}/livrari`, DEPOZIT);
+    const rute = [...lv.corp.matchAll(/data-ruta="([^"]+)"/g)].map((m) => m[1]);
+    egal("Livrări: cele opt drumuri ale mărfii, fiecare buton mare", rute, ["productie-depozit", "depozit-productie", "depozit-fulfillment", "fulfillment-depozit", "depozit-client", "retur-client", "fulfillment-client", "retur-fulfillment"]);
+    bine("…fiecare duce la scanarea fluxului lui", lv.corp.includes(`href="${BAZA}/iesire?destinatie=comanda"`) && lv.corp.includes(`href="${BAZA}/iesire?destinatie=productie"`) && lv.corp.includes(`href="${BAZA}/iesire?destinatie=fulfillment"`) && lv.corp.includes(`href="${BAZA}/intrare?sursa=productie"`) && lv.corp.includes(`href="${BAZA}/intrare?sursa=retur"`) && lv.corp.includes('href="/fulfillment/retururi"'));
+    const rc = await cer("get", `${BAZA}/receptii`, DEPOZIT);
+    egal("Recepții: de la furnizor, din producție, retururi, toate", [...rc.corp.matchAll(/data-receptie="([^"]+)"/g)].map((m) => m[1]), ["furnizor", "productie", "retur", "toate"]);
+    const pr = await cer("get", `${BAZA}/print`, DEPOZIT);
+    bine("Print: coada de tipărit, eticheta unui palet scanat, avizele", pr.cod === 200 && /data-print="coada"/.test(pr.corp) && pr.corp.includes(`action="${BAZA}/print"`) && pr.corp.includes("Avize (ultimele"));
+    const prp = await cer("get", `${BAZA}/print`, DEPOZIT, { query: { cod: COD_VECHI } });
+    egal("Print: paletul scanat duce la eticheta lui", unde(prp), `/stocuri/ct-park/etichete?paleti=${VECHI}`);
+    const prx = await cer("get", `${BAZA}/print`, DEPOZIT, { query: { cod: "CT990101-1" } });
+    bine("…iar un cod necunoscut spune că nu-l găsește", /Nu găsesc niciun palet/.test(parametri(prx).eroare || ""));
+    const ie = await cer("get", `${BAZA}/iesire`, DEPOZIT, { query: { destinatie: "comanda" } });
+    bine("drumul ales rămâne pe pagina de scanat: titlul și câmpul ascuns", /Depozit → Client/.test(ie.corp) && /name="destinatie" value="comanda"/.test(ie.corp));
+    const ies = await cer("get", `${BAZA}/iesire`, DEPOZIT, { query: { destinatie: "comanda", cod: COD_VECHI } });
+    egal("…și pe paletul scanat", unde(ies), `${BAZA}/iesire/palet/${VECHI}?destinatie=comanda`);
+    const AU = require(path.join(RAD, "lib", "auth.js"));
+    egal("contul de scaner intră direct pe scaner; ceilalți, unde intrau", [AU.paginaDeStart({ id: 5, nume: "Scanner 1", rol: "depozit", sectiuni: "" }), AU.eContScaner({ nume: "Om", email: "scaner2@x.ro" }), AU.eContScaner(DEPOZIT), AU.paginaDeStart(DEPOZIT)], [BAZA, true, false, "/depozit/de-livrat"]);
+  }
   bine("pagina de terminal n-are meniul ERP-ului", !/class="topbar"/.test(acasa.corp) && /class="sc-sus"/.test(acasa.corp));
   const intrare = await cer("get", `${BAZA}/intrare`, DEPOZIT);
   bine("intrare: paleții care așteaptă raftul și marfa fără paleți", intrare.cod === 200 && intrare.corp.includes(COD_A) && intrare.corp.includes(`${BAZA}/intrare/rand/r${RL_P}`) && intrare.corp.includes(`${BAZA}/intrare/rand/c${A_GATA}`));
@@ -486,7 +506,7 @@ async function ruleaza() {
   egal("la tipărit: avizul și comanda clientului", a4(), [`/stocuri/ct-park/aviz/${aviz1}`, `/stocuri/ct-park/comanda/${CMD}/foaie`]);
   bine("…cu numărul comenzii în titlu, nu cu id-ul ei", coada().filter((c) => c.fel === "a4").every((c) => /comanda TSC-CMD-1$/.test(c.titlu)), coada().map((c) => c.titlu).join(" | "));
   const gata = await urmeaza(o1, DEPOZIT);
-  bine("pagina de după: avizul, comanda clientului, următorul palet", gata.cod === 200 && gata.corp.includes(`/stocuri/ct-park/aviz/${aviz1}`) && gata.corp.includes(`/stocuri/ct-park/comanda/${CMD}/foaie`) && /URMĂTORUL PALET/.test(gata.corp) && /Mai scoate din același palet/.test(gata.corp));
+  bine("pagina de după: avizul, comanda clientului, următorul palet", gata.cod === 200 && gata.corp.includes(`/stocuri/ct-park/aviz/${aviz1}`) && gata.corp.includes(`/stocuri/ct-park/comanda/${CMD}/foaie`) && /SCANEAZĂ URMĂTORUL/.test(gata.corp) && /Mai scoate din același palet/.test(gata.corp));
 
   // Întreg, pe comandă.
   const o2 = await scoate(VECHI, { destinatie: "comanda", comanda_id: String(CMD), q: "500" });
@@ -620,6 +640,8 @@ async function ruleaza() {
     await page.goto(`http://erp.test${BAZA}`);
     bine("acasă: nimic nu iese din ecran", await lat());
     await page.click("a.sc-intrare");
+    await page.waitForURL(`**${BAZA}/receptii`);
+    await page.click('a[data-receptie="toate"]');
     await page.waitForURL(`**${BAZA}/intrare`);
     bine("intrare: câmpul de scanat e gata, nimic nu iese din ecran", (await page.evaluate(() => document.activeElement && document.activeElement.id)) === "sc-cod" && (await lat()));
     // Cititorul: tastează codul și dă Enter.

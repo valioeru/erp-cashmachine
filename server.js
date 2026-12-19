@@ -282,6 +282,11 @@ const server = http.createServer(async (req, res) => {
     // Agentul de vânzări nu are dashboard general — pagina lui de start e CRM.
     // Redirectul trebuie să fie ÎNAINTE de verificarea de acces, altfel "/"
     // i-ar da 403 în loc să-l ducă unde trebuie.
+    // Contul de scaner intră pe scaner, chiar dacă ar avea și altă pagină de pornire.
+    if (curat === "/" && auth.eContScaner(user) && auth.poateAccesa(user, auth.PAGINA_SCANER)) {
+      res.writeHead(302, { Location: auth.PAGINA_SCANER });
+      return res.end();
+    }
     if (user.rol === "vanzari" && curat === "/" && !auth.poateAccesa(user, "/")) {
       res.writeHead(302, { Location: "/crm/birou" });
       return res.end();
