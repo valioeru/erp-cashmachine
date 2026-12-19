@@ -347,7 +347,17 @@ async function ruleaza() {
     ra = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { cod: "TSCAWB100002" } });
     egal("al doilea colet: expediția e completă și trece pe „pregătită” în fulfillment", [/expediția e completă/.test(parametri(ra).ok || ""), unul(`SELECT stare FROM ff_stare WHERE awb = 'TSCAWB100'`), await awbRez()], [true, "pregatita", [1, 2, 1]]);
     ra = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { cod: "TSCAWB999001" } });
-    bine("un AWB care n-a venit de la Sameday: se spune, nu se scrie nimic", /nu e printre cele venite de la Sameday/.test(parametri(ra).eroare || "") && Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb LIKE 'TSCAWB9%'`)) === 0);
+    bine("un AWB încă neimportat: se ține minte, nelegat, și se spune", /ținut minte, dar încă nelegat/.test(parametri(ra).ok || "") && Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb = 'TSCAWB999' AND colet = '001'`)) === 1, unde(ra));
+    {
+      const pn = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06" } });
+      bine("…și apare pe pagină la „nelegate de o comandă”", /data-awb-nelegate="1"/.test(pn.corp) && pn.corp.includes("TSCAWB999001"));
+      const px = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { cod: "ab-1" } });
+      bine("ce nu arată a AWB e refuzat", /nu arată a AWB/.test(parametri(px).eroare || ""));
+      q(`INSERT INTO consumabile_awb (awb, zi_id, client_id, data_awb, colete) VALUES ('TSCAWB999', 97901, 97902, '2031-05-07', 1)`);
+      const pl = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06", lista: "1" } });
+      bine("când expediția lui se importă, scanarea se leagă singură: e făcută și nu mai e la nelegate", /data-awb="TSCAWB999" data-facute="1" data-colete="1"/.test(pl.corp) && !/data-awb-nelegate/.test(pl.corp));
+      q(`DELETE FROM ff_awb_scanari WHERE awb = 'TSCAWB999'`); q(`DELETE FROM consumabile_awb WHERE awb = 'TSCAWB999'`);
+    }
     ra = await cer("post", `${BAZA}/awb/scoate`, DEPOZIT, { body: { awb: "TSCAWB100", zi: "2031-05-06" } });
     egal("„scanat din greșeală”: expediția redevine nefăcută", [Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb = 'TSCAWB100'`)), unul(`SELECT stare FROM ff_stare WHERE awb = 'TSCAWB100'`), await awbRez()], [0, "noua", [0, 2, 2]]);
     {
