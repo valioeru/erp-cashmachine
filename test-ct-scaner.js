@@ -319,7 +319,7 @@ async function ruleaza() {
     const lv = await cer("get", `${BAZA}/livrari`, DEPOZIT);
     const rute = [...lv.corp.matchAll(/data-ruta="([^"]+)"/g)].map((m) => m[1]);
     egal("Livrări: cele opt drumuri ale mărfii, fiecare buton mare", rute, ["productie-depozit", "depozit-productie", "depozit-fulfillment", "fulfillment-depozit", "depozit-client", "retur-client", "fulfillment-client", "retur-fulfillment"]);
-    bine("…fiecare duce la scanarea fluxului lui", lv.corp.includes(`href="${BAZA}/iesire?destinatie=comanda"`) && lv.corp.includes(`href="${BAZA}/iesire?destinatie=productie"`) && lv.corp.includes(`href="${BAZA}/iesire?destinatie=fulfillment"`) && lv.corp.includes(`href="${BAZA}/intrare?sursa=productie"`) && lv.corp.includes(`href="${BAZA}/intrare?sursa=retur"`) && lv.corp.includes('href="/fulfillment/retururi"'));
+    bine("…șase duc la lista de pe scaner, AWB-urile la scanarea lor, returul din fulfillment la pagina lui", ["productie-depozit", "depozit-productie", "depozit-fulfillment", "fulfillment-depozit", "depozit-client", "retur-client"].every((k) => lv.corp.includes(`href="${BAZA}/lista?ruta=${k}"`)) && lv.corp.includes(`href="${BAZA}/awb"`) && lv.corp.includes('href="/fulfillment/retururi"'));
     const rc = await cer("get", `${BAZA}/receptii`, DEPOZIT);
     egal("Recepții: de la furnizor, din producție, retururi, toate", [...rc.corp.matchAll(/data-receptie="([^"]+)"/g)].map((m) => m[1]), ["furnizor", "productie", "retur", "toate"]);
     const pr = await cer("get", `${BAZA}/print`, DEPOZIT);
@@ -338,7 +338,7 @@ async function ruleaza() {
     q(`INSERT INTO consumabile_zile (id, data) VALUES (97901, '2031-05-06')`);
     q(`INSERT INTO consumabile_clienti (id, nume, cheie, oras) VALUES (97902, 'Tsc Client AWB', 'tsc-client-awb', 'Pitești')`);
     q(`INSERT INTO consumabile_awb (awb, zi_id, client_id, data_awb, colete) VALUES ('TSCAWB100', 97901, 97902, '2031-05-07', 2), ('TSCAWB200', 97901, 97902, '2031-05-07', 1)`);
-    const awbRez = async () => { const r = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06" } }); const m = /data-awb-rezumat data-gata="(\d+)" data-total="(\d+)"/.exec(r.corp) || []; return [Number(m[1]), Number(m[2]), (r.corp.match(/class="badge rosu">nescanat/g) || []).length]; };
+    const awbRez = async () => { const r = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06", lista: "1" } }); const m = /data-awb-rezumat data-gata="(\d+)" data-total="(\d+)"/.exec(r.corp) || []; return [Number(m[1]), Number(m[2]), (r.corp.match(/class="badge rosu">nescanat/g) || []).length]; };
     egal("AWB: ziua arată expedițiile venite de la Sameday, toate nescanate", await awbRez(), [0, 2, 2]);
     let ra = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06", cod: "tscawb100001" } });
     bine("primul colet din două: legat de expediția lui, încă nefăcută", /colet 1 din 2, mai e unul/.test(parametri(ra).ok || "") && parametri(ra).zi === "2031-05-06", unde(ra));
@@ -350,9 +350,53 @@ async function ruleaza() {
     bine("un AWB care n-a venit de la Sameday: se spune, nu se scrie nimic", /nu e printre cele venite de la Sameday/.test(parametri(ra).eroare || "") && Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb LIKE 'TSCAWB9%'`)) === 0);
     ra = await cer("post", `${BAZA}/awb/scoate`, DEPOZIT, { body: { awb: "TSCAWB100", zi: "2031-05-06" } });
     egal("„scanat din greșeală”: expediția redevine nefăcută", [Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb = 'TSCAWB100'`)), unul(`SELECT stare FROM ff_stare WHERE awb = 'TSCAWB100'`), await awbRez()], [0, "noua", [0, 2, 2]]);
+    {
+      const scurt = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06" } });
+      bine("lista e scurtă din oficiu: numerele și un buton pentru toată lista, fără rândurile nescanate", /data-awb-de-facut="2"/.test(scurt.corp) && /data-awb-toata-lista/.test(scurt.corp) && !/class="badge rosu">nescanat/.test(scurt.corp));
+      const tp = await cer("get", `${BAZA}/awb/print`, DEPOZIT, { query: { awb: "tscawb100002", zi: "2031-05-06" } });
+      bine("un singur AWB de tipărit: pagina îl leagă de expediția lui și îl caută în teancuri", tp.cod === 200 && /data-awb-de-tiparit="TSCAWB100"/.test(tp.corp) && tp.corp.includes("Tsc Client AWB") && tp.corp.includes("pdf.min.js"));
+      const tp0 = await cer("get", `${BAZA}/awb/print`, DEPOZIT, { query: { zi: "2031-05-06" } });
+      bine("…fără AWB scris: trimis înapoi cu mesaj", /Scrie sau scanează AWB-ul/.test(parametri(tp0).eroare || ""));
+    }
     ra = await cer("get", `${BAZA}/awb`, VANZARI, { query: { cod: "TSCAWB200001" } });
     bine("cine n-are depozitul sau fulfillment-ul nu scanează", unde(ra) === "/stocuri/ct-park" && Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb = 'TSCAWB200'`)) === 0);
     curataAwb();
+    // Lista de pe scaner: cod, cantitate, următorul cod… Finalizează. Nu mișcă stocul.
+    {
+      const SLT = require(path.join(RAD, "lib", "scan-liste.js"));
+      q(`DELETE FROM scan_liste WHERE creat_de IN (${DEPOZIT.id}, ${VANZARI.id})`);
+      const RT = "depozit-client";
+      let rl = await cer("get", `${BAZA}/lista`, DEPOZIT, { query: { ruta: RT } });
+      bine("lista nouă: câmpul de scanat, drumul în titlu, legătura spre metoda clasică, fără Finalizează", rl.cod === 200 && /Depozit → Client/.test(rl.corp) && /name="ruta" value="depozit-client"/.test(rl.corp) && /data-metoda-clasica/.test(rl.corp) && rl.corp.includes(`${BAZA}/iesire?destinatie=comanda`) && !/data-finalizeaza/.test(rl.corp));
+      rl = await cer("get", `${BAZA}/lista`, DEPOZIT, { query: { ruta: RT, cod: COD_VECHI } });
+      bine("codul scanat: arată marfa paletului și cere cantitatea (propusă: cât e pe palet)", /data-rand-nou="palet"/.test(rl.corp) && rl.corp.includes("TSC") && /data-cantitate-rand/.test(rl.corp) && /name="cant"[^>]*value="500"/.test(rl.corp), (rl.corp.match(/name="cant"[^>]*>/) || [""])[0]);
+      const stocInainte = unul(`SELECT cantitate FROM ct_paleti WHERE id = ${VECHI}`);
+      rl = await cer("post", `${BAZA}/lista/rand`, DEPOZIT, { body: { ruta: RT, cod: COD_VECHI, cant: "" } });
+      bine("fără cantitate: întoarce la același cod, cu mesaj", /Scrie cantitatea/.test(parametri(rl).eroare || "") && parametri(rl).cod === COD_VECHI);
+      rl = await cer("post", `${BAZA}/lista/rand`, DEPOZIT, { body: { ruta: RT, cod: COD_VECHI, cant: "120,5" } });
+      bine("cu cantitate: rândul e adăugat și se cere următorul cod", /Adăugat: 120,5 kg/.test(parametri(rl).ok || "") && parametri(rl).ruta === RT, unde(rl));
+      rl = await cer("post", `${BAZA}/lista/rand`, DEPOZIT, { body: { ruta: RT, cod: "COD-NESTIUT-77", cant: "3" } });
+      const L1 = await SLT.deschisa(DEPOZIT, RT);
+      egal("al doilea cod (necunoscut) intră pe aceeași listă, însemnat", [L1.randuri.length, L1.randuri.map((r) => [r.fel, Number(r.cantitate)]), L1.stare], [2, [["palet", 120.5], ["necunoscut", 3]], "deschisa"]);
+      rl = await cer("get", `${BAZA}/lista`, DEPOZIT, { query: { ruta: RT } });
+      bine("pagina arată rândurile și butonul FINALIZEAZĂ", /data-finalizeaza/.test(rl.corp) && (rl.corp.match(/data-rand="\d+"/g) || []).length === 2);
+      rl = await cer("post", `${BAZA}/lista/rand/${L1.randuri[1].id}/scoate`, DEPOZIT, { body: { ruta: RT } });
+      egal("un rând se poate scoate cât lista e deschisă", (await SLT.deschisa(DEPOZIT, RT)).randuri.length, 1);
+      rl = await cer("post", `${BAZA}/lista/${L1.id}/finalizeaza`, VANZARI, { body: {} });
+      egal("altcineva (fără depozit) n-o finalizează", (await SLT.lista(L1.id)).stare, "deschisa");
+      rl = await cer("post", `${BAZA}/lista/${L1.id}/finalizeaza`, DEPOZIT, { body: {} });
+      egal("Finalizează: lista e închisă, merge la tipărit, iar stocul paletului e neatins", [(await SLT.lista(L1.id)).stare, unde(rl).startsWith(`${BAZA}/lista/${L1.id}`), Number(unul(`SELECT COUNT(*) FROM ct_tipar WHERE url = '/stocuri/ct-park/liste-scaner/${L1.id}'`)), unul(`SELECT cantitate FROM ct_paleti WHERE id = ${VECHI}`)], ["finalizata", true, 1, stocInainte]);
+      egal("după Finalizează, următoarea scanare începe o listă nouă", await SLT.deschisa(DEPOZIT, RT), null);
+      rl = await cer("get", "/stocuri/ct-park/liste-scaner", DEPOZIT);
+      bine("în ERP, la Liste de pe scaner: lista apare „de operat în stoc”", rl.cod === 200 && new RegExp(`data-lista="${L1.id}"`).test(rl.corp) && /de operat în stoc/.test(rl.corp));
+      rl = await cer("get", `/stocuri/ct-park/liste-scaner/${L1.id}`, DEPOZIT);
+      bine("pagina listei: rândul cu cantitatea, Tipărește și „Am operat-o în stoc”", rl.corp.includes("120,5 kg") && /window\.print\(\)/.test(rl.corp) && /data-bifeaza-operata/.test(rl.corp));
+      await cer("post", `/stocuri/ct-park/liste-scaner/${L1.id}/operata`, DEPOZIT);
+      egal("bifată ca operată, cu cine a bifat", [(await SLT.lista(L1.id)).stare, (await SLT.lista(L1.id)).operata_de, await SLT.cateDeOperat()], ["operata", DEPOZIT.nume, 0]);
+      egal("cantitatea se citește cu virgulă sau cu punct; ce nu e număr e refuzat", [SLT.cantitate("1.250,5"), SLT.cantitate("12.5"), Number.isNaN(SLT.cantitate("zece")), Number.isNaN(SLT.cantitate("-3"))], [1250.5, 12.5, true, true]);
+      q(`DELETE FROM ct_tipar WHERE url LIKE '/stocuri/ct-park/liste-scaner/%'`);
+      q(`DELETE FROM scan_liste WHERE creat_de IN (${DEPOZIT.id}, ${VANZARI.id})`);
+    }
     const AU = require(path.join(RAD, "lib", "auth.js"));
     egal("contul de scaner intră direct pe scaner; ceilalți, unde intrau", [AU.paginaDeStart({ id: 5, nume: "Scanner 1", rol: "depozit", sectiuni: "" }), AU.eContScaner({ nume: "Om", email: "scaner2@x.ro" }), AU.eContScaner(DEPOZIT), AU.paginaDeStart(DEPOZIT)], [BAZA, true, false, "/depozit/de-livrat"]);
   }
