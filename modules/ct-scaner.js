@@ -334,7 +334,7 @@ const RUTE_LIVRARI = [
   { cheie: "fulfillment-depozit", text: "FULFILLMENT → DEPOZIT", ce: "marfă întoarsă din fulfillment, pusă pe raft", href: `${CALE}/intrare?sursa=retur`, clasa: "in" },
   { cheie: "depozit-client", text: "DEPOZIT → CLIENT", ce: "livrare pe comanda clientului, cu aviz", href: `${CALE}/iesire?destinatie=comanda` },
   { cheie: "retur-client", text: "RETUR DE LA CLIENT", ce: "marfă întoarsă de client, pusă pe raft", href: `${CALE}/intrare?sursa=retur`, clasa: "in" },
-  { cheie: "fulfillment-client", text: "FULFILLMENT → CLIENT", ce: "comenzile Sameday de livrat", href: "/fulfillment/comenzi", clasa: "ff" },
+  { cheie: "fulfillment-client", text: "FULFILLMENT → CLIENT", ce: "scanezi AWB-urile Sameday care pleacă", href: `${CALE}/awb`, clasa: "ff" },
   { cheie: "retur-fulfillment", text: "RETUR (FULFILLMENT)", ce: "colete întoarse: scanezi AWB-ul", href: "/fulfillment/retururi", clasa: "ff" },
 ];
 const TITLU_IESIRE = { productie: "Depozit → Producție", fulfillment: "Depozit → Fulfillment", comanda: "Depozit → Client", consum: "Consum intern" };
@@ -366,6 +366,58 @@ function register(router) {
       ${RUTE_LIVRARI.map((r) => `<a class="sc-ruta${r.clasa ? " " + r.clasa : ""}" href="${esc(r.href)}" data-ruta="${esc(r.cheie)}">${esc(r.text)}<small>${esc(r.ce)}</small></a>`).join("")}
       <p class="sc-mic">Alegi drumul mărfii, apoi scanezi: codul, cantitatea, Efectuează — și scanezi următorul.</p>`;
     pagina(ctx, { titlu: "Livrări", corp });
+  });
+
+  // ---- Fulfillment → client: AWB-urile scanate la plecare ---------------------------
+  // (lib/ff-awb-scan.js) Fiecare cod scanat se leagă de expediția venită de la Sameday; pagina arată
+  // în orice moment ce s-a făcut și ce nu din ziua de lucru.
+  const poateAwb = (u) => poate(u) || (Boolean(u) && poateAccesa(u, "/fulfillment"));
+  router.get(`${CALE}/awb`, async (ctx) => {
+    if (!poateAwb(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
+    const AW = require("../lib/ff-awb-scan");
+    const qy = ctx.query || {};
+    const cod = AW.curat(qy.cod);
+    if (cod) {
+      const r = await AW.scaneaza(cod, ctx.user);
+      const zi = r.expeditie ? r.expeditie.zi : String(qy.zi || "");
+      return redirect(ctx.res, `${CALE}/awb${q({ zi, ok: r.ok && !r.repetat ? r.mesaj : "", eroare: r.eroare || (r.repetat ? r.mesaj : ""), ultim: r.expeditie ? r.expeditie.awb : "" })}`);
+    }
+    const z = await AW.ziua(qy.zi);
+    const dataRo = (d) => String(d || "").slice(0, 10).split("-").reverse().join(".");
+    const gata = z.expeditii.filter((e) => e.complet);
+    const partiale = z.expeditii.filter((e) => !e.complet && e.facute > 0);
+    const nefacute = z.expeditii.filter((e) => e.facute === 0);
+    const colete = z.expeditii.reduce((t, e) => t + e.colete, 0);
+    const coleteFacute = z.expeditii.reduce((t, e) => t + e.facute, 0);
+    const rand = (e) => `
+      <div class="sc-rand" data-awb="${esc(e.awb)}" data-facute="${e.facute}" data-colete="${e.colete}"${String(qy.ultim || "") === e.awb ? ' style="outline:3px solid #1f7a4a"' : ""}>
+        <strong>${esc(e.client || "client nescris")}</strong>${e.oras ? " · " + esc(e.oras) : ""}
+        ${e.complet ? '<span class="badge verde">făcut</span>' : e.facute ? `<span class="badge galben">${e.facute} din ${e.colete}</span>` : '<span class="badge rosu">nescanat</span>'}<br>
+        <span class="sc-mic"><code>${esc(e.awb)}</code> · ${e.colete} ${e.colete === 1 ? "colet" : "colete"}${e.ultima ? " · scanat " + esc(String(e.ultima).slice(11, 16)) + " UTC" : ""}${e.stare === "livrata" ? " · livrată" : ""}</span>
+        ${e.facute ? `<form method="post" action="${CALE}/awb/scoate" style="display:inline;margin-left:6px" onsubmit="return confirm('Scoți scanările pentru ${esc(e.awb)}? Expediția redevine nefăcută.')"><input type="hidden" name="awb" value="${esc(e.awb)}"><input type="hidden" name="zi" value="${esc(z.zi)}"><button class="sc-btn" type="submit" style="padding:4px 10px;font-size:12px">scanat din greșeală</button></form>` : ""}
+      </div>`;
+    const corp = !z.zi
+      ? `<p>Nu e importată nicio zi cu AWB-uri Sameday. Importul se face în ERP, la Rapoarte → Comenzi consumabile la zi.</p>`
+      : `
+      ${campScan(`${CALE}/awb`, { zi: z.zi }, "Scanează AWB-ul de pe colet")}
+      <div class="sc-card" data-awb-rezumat data-gata="${gata.length}" data-total="${z.expeditii.length}">
+        <strong>Ziua ${esc(dataRo(z.zi))}:</strong> ${gata.length} din ${z.expeditii.length} expediții făcute · ${coleteFacute} din ${colete} colete scanate${partiale.length ? ` · ${partiale.length} începute` : ""}
+      </div>
+      ${z.zile.length > 1 ? `<p class="sc-mic">Altă zi: ${z.zile.map((d) => (d === z.zi ? `<strong>${esc(dataRo(d))}</strong>` : `<a href="${CALE}/awb${q({ zi: d })}">${esc(dataRo(d))}</a>`)).join(" · ")}</p>` : ""}
+      <div class="sc-t">De făcut (${nefacute.length + partiale.length})</div>
+      ${partiale.concat(nefacute).map(rand).join("") || `<p class="sc-mic">Toate expedițiile zilei sunt scanate.</p>`}
+      <div class="sc-t">Făcute (${gata.length})</div>
+      ${gata.map(rand).join("") || `<p class="sc-mic">Încă nimic scanat.</p>`}
+      <div class="sc-t">Tipărește din nou</div>
+      <p><a class="sc-btn" href="/fulfillment/etichete" data-awb-retipareste>Etichetele AWB ale zilei (teancurile Sameday)</a></p>
+      <p class="sc-mic">Etichetele vin de la Sameday ca teanc pe zi; un singur AWB se scoate din teancul lui, alegând pagina în fereastra de tipărire.</p>`;
+    pagina(ctx, { titlu: "Fulfillment → Client", inapoi: { href: `${CALE}/livrari`, text: "Livrări" }, corp });
+  });
+  router.post(`${CALE}/awb/scoate`, async (ctx) => {
+    if (!poateAwb(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
+    const b = ctx.body || {};
+    await require("../lib/ff-awb-scan").scoate(String(b.awb || ""), ctx.user);
+    redirect(ctx.res, `${CALE}/awb${q({ zi: String(b.zi || ""), ok: `Scanările pentru ${String(b.awb || "")} au fost scoase.` })}`);
   });
 
   // ---- Recepții: ce intră în depozit ------------------------------------------------
