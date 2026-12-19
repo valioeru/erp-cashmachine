@@ -457,6 +457,7 @@ function subtabs(activ, user) {
     // după ele (modules/ct-scaner.js).
     ["/stocuri/ct-park/scaner", "Scaner"],
     ["/stocuri/ct-park/tipar", "De tipărit"],
+    ["/stocuri/ct-park/liste-scaner", "Liste de pe scaner"],
     // Avizele se emit de aici (ieșirea pe comandă) și se fac și manual. Le vede
     // doar cine are bifa „Avize” — taburile se filtrează după acces, mai jos.
     ["/avize", "Avize"],
