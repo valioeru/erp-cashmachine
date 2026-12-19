@@ -1111,7 +1111,15 @@ function register(router) {
           <div><div class="k">${eVanzare ? "Client" : "Furnizor"}</div>${esc(factura.partener_nume)}</div>
           <div><div class="k">CUI</div>${esc(factura.cui) || "—"}</div>
           <div><div class="k">Data emiterii</div>${esc(factura.data_emiterii)}</div>
-          <div><div class="k">Scadență</div>${esc(factura.data_scadenta) || "—"}</div>
+          <div><div class="k">Scadență</div>${esc(factura.data_scadenta) || "—"}${
+            // Scadența unei facturi de furnizor se poate pune sau schimba după ce a intrat (Vali, 19.12.2026:
+            // facturile aduse din SmartBill vin fără scadență, iar restul de plată are termenul lui).
+            !eVanzare && ctx.user && ["admin", "financiar"].includes(ctx.user.rol) && factura.status !== "anulata"
+              ? `<form method="post" action="/facturi/${factura.id}/scadenta" class="inline-form" data-schimba-scadenta style="display:flex;gap:6px;align-items:center;margin-top:4px">
+                   <input type="date" name="data_scadenta" value="${esc(String(factura.data_scadenta || "").slice(0, 10))}" required style="max-width:150px">
+                   <button class="btn small secondary" type="submit">Salvează</button></form>`
+              : ""
+          }</div>
           <div><div class="k">Status</div>${STATUS_LABEL[factura.status] || esc(factura.status)}</div>
           ${
             eVanzare
@@ -1507,6 +1515,22 @@ function register(router) {
     await db.prepare("UPDATE facturi SET firma_id = ? WHERE id = ? AND status = 'ciorna'").run(firmaId, f.id);
     console.log(`[facturi] ciorna ${f.id} pusă pe ${aleasa.eticheta} de ${(ctx.user && ctx.user.nume) || "?"}`);
     return inapoi(`Factura se emite pe ${aleasa.eticheta}.`);
+  });
+
+  // Scadența unei facturi de furnizor, pusă sau schimbată de financiar (Vali, 19.12.2026).
+  router.post("/facturi/:id/scadenta", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const f = await db.prepare("SELECT id, directie, status, data_scadenta FROM (SELECT * FROM facturi WHERE activ = 1) facturi WHERE id = ?").get(id);
+    if (!f) return redirect(ctx.res, "/facturi");
+    const inapoi = (m) => redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(m)}`);
+    if (!["admin", "financiar"].includes(ctx.user.rol)) return inapoi("Scadența o schimbă doar financiarul sau un administrator.");
+    if (f.directie !== "achizitie") return inapoi("De aici se schimbă doar scadența facturilor de la furnizori.");
+    const d = String((ctx.body || {}).data_scadenta || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(new Date(d + "T00:00:00Z").getTime())) return inapoi("Scrie scadența ca dată (zi, lună, an).");
+    await db.prepare("UPDATE facturi SET data_scadenta = ? WHERE id = ?").run(d, id);
+    console.log(`[facturi] scadența facturii de furnizor #${id}: ${String(f.data_scadenta || "—")} → ${d} (${ctx.user.nume || "?"})`);
+    inapoi(`Scadența e acum ${d.split("-").reverse().join(".")}.`);
   });
 
   router.post("/facturi/:id/plata", async (ctx) => {
