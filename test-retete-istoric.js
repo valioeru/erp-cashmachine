@@ -242,6 +242,28 @@ const txt = (h) => String(h).replace(/<script[\s\S]*?<\/script>/g, " ").replace(
   r = await cer("post", `/productie/retete/${F1}/cantitate`, null, { body: { componenta_id: String(M1), cantitate: "9" } });
   egal("fără om logat nu se schimbă nimic", [unde(r), reteta(F1)[0]], ["/login", [M1, 0.015]]);
 
+  console.log("\nRețeta scrisă pe lot: ERP-ul propune, omul confirmă");
+  {
+    const RLT = require(path.join(RAD, "lib", "reteta-lot.js"));
+    egal("propuneri: bandă pe o mie de role (estimare), folie de 16 kg la kg, „10x” din denumire; rețetă bună: nimic", [
+      [RLT.propune({ cost: 1038.175, pret: 1.68, um: "buc", denumire: "Banda adeziva 48x60" }).n, RLT.propune({ cost: 1038.175, pret: 1.68, um: "buc", denumire: "Banda" }).sigur],
+      [RLT.propune({ cost: 153, pret: 13.12, um: "kg", denumire: "Folie stretch 12 microni 16 kg T" }).n, true],
+      RLT.propune({ cost: 2.3, pret: 0.61, um: "buc", denumire: "10x Sac SGR 70L" }).n,
+      RLT.propune({ cost: 1, pret: 1.5, um: "buc", denumire: "x" }),
+    ], [[1000, false], [16, true], 10, null]);
+    const costInainte = Number(q(`SELECT cost_reteta FROM produse WHERE id = ${F1}`)[0].cost_reteta);
+    q(`UPDATE retete_componente SET cantitate = cantitate * 1000 WHERE produs_id = ${F1}`);
+    await require(path.join(RAD, "lib", "cost.js")).recalculeazaRetete();
+    r = await cer("get", "/productie/retete", MIHAI, { query: { q: "RT Punga finita" } });
+    bine("rețeta pe lot apare „de verificat”, cu propunerea de împărțit la 1.000", new RegExp(`action="/productie/retete/${F1}/pe-lot" data-propunere-lot="1000"`).test(r.corp) && /Pare scrisă pe <strong>1\.000/.test(r.corp), (r.corp.match(/data-propunere-lot="[^"]*"/g) || []).join(" "));
+    r = await cer("post", `/productie/retete/${F1}/pe-lot`, MIHAI, { body: { n: "0" } });
+    bine("un număr prost e refuzat", /eroare_lot=/.test(unde(r)));
+    const istInainte = istoric(F1).length;
+    r = await cer("post", `/productie/retete/${F1}/pe-lot`, MIHAI, { body: { n: "1000" } });
+    egal("confirmat: cantitățile se împart, costul revine, împărțirea e în istoric", [/ok_lot=/.test(unde(r)), Math.round(Number(q(`SELECT cost_reteta FROM produse WHERE id = ${F1}`)[0].cost_reteta) * 10000) / 10000, istoric(F1).length - istInainte], [true, Math.round(costInainte * 10000) / 10000, 1]);
+    q(`DELETE FROM retete_istoric WHERE produs_id = ${F1} AND componenta_nume = 'toată rețeta'`);
+  }
+
   console.log("\nRețetele nefolosite de mult stau într-o zonă ascunsă, la finalul listei");
   const parti = (corp) => { const i = corp.indexOf("data-retete-nefolosite"); return i < 0 ? [corp, ""] : [corp.slice(0, i), corp.slice(i)]; };
   r = await cer("get", "/productie/retete", MIHAI);
