@@ -332,6 +332,27 @@ async function ruleaza() {
     bine("drumul ales rămâne pe pagina de scanat: titlul și câmpul ascuns", /Depozit → Client/.test(ie.corp) && /name="destinatie" value="comanda"/.test(ie.corp));
     const ies = await cer("get", `${BAZA}/iesire`, DEPOZIT, { query: { destinatie: "comanda", cod: COD_VECHI } });
     egal("…și pe paletul scanat", unde(ies), `${BAZA}/iesire/palet/${VECHI}?destinatie=comanda`);
+    // Fulfillment → client: AWB-urile scanate, legate de cele venite de la Sameday.
+    const curataAwb = () => { q(`DELETE FROM ff_awb_scanari WHERE awb LIKE 'TSCAWB%'`); q(`DELETE FROM ff_stare WHERE awb LIKE 'TSCAWB%'`); q(`DELETE FROM consumabile_awb WHERE awb LIKE 'TSCAWB%'`); q(`DELETE FROM consumabile_zile WHERE id = 97901`); q(`DELETE FROM consumabile_clienti WHERE id = 97902`); };
+    curataAwb();
+    q(`INSERT INTO consumabile_zile (id, data) VALUES (97901, '2031-05-06')`);
+    q(`INSERT INTO consumabile_clienti (id, nume, cheie, oras) VALUES (97902, 'Tsc Client AWB', 'tsc-client-awb', 'Pitești')`);
+    q(`INSERT INTO consumabile_awb (awb, zi_id, client_id, data_awb, colete) VALUES ('TSCAWB100', 97901, 97902, '2031-05-07', 2), ('TSCAWB200', 97901, 97902, '2031-05-07', 1)`);
+    const awbRez = async () => { const r = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06" } }); const m = /data-awb-rezumat data-gata="(\d+)" data-total="(\d+)"/.exec(r.corp) || []; return [Number(m[1]), Number(m[2]), (r.corp.match(/class="badge rosu">nescanat/g) || []).length]; };
+    egal("AWB: ziua arată expedițiile venite de la Sameday, toate nescanate", await awbRez(), [0, 2, 2]);
+    let ra = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { zi: "2031-05-06", cod: "tscawb100001" } });
+    bine("primul colet din două: legat de expediția lui, încă nefăcută", /colet 1 din 2, mai e unul/.test(parametri(ra).ok || "") && parametri(ra).zi === "2031-05-06", unde(ra));
+    ra = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { cod: "TSCAWB100001" } });
+    bine("același colet scanat a doua oară nu se numără de două ori", /era deja scanat/.test(parametri(ra).eroare || "") && Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb = 'TSCAWB100'`)) === 1, unde(ra));
+    ra = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { cod: "TSCAWB100002" } });
+    egal("al doilea colet: expediția e completă și trece pe „pregătită” în fulfillment", [/expediția e completă/.test(parametri(ra).ok || ""), unul(`SELECT stare FROM ff_stare WHERE awb = 'TSCAWB100'`), await awbRez()], [true, "pregatita", [1, 2, 1]]);
+    ra = await cer("get", `${BAZA}/awb`, DEPOZIT, { query: { cod: "TSCAWB999001" } });
+    bine("un AWB care n-a venit de la Sameday: se spune, nu se scrie nimic", /nu e printre cele venite de la Sameday/.test(parametri(ra).eroare || "") && Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb LIKE 'TSCAWB9%'`)) === 0);
+    ra = await cer("post", `${BAZA}/awb/scoate`, DEPOZIT, { body: { awb: "TSCAWB100", zi: "2031-05-06" } });
+    egal("„scanat din greșeală”: expediția redevine nefăcută", [Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb = 'TSCAWB100'`)), unul(`SELECT stare FROM ff_stare WHERE awb = 'TSCAWB100'`), await awbRez()], [0, "noua", [0, 2, 2]]);
+    ra = await cer("get", `${BAZA}/awb`, VANZARI, { query: { cod: "TSCAWB200001" } });
+    bine("cine n-are depozitul sau fulfillment-ul nu scanează", unde(ra) === "/stocuri/ct-park" && Number(unul(`SELECT COUNT(*) FROM ff_awb_scanari WHERE awb = 'TSCAWB200'`)) === 0);
+    curataAwb();
     const AU = require(path.join(RAD, "lib", "auth.js"));
     egal("contul de scaner intră direct pe scaner; ceilalți, unde intrau", [AU.paginaDeStart({ id: 5, nume: "Scanner 1", rol: "depozit", sectiuni: "" }), AU.eContScaner({ nume: "Om", email: "scaner2@x.ro" }), AU.eContScaner(DEPOZIT), AU.paginaDeStart(DEPOZIT)], [BAZA, true, false, "/depozit/de-livrat"]);
   }
