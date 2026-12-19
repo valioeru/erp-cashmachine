@@ -79,7 +79,10 @@ const STIL = `
   .sc-corp { max-width:640px; margin:0 auto; padding:10px 12px 48px; }
   .sc-mare { display:block; box-sizing:border-box; width:100%; padding:30px 16px; margin:14px 0; border-radius:16px; font-size:28px; font-weight:800; text-align:center; text-decoration:none; color:#fff; }
   .sc-mare small { display:block; font-size:14px; font-weight:500; margin-top:6px; opacity:.92; }
-  .sc-intrare { background:#1f7a4a; } .sc-iesire { background:#b45309; }
+  .sc-intrare { background:#1f7a4a; } .sc-iesire { background:#b45309; } .sc-print { background:#1f4e8c; }
+  .sc-ruta { display:block; box-sizing:border-box; width:100%; padding:20px 14px; margin:10px 0; border-radius:14px; font-size:21px; font-weight:800; text-align:center; text-decoration:none; color:#fff; background:#b45309; }
+  .sc-ruta small { display:block; font-size:13px; font-weight:500; margin-top:4px; opacity:.92; }
+  .sc-ruta.in { background:#1f7a4a; } .sc-ruta.ff { background:#6d28d9; }
   .sc-camp { display:flex; gap:8px; margin:10px 0 4px; }
   .sc-camp input { flex:1; min-width:0; box-sizing:border-box; font-size:22px; padding:12px; border:2px solid #1f3a5f; border-radius:10px; font-family:ui-monospace,Menlo,Consolas,monospace; background:#fff; }
   .sc-camp input::placeholder { font-size:15px; font-family:system-ui,sans-serif; }
@@ -320,28 +323,118 @@ function blocAlegeLiber(locuri, actiune, ascunse, paletId) {
     </form>`;
 }
 
+// LIVRĂRILE (Vali, 19.12.2026): „livrări, după ce e apăsat, să deschidă alte butoane mari:
+// producție–depozit, depozit–producție, depozit–fulfillment și invers, depozit–client, retur de la
+// client, fulfillment–client și retur". Fiecare duce la scanarea fluxului care ține stocul:
+// ieșirea din CT-Park cu destinația ei, intrarea cu sursa ei, sau paginile fulfillment-ului.
+const RUTE_LIVRARI = [
+  { cheie: "productie-depozit", text: "PRODUCȚIE → DEPOZIT", ce: "marfa gata din producție, pusă pe raft", href: `${CALE}/intrare?sursa=productie`, clasa: "in" },
+  { cheie: "depozit-productie", text: "DEPOZIT → PRODUCȚIE", ce: "materie dată în fabricație", href: `${CALE}/iesire?destinatie=productie` },
+  { cheie: "depozit-fulfillment", text: "DEPOZIT → FULFILLMENT", ce: "marfă pentru comenzile Sameday", href: `${CALE}/iesire?destinatie=fulfillment`, clasa: "ff" },
+  { cheie: "fulfillment-depozit", text: "FULFILLMENT → DEPOZIT", ce: "marfă întoarsă din fulfillment, pusă pe raft", href: `${CALE}/intrare?sursa=retur`, clasa: "in" },
+  { cheie: "depozit-client", text: "DEPOZIT → CLIENT", ce: "livrare pe comanda clientului, cu aviz", href: `${CALE}/iesire?destinatie=comanda` },
+  { cheie: "retur-client", text: "RETUR DE LA CLIENT", ce: "marfă întoarsă de client, pusă pe raft", href: `${CALE}/intrare?sursa=retur`, clasa: "in" },
+  { cheie: "fulfillment-client", text: "FULFILLMENT → CLIENT", ce: "comenzile Sameday de livrat", href: "/fulfillment/comenzi", clasa: "ff" },
+  { cheie: "retur-fulfillment", text: "RETUR (FULFILLMENT)", ce: "colete întoarse: scanezi AWB-ul", href: "/fulfillment/retururi", clasa: "ff" },
+];
+const TITLU_IESIRE = { productie: "Depozit → Producție", fulfillment: "Depozit → Fulfillment", comanda: "Depozit → Client", consum: "Consum intern" };
+
 function register(router) {
-  // ---- Acasă: două butoane -----------------------------------------------------
+  // ---- Acasă: trei butoane -----------------------------------------------------
   router.get(CALE, async (ctx) => {
     if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
     const faraLoc = await SC.faraLoc("toate");
     const deAsezat = await SC.deAsezat("toate");
     const pregatite = await GP.pregatite().catch(() => []);
     const deTiparit = await SC.deTiparit(null, 36);
+    // Vali, 19.12.2026: „două butoane mari, livrări și recepții […] pe lângă livrări și recepții am și
+    // buton mare de print". Rutele de sub „Livrări" sunt în RUTE_LIVRARI, mai jos.
     const corp = `
-      <a class="sc-mare sc-intrare" href="${CALE}/intrare">INTRARE MARFĂ
-        <small>${faraLoc.length ? `${faraLoc.length} ${faraLoc.length === 1 ? "palet așteaptă" : "paleți așteaptă"} raftul` : "niciun palet nu așteaptă raftul"}${deAsezat.length ? ` · ${deAsezat.length} ${deAsezat.length === 1 ? "rând" : "rânduri"} fără paleți` : ""}</small></a>
-      <a class="sc-mare sc-iesire" href="${CALE}/iesire">IEȘIRE MARFĂ
-        <small>${pregatite.length ? `${pregatite.length} ${pregatite.length === 1 ? "palet pregătit" : "paleți pregătiți"} pentru ieșire` : "scanezi paletul sau locul"}</small></a>
-      <div class="sc-card sc-mic">
-        <strong>Intrare:</strong> scanezi eticheta paletului, scanezi locul de pe raft, apeși Efectuează.<br>
-        <strong>Ieșire:</strong> scanezi paletul sau locul, alegi unde pleacă și cât, apeși Efectuează.
-      </div>
-      <p>
-        <a class="sc-btn" href="${TIPAR}">De tipărit${deTiparit.length ? ` (${deTiparit.length})` : ""}</a>
-        <a class="sc-btn" href="/stocuri/ct-park/locuri/etichete">Etichete pentru rafturi</a>
-      </p>`;
+      <a class="sc-mare sc-iesire" href="${CALE}/livrari" data-buton-livrari>LIVRĂRI
+        <small>${pregatite.length ? `${pregatite.length} ${pregatite.length === 1 ? "palet pregătit" : "paleți pregătiți"} pentru ieșire` : "între producție, depozit, fulfillment și client"}</small></a>
+      <a class="sc-mare sc-intrare" href="${CALE}/receptii" data-buton-receptii>RECEPȚII
+        <small>${faraLoc.length ? `${faraLoc.length} ${faraLoc.length === 1 ? "palet așteaptă" : "paleți așteaptă"} raftul` : "niciun palet nu așteaptă raftul"}${deAsezat.length ? ` · ${deAsezat.length} ${deAsezat.length === 1 ? "rând" : "rânduri"} de pus pe paleți` : ""}</small></a>
+      <a class="sc-mare sc-print" href="${CALE}/print" data-buton-print>PRINT
+        <small>${deTiparit.length ? `${deTiparit.length} de tipărit` : "AWB, etichete, aviz, factură"}</small></a>`;
     pagina(ctx, { titlu: "Scaner CT-Park", inapoi: { href: "/stocuri/ct-park", text: "Depozit" }, corp });
+  });
+
+  // ---- Livrări: de unde pleacă și unde ajunge marfa ---------------------------------
+  router.get(`${CALE}/livrari`, async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
+    const corp = `
+      ${RUTE_LIVRARI.map((r) => `<a class="sc-ruta${r.clasa ? " " + r.clasa : ""}" href="${esc(r.href)}" data-ruta="${esc(r.cheie)}">${esc(r.text)}<small>${esc(r.ce)}</small></a>`).join("")}
+      <p class="sc-mic">Alegi drumul mărfii, apoi scanezi: codul, cantitatea, Efectuează — și scanezi următorul.</p>`;
+    pagina(ctx, { titlu: "Livrări", corp });
+  });
+
+  // ---- Recepții: ce intră în depozit ------------------------------------------------
+  router.get(`${CALE}/receptii`, async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
+    const pe = async (sursa) => ({ paleti: (await SC.faraLoc(sursa)).length, randuri: (await SC.deAsezat(sursa)).length });
+    const [f, p, r] = [await pe("furnizor"), await pe("productie"), await pe("retur")];
+    const cate = (x) => (x.paleti || x.randuri ? `${x.paleti} ${x.paleti === 1 ? "palet" : "paleți"} de pus pe raft${x.randuri ? ` · ${x.randuri} ${x.randuri === 1 ? "rând" : "rânduri"} fără paleți` : ""}` : "nimic de pus pe raft acum");
+    const corp = `
+      <a class="sc-ruta in" href="${CALE}/intrare?sursa=furnizor" data-receptie="furnizor">DE LA FURNIZOR<small>${esc(cate(f))}</small></a>
+      <a class="sc-ruta in" href="${CALE}/intrare?sursa=productie" data-receptie="productie">DIN PRODUCȚIE<small>${esc(cate(p))}</small></a>
+      <a class="sc-ruta in" href="${CALE}/intrare?sursa=retur" data-receptie="retur">RETURURI<small>${esc(cate(r))}</small></a>
+      <a class="sc-ruta in" href="${CALE}/intrare" data-receptie="toate" style="background:#475467">TOATE<small>tot ce așteaptă raftul, din orice sursă</small></a>
+      <p class="sc-mic">Scanezi eticheta paletului (sau alegi rândul și scrii cantitatea), scanezi locul, Efectuează — și scanezi următorul.</p>`;
+    pagina(ctx, { titlu: "Recepții", corp });
+  });
+
+  // ---- Print: tot ce se poate tipări ------------------------------------------------
+  // Imprimanta se alege în fereastra de tipărire a aparatului: ERP-ul e pe internet și nu vede
+  // imprimantele din depozit. Fiecare document se deschide gata de tipărit.
+  router.get(`${CALE}/print`, async (ctx) => {
+    if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
+    const qy = ctx.query || {};
+    const cod = SC.curat(qy.cod);
+    if (cod) {
+      // Un palet scanat: eticheta lui, din nou.
+      const x = await SC.paletiPentruIesire(cod).catch(() => null);
+      const pl = x && (x.paleti || []).filter(Boolean);
+      if (pl && pl.length) return redirect(ctx.res, `/stocuri/ct-park/etichete?paleti=${pl.map((p) => p.id).slice(0, 40).join(",")}`);
+      return redirect(ctx.res, `${CALE}/print${q({ eroare: `Nu găsesc niciun palet cu codul ${cod}.` })}`);
+    }
+    const deTiparit = await SC.deTiparit(null, 36);
+    const avize = await db
+      .prepare("SELECT id, serie, numar, data, client_nume, sursa FROM avize WHERE COALESCE(anulat, 0) = 0 ORDER BY id DESC LIMIT 12")
+      .all()
+      .catch(() => []);
+    const vedeFacturi = poateAccesa(ctx.user, "/facturi");
+    const facturi = vedeFacturi
+      ? await db
+          .prepare(
+            `SELECT f.id, f.serie, f.numar, SUBSTR(f.data_emiterii, 1, 10) AS data, p.nume AS client
+               FROM facturi f JOIN parteneri p ON p.id = f.partener_id
+              WHERE f.activ = 1 AND f.directie = 'vanzare' AND f.status NOT IN ('ciorna', 'anulata') ORDER BY f.id DESC LIMIT 12`
+          )
+          .all()
+          .catch(() => [])
+      : [];
+    const vedeFulfillment = poateAccesa(ctx.user, "/fulfillment");
+    const dataRo = (d) => String(d || "").slice(0, 10).split("-").reverse().join(".");
+    const corp = `
+      <a class="sc-ruta" style="background:#1f4e8c" href="${TIPAR}" data-print="coada">DE TIPĂRIT ACUM<small>${deTiparit.length ? `${deTiparit.length} ${deTiparit.length === 1 ? "document așteaptă" : "documente așteaptă"}: etichete, avize, comenzi` : "nimic nu așteaptă; aici vin singure hârtiile după fiecare scanare"}</small></a>
+      ${vedeFulfillment ? `<a class="sc-ruta ff" href="/fulfillment/etichete" data-print="awb">AWB-URI SAMEDAY<small>teancurile de etichete AWB, pe zile; le poți scoate din nou</small></a>` : ""}
+      <div class="sc-t">Eticheta unui palet, din nou</div>
+      ${campScan(`${CALE}/print`, {}, "Scanează paletul sau locul")}
+      <div class="sc-t">Avize (ultimele ${avize.length})</div>
+      ${avize.length ? avize.map((a) => `<a class="sc-rand" href="/stocuri/ct-park/aviz/${a.id}" data-print-aviz="${a.id}"><strong>${esc(a.serie || "")} ${esc(String(a.numar || "#" + a.id))}</strong> · ${esc(dataRo(a.data))}<br><span class="sc-mic">${esc(a.client_nume || "")}</span></a>`).join("") : `<p class="sc-mic">Niciun aviz încă.</p>`}
+      ${
+        vedeFacturi
+          ? `<div class="sc-t">Facturi (ultimele ${facturi.length})</div>
+             ${facturi.length ? facturi.map((f) => `<a class="sc-rand" href="/facturi/${f.id}/tipar" data-print-factura="${f.id}"><strong>${esc(f.serie || "")} ${esc(String(f.numar || "#" + f.id))}</strong> · ${esc(dataRo(f.data))}<br><span class="sc-mic">${esc(f.client || "")}</span></a>`).join("") : `<p class="sc-mic">Nicio factură încă.</p>`}`
+          : ""
+      }
+      <div class="sc-t">Altele</div>
+      <p>
+        <a class="sc-btn" href="/stocuri/ct-park/locuri/etichete">Etichete pentru rafturi</a>
+        ${poateAccesa(ctx.user, "/productie/etichete") ? `<a class="sc-btn" href="/productie/etichete">Etichete de produs</a>` : ""}
+      </p>
+      <p class="sc-mic">Documentul se deschide gata de tipărit; imprimanta o alegi în fereastra de tipărire a aparatului. Calculatorul de lângă imprimantă, cu „De tipărit” deschis și bifa „Printează singur”, le scoate fără să apeși nimic.</p>`;
+    pagina(ctx, { titlu: "Print", corp });
   });
 
   // Un loc scanat din afara scanerului (de oriunde din ERP): cu marfă pe el,
@@ -667,7 +760,9 @@ function registerIesire(router) {
     if (!poate(ctx.user)) return redirect(ctx.res, "/stocuri/ct-park");
     const qy = ctx.query || {};
     const cod = SC.curat(qy.cod);
-    const eroare = (m) => redirect(ctx.res, `${CALE}/iesire${q({ eroare: m })}`);
+    // Drumul ales la „Livrări" rămâne ales pe toată scanarea: paletul se deschide cu destinația bifată.
+    const dest = TITLU_IESIRE[String(qy.destinatie || "")] ? String(qy.destinatie) : "";
+    const eroare = (m) => redirect(ctx.res, `${CALE}/iesire${q({ destinatie: dest, eroare: m })}`);
     let gasiti = null;
     if (cod) {
       const x = await SC.paletiPentruIesire(cod);
@@ -677,19 +772,19 @@ function registerIesire(router) {
       if (x.fel === "palet" && !x.paleti.length) return eroare(`Paletul ${cod} nu există în CT-Park.`);
       if (x.fel === "palet" && !inDepozit.length) return eroare(`Paletul ${cod} a ieșit deja din depozit pe ${String(x.paleti[0].data_iesire).slice(0, 10)}.`);
       if (!inDepozit.length) return eroare(`Nu e niciun palet în depozit cu codul ${cod}.`);
-      if (inDepozit.length === 1) return redirect(ctx.res, `${CALE}/iesire/palet/${inDepozit[0].id}`);
+      if (inDepozit.length === 1) return redirect(ctx.res, `${CALE}/iesire/palet/${inDepozit[0].id}${q({ destinatie: dest })}`);
       gasiti = inDepozit;
     }
     const pregatite = await GP.pregatite().catch(() => []);
     const randPalet = (p, i) => `
-      <a class="sc-rand" href="${CALE}/iesire/palet/${p.id}">
+      <a class="sc-rand" href="${CALE}/iesire/palet/${p.id}${q({ destinatie: dest })}">
         <strong>${esc(p.cod)}</strong> · ${esc(p.denumire)}${i === 0 ? ' <span class="badge verde">primul la rând</span>' : ""}<br>
         <span class="sc-mic">${esc(cant(p.cantitate, p.um))} · ${p.locuri.length ? "pe " + esc(p.locuri.map((l) => l.adresa).join(" + ")) : "fără loc"} · intrat ${esc(String(p.data_intrare || "").slice(0, 10))}</span>
       </a>`;
     const corp = `
-      ${campScan(`${CALE}/iesire`, {}, "Scanează paletul sau locul")}
+      ${campScan(`${CALE}/iesire`, dest ? { destinatie: dest } : {}, "Scanează paletul sau locul")}
       <p class="sc-mic">Merge și codul produsului: îți arată paleții lui, cel mai vechi primul.</p>
-      ${gasiti ? `<div class="sc-t">Paleții cu ${esc(cod)} (${gasiti.length}) — cel mai vechi primul</div>${gasiti.map(randPalet).join("")}<p><a class="sc-btn" href="${CALE}/iesire">Altă scanare</a></p>` : ""}
+      ${gasiti ? `<div class="sc-t">Paleții cu ${esc(cod)} (${gasiti.length}) — cel mai vechi primul</div>${gasiti.map(randPalet).join("")}<p><a class="sc-btn" href="${CALE}/iesire${q({ destinatie: dest })}">Altă scanare</a></p>` : ""}
       <div class="sc-t">Pregătite pentru ieșire (${pregatite.length})</div>
       ${
         pregatite.length
@@ -704,7 +799,7 @@ function registerIesire(router) {
               .join("")
           : `<p class="sc-mic">Niciun palet alocat dinainte unui client sau fulfillment-ului.</p>`
       }`;
-    pagina(ctx, { titlu: "Ieșire marfă", corp });
+    pagina(ctx, { titlu: dest ? TITLU_IESIRE[dest] : "Ieșire marfă", inapoi: dest ? { href: `${CALE}/livrari`, text: "Livrări" } : undefined, corp });
   });
 
   router.get(`${CALE}/iesire/palet/:id`, async (ctx) => {
@@ -873,7 +968,7 @@ function registerIesire(router) {
     }
     redirect(
       ctx.res,
-      `${CALE}/iesire/gata${q({ palet: p.id, aviz: r.aviz ? r.aviz.id : "", comanda: cid || "", intreg: !partial || r.paletGol ? 1 : "", ok: mesaj, eroare: r.avizEroare ? `Ieșirea s-a făcut, dar avizul nu s-a putut emite: ${r.avizEroare}` : "" })}`
+      `${CALE}/iesire/gata${q({ destinatie: TITLU_IESIRE[destinatie] && destinatie !== "consum" ? destinatie : "", palet: p.id, aviz: r.aviz ? r.aviz.id : "", comanda: cid || "", intreg: !partial || r.paletGol ? 1 : "", ok: mesaj, eroare: r.avizEroare ? `Ieșirea s-a făcut, dar avizul nu s-a putut emite: ${r.avizEroare}` : "" })}`
     );
   });
 
@@ -898,8 +993,8 @@ function registerIesire(router) {
              </div>`
           : ""
       }
-      <a class="sc-mare sc-iesire" href="${CALE}/iesire">URMĂTORUL PALET</a>
-      <p><a class="sc-btn" href="${CALE}">Acasă</a>${palet && !qy.intreg ? ` <a class="sc-btn" href="${CALE}/iesire/palet/${palet}">Mai scoate din același palet</a>` : ""}</p>`;
+      <a class="sc-mare sc-iesire" href="${CALE}/iesire${q({ destinatie: TITLU_IESIRE[String(qy.destinatie || "")] ? String(qy.destinatie) : "" })}" data-urmatorul>SCANEAZĂ URMĂTORUL${TITLU_IESIRE[String(qy.destinatie || "")] ? `<small>${esc(TITLU_IESIRE[String(qy.destinatie)])}</small>` : ""}</a>
+      <p><a class="sc-btn" href="${CALE}">Acasă</a> <a class="sc-btn" href="${CALE}/livrari">Livrări</a>${palet && !qy.intreg ? ` <a class="sc-btn" href="${CALE}/iesire/palet/${palet}">Mai scoate din același palet</a>` : ""}</p>`;
     pagina(ctx, { titlu: "Ieșire făcută", inapoi: { href: `${CALE}/iesire`, text: "Ieșire" }, corp });
   });
 }
