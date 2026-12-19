@@ -168,6 +168,20 @@ function register(router) {
     for (const p of cu) if (p.ultima === undefined) p.ultima = ultima(p);
     const deVerificat = deVerificatToate.filter((p) => p.ultima >= prag).length;
     const deVerificatVechi = deVerificatToate.length - deVerificat;
+    // Rețeta scrisă pe lot (lib/reteta-lot.js): ERP-ul propune pe câte bucăți e scrisă, omul confirmă.
+    const RL = require("../lib/reteta-lot");
+    const propunereLot = (p) => {
+      if (p.v.cheie !== "prea_mare") return "";
+      const x = RL.propune({ cost: p.cost_reteta, pret: p.pretReper, um: um(p), denumire: p.denumire });
+      if (!x) return "";
+      const n = x.n ? String(x.n).replace(".", ",") : "";
+      return `<form method="post" action="/productie/retete/${p.id}/pe-lot" data-propunere-lot="${esc(n)}" style="margin-top:6px;font-size:12px;line-height:1.5"
+                onsubmit="return confirm('Împarți toate cantitățile din rețeta „' + ${JSON.stringify(String(p.denumire || "")).replace(/"/g, "&quot;")} + '” la ' + this.n.value + '? Costul se recalculează pe loc.')">
+          ${x.n ? `Pare scrisă pe <strong>${esc(x.n.toLocaleString("ro-RO"))} ${esc(um(p))}</strong> (${esc(x.de)}${x.sigur ? "" : "; estimare"}): ar ieși <strong>${esc(bani4(x.cost))}</strong>, marjă <strong>${x.marja.toFixed(1)}%</strong>.` : `Nu pot deduce pe câte e scrisă (${esc(x.de)}). Scrie tu numărul:`}<br>
+          Rețeta e pe <input name="n" value="${esc(n)}" inputmode="decimal" required style="width:74px;padding:2px 6px"> ${esc(um(p))}
+          <button class="btn small" type="submit">Împarte</button>
+        </form>`;
+    };
     const rand = (p, cuUltima) => {
       const c = Number(p.cost_reteta) || 0;
       const pr = Number(p.pretReper) || 0;
@@ -179,7 +193,7 @@ function register(router) {
         c > 0 ? bani4(c) : `<span style="color:var(--text-muted)">—</span>`,
         pr > 0 ? `${money(pr)}<br><span style="color:var(--text-muted);font-size:11px">${esc(p.sursaReper)}</span>` : "—",
         marja === null ? "—" : `<strong style="color:${marja >= 0 ? "var(--success)" : "var(--danger)"}">${marja.toFixed(1)}%</strong>`,
-        `<span class="badge ${p.v.clasa}">${esc(p.v.text)}</span>`,
+        `<span class="badge ${p.v.clasa}">${esc(p.v.text)}</span>${propunereLot(p)}`,
       ];
       if (cuUltima) r.push(esc(dataRo(p.ultima)));
       r.push(`<a class="btn small secondary" href="/productie/retete/${p.id}">Deschide</a>`);
@@ -194,6 +208,8 @@ function register(router) {
           ? `<form method="post" action="/productie/retete/recalculeaza" class="inline-form"><button class="btn secondary" type="submit">Recalculează costurile din rețete</button></form>`
           : ""}
       </div>
+      ${ctx.query.ok_lot ? `<div class="flash" role="status" data-ok-lot>${esc(String(ctx.query.ok_lot))}</div>` : ""}
+      ${ctx.query.eroare_lot ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare_lot))}</div>` : ""}
       ${ctx.query.recalculat !== undefined
         ? `<div class="flash">Recalculat: <b>${esc(String(ctx.query.cu_cost || 0))}</b> produse au cost din rețetă (${esc(String(ctx.query.complete || 0))} complete, ${esc(String(ctx.query.partiale || 0))} parțiale).</div>`
         : ""}
@@ -810,6 +826,17 @@ function register(router) {
   // Cu „împarte”, cantitățile de acum se trec pe noua bază: ele au venit din
   // aceleași bonuri, deci sunt pe baza veche. Fără bifă, se schimbă doar baza,
   // iar următorul import din SmartBill reface rețeta pe bucată.
+  // Rețeta scrisă pe lot: toate cantitățile se împart la numărul confirmat de om (lib/reteta-lot.js).
+  router.post("/productie/retete/:id/pe-lot", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const produsId = Number(ctx.params.id);
+    const r = await require("../lib/reteta-lot").imparte(db, produsId, (ctx.body || {}).n, ctx.user);
+    if (r.eroare) return redirect(ctx.res, `/productie/retete?eroare_lot=${encodeURIComponent(r.eroare)}`);
+    await cost.recalculeazaRetete();
+    const p = await db.prepare("SELECT denumire, cost_reteta FROM produse WHERE id = ?").get(produsId);
+    redirect(ctx.res, `/productie/retete?ok_lot=${encodeURIComponent(`„${(p && p.denumire) || "Rețeta"}”: cantitățile au fost împărțite la ${r.n.toLocaleString("ro-RO")}. Costul e acum ${bani4((p && p.cost_reteta) || 0)}. Împărțirea e în istoricul rețetei.`)}`);
+  });
+
   router.post("/productie/retete/:id/baza", async (ctx) => {
     const produsId = Number(ctx.params.id);
     const inapoi = (camp, m) => redirect(ctx.res, `/productie/retete/${produsId}?${camp}=${encodeURIComponent(m)}`);
