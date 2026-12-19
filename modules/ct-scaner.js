@@ -561,13 +561,15 @@ function register(router) {
     const coleteFacute = z.expeditii.reduce((t, e) => t + e.facute, 0);
     // Lista e scurtă din oficiu (Vali, 19.12.2026): ultimele scanate și numerele; toată lista, la cerere.
     const toataLista = String(qy.lista || "") === "1";
+    const doarComenzi = z.expeditii.filter((e) => /^CMD-/.test(e.awb)).length;
+    const nelegate = await AW.nelegate();
     const ultimele = z.expeditii.filter((e) => e.ultima).sort((a, b) => String(b.ultima).localeCompare(String(a.ultima))).slice(0, 8);
     const rand = (e) => `
       <div class="sc-rand" data-awb="${esc(e.awb)}" data-facute="${e.facute}" data-colete="${e.colete}"${String(qy.ultim || "") === e.awb ? ' style="outline:3px solid #1f7a4a"' : ""}>
         <strong>${esc(e.client || "client nescris")}</strong>${e.oras ? " · " + esc(e.oras) : ""}
         ${e.complet ? '<span class="badge verde">făcut</span>' : e.facute ? `<span class="badge galben">${e.facute} din ${e.colete}</span>` : '<span class="badge rosu">nescanat</span>'}<br>
         <span class="sc-mic"><code>${esc(e.awb)}</code> · ${e.colete} ${e.colete === 1 ? "colet" : "colete"}${e.ultima ? " · scanat " + esc(String(e.ultima).slice(11, 16)) + " UTC" : ""}${e.stare === "livrata" ? " · livrată" : ""}</span>
-        <a class="sc-btn" style="padding:4px 10px;font-size:12px;margin-left:6px" href="${CALE}/awb/print${q({ awb: e.awb, zi: z.zi })}" data-awb-print="${esc(e.awb)}">tipărește AWB</a>
+        ${/^CMD-/.test(e.awb) ? "" : `<a class="sc-btn" style="padding:4px 10px;font-size:12px;margin-left:6px" href="${CALE}/awb/print${q({ awb: e.awb, zi: z.zi })}" data-awb-print="${esc(e.awb)}">tipărește AWB</a>`}
         ${e.facute ? `<form method="post" action="${CALE}/awb/scoate" style="display:inline;margin-left:6px" onsubmit="return confirm('Scoți scanările pentru ${esc(e.awb)}? Expediția redevine nefăcută.')"><input type="hidden" name="awb" value="${esc(e.awb)}"><input type="hidden" name="zi" value="${esc(z.zi)}"><button class="sc-btn" type="submit" style="padding:4px 10px;font-size:12px">scanat din greșeală</button></form>` : ""}
       </div>`;
     const corp = !z.zi
@@ -578,6 +580,18 @@ function register(router) {
         <strong>Ziua ${esc(dataRo(z.zi))}:</strong> ${gata.length} din ${z.expeditii.length} expediții făcute · ${coleteFacute} din ${colete} colete scanate${partiale.length ? ` · ${partiale.length} începute` : ""}
       </div>
       ${z.zile.length > 1 ? `<p class="sc-mic">Altă zi: ${z.zile.map((d) => (d === z.zi ? `<strong>${esc(dataRo(d))}</strong>` : `<a href="${CALE}/awb${q({ zi: d })}">${esc(dataRo(d))}</a>`)).join(" · ")}</p>` : ""}
+      ${
+        doarComenzi
+          ? `<div class="sc-flash rau" data-awb-doar-comenzi>Ziua asta e importată doar din comenzile Sameday (${doarComenzi} din ${z.expeditii.length} fără AWB): etichetele AWB ale zilei n-au fost încă importate în „Comenzi consumabile la zi”. AWB-urile scanate se țin minte și se leagă singure de comenzi când se importă etichetele.</div>`
+          : ""
+      }
+      ${
+        nelegate.length
+          ? `<div class="sc-t" data-awb-nelegate="${nelegate.length}">Scanate azi, încă nelegate de o comandă (${nelegate.length})</div>
+             ${nelegate.slice(0, 8).map((n) => `<div class="sc-rand"><code>${esc(n.cod || n.awb)}</code> <span class="badge galben">nelegat</span><br><span class="sc-mic">scanat ${esc(String(n.scanat_la).slice(11, 16))} UTC${n.scanat_de_nume ? " · " + esc(n.scanat_de_nume) : ""} · <a href="${CALE}/awb/print${q({ awb: n.awb, zi: z.zi })}">tipărește AWB</a></span></div>`).join("")}
+             ${nelegate.length > 8 ? `<p class="sc-mic">…și încă ${nelegate.length - 8}.</p>` : ""}`
+          : ""
+      }
       ${partiale.length ? `<div class="sc-t">Începute (${partiale.length})</div>${partiale.map(rand).join("")}` : ""}
       <div class="sc-t">Ultimele scanate</div>
       ${ultimele.map(rand).join("") || `<p class="sc-mic">Încă nimic scanat.</p>`}
@@ -600,7 +614,7 @@ function register(router) {
     pagina(ctx, { titlu: "Fulfillment → Client", inapoi: { href: `${CALE}/livrari`, text: "Livrări" }, corp });
   });
   // Teancurile de etichete (awbs*.pdf) sosite pe email în jurul zilei: în ele se caută un AWB anume.
-  // Eticheta se tipărește a doua zi după ziua de raport, deci se caută de la o zi înainte la patru după.
+  // Teancul vine pe email în ziua de raport (eticheta poartă data zilei următoare): întâi ziua, apoi vecinele.
   async function teancuriAwb(zi) {
     const z = /^\d{4}-\d{2}-\d{2}$/.test(String(zi || "")) ? String(zi) : new Date().toISOString().slice(0, 10);
     const plus = (n) => new Date(new Date(z + "T00:00:00Z").getTime() + n * 86400000).toISOString().slice(0, 10);
@@ -609,12 +623,12 @@ function register(router) {
         `SELECT a.id, a.nume, a.drive_id, SUBSTR(m.data, 1, 10) AS zi
            FROM email_atasamente a JOIN email_mesaje m ON m.id = a.mesaj_id
           WHERE a.drive_id IS NOT NULL AND a.nume ILIKE 'awbs%.pdf' AND SUBSTR(m.data, 1, 10) BETWEEN ? AND ?
-          ORDER BY CASE WHEN SUBSTR(m.data, 1, 10) = ? THEN 0 ELSE 1 END, m.data, a.id DESC`
+          ORDER BY CASE SUBSTR(m.data, 1, 10) WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END, m.data, a.id DESC`
       )
-      .all(plus(-1), plus(4), plus(1))
+      .all(plus(-1), plus(4), z, plus(1), plus(-1))
       .catch(() => []);
     const vazute = new Set();
-    return r.filter((x) => (vazute.has(x.drive_id) ? false : vazute.add(x.drive_id))).slice(0, 12).map((x) => ({ id: Number(x.id), nume: x.nume, zi: x.zi }));
+    return r.filter((x) => (vazute.has(x.drive_id) ? false : vazute.add(x.drive_id))).slice(0, 30).map((x) => ({ id: Number(x.id), nume: x.nume, zi: x.zi }));
   }
   // Un singur AWB, din teancul lui (Vali, 19.12.2026: „să aduci din Drive un AWB […] să îl poți printa
   // doar pe el"). Serverul n-are cu ce despărți un PDF, deci pagina o face în browser: deschide
