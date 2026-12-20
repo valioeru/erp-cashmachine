@@ -9,6 +9,7 @@ const smartbill = require("../lib/smartbill");
 const TP = require("../lib/termen-plata");
 const ADR = require("../lib/adresa-client");
 const SCAN = require("../lib/scan");
+const CLL = require("../lib/cod-linie-libera");
 // Firma care emite factura și numerele Warehouse All (Vali, 19.11.2026).
 const FF = require("../lib/factura-firma");
 const AVZ = require("../lib/aviz");
@@ -586,7 +587,7 @@ function register(router) {
     const body = `<form method="post" action="/facturi" class="form" style="max-width:900px">
       ${AVZ.alegeFirma("cm")}
       <p class="ajutor" style="margin:-4px 0 12px">Warehouse All: factura ia numărul următor din seria ei și se introduce de mână în SmartBill, cu același număr.</p>
-      <p class="ajutor" data-doar-fara-stoc style="margin:-4px 0 12px">De aici se facturează doar ce nu stă în depozit (servicii, transport, linii libere). Marfa din CT-Park se facturează din comanda ei, după ce a ieșit din depozit.</p>
+      <p class="ajutor" data-doar-fara-stoc style="margin:-4px 0 12px">De aici se facturează doar ce nu stă în depozit (servicii, transport, linii libere). Marfa din CT-Park se facturează din comanda ei, după ce a ieșit din depozit. O linie liberă (fără produs ales) își ia singură codul cerut de SmartBill.</p>
       <label class="field"><span>Client</span>
         <select name="partener_id" required>${parteneri.map((p) => `<option value="${p.id}">${esc(p.nume)}</option>`).join("")}</select>
       </label>
@@ -1945,7 +1946,9 @@ function register(router) {
           WHERE fl.factura_id = ? ORDER BY fl.id`
       )
       .all(facturaId);
-    return linii.map((l) => ({ ...l, cod_smartbill: SCAN.codProdus(l.produs_cod, l.produs_id) }));
+    // Linia scrisă de mână (serviciu, transport) n-are produs, deci nici cod:
+    // își ia unul singură, din denumire (Vali, 20.12.2026; lib/cod-linie-libera.js).
+    return linii.map((l) => ({ ...l, cod_smartbill: SCAN.codProdus(l.produs_cod, l.produs_id) || (l.produs_id ? "" : CLL.cod(l.denumire)) }));
   }
 
   // Ce se spune omului când SmartBill refuză factura din cauza codului de
@@ -1968,7 +1971,7 @@ function register(router) {
         Factura trebuie făcută din nou, cu produsul ales din listă pe ${una ? "linia aceea" : "liniile acelea"}.</p>`;
     }
     return `<p>Produsele au plecat cu codurile: ${linii
-      .map((l) => `${esc(l.denumire)} — <strong>${esc(l.cod_smartbill)}</strong>`)
+      .map((l) => `${esc(l.denumire)} — <strong>${esc(l.cod_smartbill)}</strong>${CLL.eAutomat(l.cod_smartbill) && !l.produs_id ? " (linie scrisă de mână, cod dat automat)" : ""}`)
       .join("; ")}. Dacă SmartBill vrea alt cod la un produs, corectează-l în fișa produsului și trimite din nou.</p>`;
   }
 

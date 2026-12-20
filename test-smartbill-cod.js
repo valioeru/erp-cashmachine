@@ -240,7 +240,9 @@ console.error = () => {};
   egal("spațiile din jurul codului nu pleacă", pr[3] && pr[3].code, "AB 12");
   egal("fără niciun cod: P-<id-ul produsului>", pr[4] && pr[4].code, "P-982015");
   egal("cu amândouă: cel scris în nomenclator, nu cel generat", pr[5] && pr[5].code, "X-COD");
-  adevarat("linia scrisă de mână pleacă fără cheia „code”", pr[6] && !("code" in pr[6]), JSON.stringify(pr[6]));
+  // Vali, 20.12.2026: linia scrisă de mână (servicii, transport) își ia singură codul, din denumire.
+  adevarat("linia scrisă de mână pleacă cu un cod dat automat (SRV-…)", pr[6] && /^SRV-[0-9A-Z]{7}$/.test(String(pr[6].code)), JSON.stringify(pr[6]));
+  egal("codul automat e același la aceeași denumire, oricum ar fi scrisă", pr[6] && pr[6].code, require(path.join(RAD, "lib", "cod-linie-libera.js")).cod("  " + String(pr[6].name).toUpperCase() + " "));
   // Produsul făcut din configurator are codul scris gol („”, nu NULL) și codul
   // generat: golul nu trebuie să ascundă codul generat.
   egal("cod scris gol sau doar din spații, dar cu cod generat: pleacă cel generat", [pr[7] && pr[7].code, pr[8] && pr[8].code], ["GEN-17", "GEN-18"]);
@@ -264,29 +266,28 @@ console.error = () => {};
   plecate.length = 0;
   r = await trimite(982103);
   egal("pagina de eroare, nu întoarcere la factură", [r.cod, plecate.length], [200, 1]);
-  contine("spune ce a răspuns SmartBill, care linie n-are cod, de ce și ce e de făcut", r.corp, [
+  contine("spune ce a răspuns SmartBill și cu ce cod automat a plecat linia scrisă de mână", r.corp, [
     "Trimiterea către SmartBill a eșuat",
     "nu are codul specificat",
-    "SmartBill cere cod la fiecare produs de pe factură",
-    "Linia",
-    "e scrisă de mână, fără produs ales din nomenclator, așa că n-are cod",
-    "Factura trebuie făcută din nou, cu produsul ales din listă pe linia aceea",
+    "Produsele au plecat cu codurile",
+    "<strong>SRV-",
+    "linie scrisă de mână, cod dat automat",
     "Ploiesti, Prahova, Romania",
-  ], ["Produsele au plecat cu codurile", "Liniile"]);
-  contine("numele liniei e scris ca text, nu ca HTML", r.corp, ["<strong>Transport &lt;b&gt;urgent&lt;/b&gt;</strong>"], ["<strong>Transport <b>urgent</b></strong>"]);
+  ], ["așa că n-are cod", "Factura trebuie făcută din nou"]);
+  contine("numele liniei e scris ca text, nu ca HTML", r.corp, ["Transport &lt;b&gt;urgent&lt;/b&gt; — <strong>SRV-"], ["Transport <b>urgent</b>"]);
   egal("factura refuzată nu e trecută ca trimisă", unul("SELECT (smartbill_sync_la IS NULL)::int FROM facturi WHERE id = 982103"), "1");
 
   raspuns = { ok: false, status: 400, corp: { errorText: "Produsul Transport nu are codul specificat." } };
   r = await trimite(982104);
-  contine("două linii scrise de mână: le numește pe amândouă, la plural", r.corp, [
-    "Liniile", "<strong>Transport</strong>, <strong>Manopera</strong>", "sunt scrise de mână", "așa că n-au cod", "pe liniile acelea",
-  ], ["Linia\n", "n-are cod"]);
+  contine("două linii scrise de mână: fiecare cu codul ei automat", r.corp, [
+    "Transport — <strong>SRV-", "Manopera — <strong>SRV-",
+  ], ["așa că n-au cod", "pe liniile acelea"]);
 
   // 982101 a plecat la pasul 2; ca să fie încercată din nou, o trecem înapoi ca netrimisă.
   exec("UPDATE facturi SET smartbill_sync_la = NULL, smartbill_serie = NULL, smartbill_numar = NULL WHERE id = 982101");
   r = await trimite(982101);
-  contine("factură cu produse și o linie scrisă de mână: numește doar linia fără cod", r.corp,
-    ["<strong>Transport</strong>", "e scrisă de mână"], ["<strong>Folie manuala", "Produsele au plecat cu codurile"]);
+  contine("factură cu produse și o linie scrisă de mână: toate apar cu codul lor", r.corp,
+    ["Produsele au plecat cu codurile", "Transport — <strong>SRV-", "<strong>Rigid1,9</strong>"], ["e scrisă de mână, fără produs"]);
 
   // --- 5. SmartBill refuză din cauza codului, deși toate liniile au cod -------------------
   console.log("\n5. Refuz despre cod, cu toate liniile cu cod");
