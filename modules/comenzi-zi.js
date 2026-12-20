@@ -541,6 +541,62 @@ function grupeazaColete(etichete) {
   return [...grupe.values()];
 }
 
+// O EXPEDIȚIE SE SCRIE O SINGURĂ DATĂ, ÎNTR-O SINGURĂ ZI.
+//
+// Vali, 20.12.2026: „Pe 18 vs 17 cred că AWB-urile sunt dublate... dacă cineva
+// le-a urcat chiar și în altă zi, atunci nu mai lăsa și vino cu mesaj de
+// eroare, ceva pop-up." Ziua de 18.12 arăta 58.023,56 lei: cei 11.340,35 ai ei
+// plus cei 46.683,21 ai zilei de 17.12, urcați încă o dată pe 18. Până aici
+// baza MUTA în tăcere expediția pe ziua nouă (ON CONFLICT ... zi_id), iar ziua
+// veche rămânea cu totalul vechi — aceeași marfă, numărată în două zile.
+//
+// Acum: dacă o expediție (AWB sau comandă aprobată CMD-…) există deja în ALTĂ
+// zi, importul se refuză întreg și spune care sunt și unde sunt. Aceeași zi
+// urcată din nou rămâne permisă — aia e punere la zi, nu dublare.
+async function dejaInAltaZi(chei, zi) {
+  const toate = [...new Set((chei || []).map((k) => String(k || "")).filter(Boolean))];
+  const gasite = [];
+  for (let i = 0; i < toate.length; i += 400) {
+    const bucata = toate.slice(i, i + 400);
+    const r = await db
+      .prepare(
+        `SELECT a.awb, z.data AS zi
+           FROM consumabile_awb a JOIN consumabile_zile z ON z.id = a.zi_id
+          WHERE z.client = ? AND z.data <> ? AND a.awb IN (${bucata.map(() => "?").join(",")})
+          ORDER BY z.data, a.awb`
+      )
+      .all(CLIENT, zi, ...bucata);
+    for (const x of r || []) gasite.push({ awb: String(x.awb), zi: String(x.zi).slice(0, 10), zi_noua: zi });
+  }
+  return gasite;
+}
+
+function motivDublate(dublate) {
+  const zile = [...new Set(dublate.map((d) => d.zi))].sort().map(dataRo).join(", ");
+  return `${dublate.length} ${dublate.length === 1 ? "expediție e deja urcată" : "expediții sunt deja urcate"} în altă zi (${zile}) — nu am scris nimic, ca să nu se numere de două ori`;
+}
+
+// Fereastra de eroare, peste pagină. Fără ea refuzul era un rând galben pe care
+// îl sari cu ochii; asta trebuie închisă cu mâna.
+function popupDublate(dublate) {
+  if (!dublate || !dublate.length) return "";
+  const randuri = dublate
+    .slice(0, 15)
+    .map((d) => `<li><code>${esc(d.awb)}</code> — e deja în ziua <strong>${dataRo(d.zi)}</strong>, nu poate intra și în ${dataRo(d.zi_noua)}</li>`)
+    .join("");
+  return `
+    <div id="popup-dublate" role="alertdialog" aria-modal="true" style="position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;z-index:6000;padding:16px">
+      <div style="background:#fff;color:#111;border-radius:12px;max-width:520px;width:100%;max-height:85vh;overflow:auto;padding:22px;border-top:6px solid #c0392b;box-shadow:0 20px 60px rgba(0,0,0,.35)">
+        <h2 style="margin:0 0 8px;color:#c0392b">Nu am urcat nimic — sunt deja urcate</h2>
+        <p style="margin:0 0 10px">${esc(motivDublate(dublate))}.</p>
+        <ul style="margin:0 0 10px;padding-left:18px;font-size:13px">${randuri}</ul>
+        ${dublate.length > 15 ? `<p style="font-size:13px;margin:0 0 10px">…și încă ${dublate.length - 15}.</p>` : ""}
+        <p style="font-size:13px;color:#555;margin:0 0 14px">Verifică fișierul și ziua aleasă. Dacă ziua veche e cea greșită, șterge-o întâi pe aceea.</p>
+        <button type="button" class="btn" onclick="document.getElementById('popup-dublate').remove()">Am înțeles</button>
+      </div>
+    </div>`;
+}
+
 async function importaAwb(etichete, opt) {
   const o = opt || {};
   const uscat = !!o.uscat; // dry-run: calculează și raportează, nu scrie nimic
@@ -585,6 +641,12 @@ async function importaAwb(etichete, opt) {
 
   if (raport.necunoscute.length) {
     raport.motiv = `${raport.necunoscute.length} articole nerecunoscute — ziua nu se scrie până nu primesc un alias`;
+    return raport;
+  }
+  raport.dublate = [];
+  for (const [zi, lista] of peZiua) raport.dublate.push(...(await dejaInAltaZi(lista.map((e) => e.awb), zi)));
+  if (raport.dublate.length) {
+    raport.motiv = motivDublate(raport.dublate);
     return raport;
   }
   if (uscat) {
@@ -857,6 +919,11 @@ async function importaComenziAprobate(randuri, opt) {
       raport.motiv = `ziua ${dataRo(zi)} are deja AWB-uri (ce a plecat efectiv) — nu o rescriu cu comenzile aprobate`;
       return raport;
     }
+  }
+  raport.dublate = await dejaInAltaZi(lista.map((c) => c.awb), zi);
+  if (raport.dublate.length) {
+    raport.motiv = motivDublate(raport.dublate);
+    return raport;
   }
   if (o.uscat) {
     raport.motiv = "probă uscată — n-am scris nimic";
@@ -2607,6 +2674,7 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
     if (r.scris) await umpleCosturiLipsa();
     const d = r.detaliu;
     const corp = `
+      ${popupDublate(r.dublate)}
       ${inapoi}
       <h1 style="margin-top:0">${r.scris ? "Comenzi aprobate scrise" : "Comenzi aprobate"} — ${dataRo(zi)}</h1>
       <p>${nr(r.comenzi)} comenzi de la ${nr(r.clienti)} clienți${r.anulate ? `, ${r.anulate} rânduri anulate sărite` : ""}.</p>
@@ -2657,6 +2725,7 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
     if (!uscat && r.scris) await umpleCosturiLipsa();
 
     const corp = `
+      ${popupDublate(r.dublate)}
       <p style="margin:0 0 10px"><a href="${CALE}">← Comenzi consumabile la zi</a></p>
       <h1 style="margin-top:0">${uscat ? "Probă uscată" : "Import AWB"} — ${r.awb_uri} expediții din ${nr(
         r.etichete
