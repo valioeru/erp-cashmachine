@@ -605,6 +605,8 @@ function register(router) {
     if (!r) return redirect(ctx.res, "/depozit/receptie");
 
     const linii = await liniile(id);
+    // Recepția din producție: costul calculat vine propus în câmpul de preț (lib/receptie-cost-productie.js).
+    const propuse = await require("../lib/receptie-cost-productie").propune(id).catch(() => new Map());
     const z = R.rezumat(linii);
     // Locul nu se mai alege dintr-o listă de coduri: depozitul e unul singur,
     // CT-Park, iar marfa se pune pe hartă după finalizare (secțiunea de jos).
@@ -643,10 +645,11 @@ function register(router) {
             }${
               r.sursa === "furnizor" || r.sursa === "productie"
                 ? `<div style="margin-top:4px;font-size:12px" data-pret-rand>
-                     <input form="lin-${l.id}" name="pret_unitar" inputmode="decimal" autocomplete="off" value="${l.pret_unitar == null ? "" : esc(String(l.pret_unitar).replace(".", ","))}"
-                            style="width:92px${Number(l.pret_unitar) > 0 ? "" : ";border-color:var(--danger)"}" placeholder="preț intrare" aria-label="Prețul de intrare, lei fără TVA" title="Prețul de intrare pe unitate, în lei, fără TVA — din comandă, de pe factură sau costul de producție. ERP-ul îl propune când îl știe; fără el recepția nu se finalizează.">
+                     <input form="lin-${l.id}" name="pret_unitar" inputmode="decimal" autocomplete="off" value="${Number(l.pret_unitar) > 0 ? esc(String(l.pret_unitar).replace(".", ",")) : (propuse.get(Number(l.id)) || {}).pret ? esc(String(Math.round(propuse.get(Number(l.id)).pret * 10000) / 10000).replace(".", ",")) : l.pret_unitar == null ? "" : esc(String(l.pret_unitar).replace(".", ","))}"
+                            style="width:92px${Number(l.pret_unitar) > 0 || (propuse.get(Number(l.id)) || {}).pret ? "" : ";border-color:var(--danger)"}" placeholder="preț intrare" aria-label="Prețul de intrare, lei fără TVA" title="Prețul de intrare pe unitate, în lei, fără TVA — din comandă, de pe factură sau costul de producție. ERP-ul îl propune când îl știe; fără el recepția nu se finalizează.">
                      <span class="mic">lei${Number(l.comanda_furnizor_linie_id) > 0 && Number(l.pret_unitar) > 0 ? " · din comandă" : ""}</span>${
                        String(l.pret_nota || "").startsWith("calculat: ") && Number(l.pret_unitar) > 0 ? `<div class="mic" data-pret-propus>${esc(l.pret_nota)}</div>` : ""
+                     }${!(Number(l.pret_unitar) > 0) && (propuse.get(Number(l.id)) || {}).pret ? `<div class="mic" data-pret-sugerat="${l.id}">propus de ERP — ${esc(String(propuse.get(Number(l.id)).sursa).replace(/^calculat: /, ""))}; îl poți schimba</div>` : ""}${!(Number(l.pret_unitar) > 0) && !(propuse.get(Number(l.id)) || {}).pret && (propuse.get(Number(l.id)) || {}).motiv && !String(l.pret_nota || "").startsWith("fără cost: ") ? `<div class="mic" style="color:var(--danger)" data-fara-cost-motiv>fără cost: ${esc(propuse.get(Number(l.id)).motiv)}</div>` : ""
                      }${String(l.pret_nota || "").startsWith("fără cost: ") && !(Number(l.pret_unitar) > 0) ? `<div class="mic" style="color:var(--danger)" data-fara-cost-motiv>${esc(l.pret_nota)}</div>` : ""}
                    </div>`
                 : ""
@@ -858,6 +861,12 @@ function register(router) {
       if (scrisP !== "") {
         const pretNou = R.cifra(scrisP);
         if (!(pretNou > 0) || pretNou > 1e7) return redirect(ctx.res, `/depozit/receptie/${id}?eroare=` + encodeURIComponent("Prețul de intrare trebuie să fie un număr mai mare ca zero."));
+        // Prețul propus de ERP, lăsat neschimbat de om: se scrie cu sursa lui („calculat: …"), nu ca preț scris de mână,
+        // ca la finalizare costul real al comenzii să-l mai poată înlocui.
+        const propus = !(nr(l.pret_unitar) > 0) ? (await require("../lib/receptie-cost-productie").propune(id).catch(() => new Map())).get(Number(lid)) : null;
+        if (propus && propus.pret && Math.abs(pretNou - Math.round(propus.pret * 10000) / 10000) < 1e-9) {
+          await db.prepare("UPDATE receptii_linii SET pret_unitar = ?, pret_nota = ? WHERE id = ? AND receptie_id = ?").run(propus.pret, String(propus.sursa).slice(0, 200), lid, id);
+        } else
         if (!(Math.abs(pretNou - nr(l.pret_unitar)) < 1e-9)) {
           await db
             .prepare("UPDATE receptii_linii SET pret_unitar = ?, pret_din = 'manual', pret_nota = NULL, pret_acceptat_de = ?, pret_acceptat_la = ? WHERE id = ? AND receptie_id = ?")
