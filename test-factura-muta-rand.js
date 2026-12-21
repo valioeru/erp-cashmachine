@@ -125,6 +125,21 @@ const net = (id) => Number(unul(`SELECT COALESCE(SUM(cantitate * pret_unitar), 0
   r = await MR.muta({ facturaId: S, linieId: L5, tintaId: T, motiv: "iar", user: ADMIN });
   bine("a doua oară rândul nu mai e pe factura veche", !r.ok && linii(T) === "TMR Sac 5 buc|35000|0.57|p", r);
 
+  console.log("\n3b. Clientul schimbat după SmartBill");
+  q(`UPDATE parteneri SET cui = 'RO 99000111' WHERE id = ${C2}`);
+  const netInainte = net(S), liniiInainte = linii(S);
+  r = await MR.schimbaClientul({ facturaId: S, client: "RO99000111", motiv: "x", user: { id: 2, nume: "Agent", rol: "vanzari" } });
+  bine("doar administratorul", !r.ok && Number(unul(`SELECT partener_id FROM facturi WHERE id = ${S}`)) === C, r);
+  r = await MR.schimbaClientul({ facturaId: S, client: "Nu Exista SRL", motiv: "x", user: ADMIN });
+  bine("un nume care nu e în ERP e refuzat", !r.ok && /Nu găsesc/.test(r.eroare), r);
+  r = await MR.schimbaClientul({ facturaId: S, client: "TMR Client", motiv: "x", user: ADMIN });
+  bine("același client e refuzat", !r.ok && /deja/.test(r.eroare), r);
+  r = await MR.schimbaClientul({ facturaId: S, client: "ro99000111", motiv: "în SmartBill e pe alt client", user: ADMIN });
+  bine("după CUI: clientul se schimbă, restul rămâne la fel", r.ok && r.nou === "TMR Alt client" && Number(unul(`SELECT partener_id FROM facturi WHERE id = ${S}`)) === C2 && net(S) === netInainte && linii(S) === liniiInainte, r);
+  r = await MR.schimbaClientul({ facturaId: S, client: "tmr client", motiv: "înapoi", user: ADMIN });
+  bine("după numele întreg, fără să conteze literele mari", r.ok && Number(unul(`SELECT partener_id FROM facturi WHERE id = ${S}`)) === C, r);
+  bine("fiecare schimbare e în istoric", (await MR.istoric(S)).filter((h) => /clientul schimbat/.test(h.ce)).length === 2);
+
   console.log("\n4. Pagina");
   const cod = fs.readFileSync(path.join(RAD, "modules", "facturi.js"), "utf8");
   bine("formularul și ruta există, doar pentru administrator", cod.includes("data-muta-rand-buton") && cod.includes('router.post("/facturi/:id/muta-rand"') && /function eVanzareDeCorectat[\s\S]{0,200}user\.rol === "admin"/.test(cod));
