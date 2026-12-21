@@ -168,7 +168,7 @@ function register(router) {
     const restProductie = poateDepozit(ctx.user)
       ? `<div class="detail-box" id="rest-productie" data-rest-productie style="margin-bottom:14px;background:#fdf3e6;border-left:5px solid ${ORANJ}">
           <strong>Rămas din producție — întoarce restul</strong> <span class="badge" style="background:${ORANJ};color:#fff" data-rest-cate>${rest.length}</span>
-          <p style="margin:4px 0 8px;max-width:820px;color:var(--text-muted);font-size:13px">Marfa dată în producție în ultimele ${zileRest} zile, pe comenzi deja terminate sau fără comandă. Dacă a rămas ceva după ce s-a produs, scrie cât și apasă „Întoarce”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft. Dacă s-a folosit tot, scrie <b>0</b> și apasă „Întoarce”: rândul iese din listă, fără nicio mișcare de stoc.
+          <p style="margin:4px 0 8px;max-width:820px;color:var(--text-muted);font-size:13px">Marfa dată în producție în ultimele ${zileRest} zile, pe comenzi deja terminate sau fără comandă. Dacă a rămas ceva după ce s-a produs, scrie cât și apasă „Întoarce”: revine în depozit pe același lot și preț și apare la Intrare marfă, de pus pe raft. Dacă s-a folosit tot, scrie <b>0</b> și apasă „Întoarce”: rândul iese din listă, fără nicio mișcare de stoc. După o întoarcere rândul iese și el din listă: ce n-a venit înapoi e socotit folosit.
             ${zileRest === DPL.ZILE_REST_MAX ? `<a href="/depozit/de-livrat#rest-productie">Doar ultimele ${DPL.ZILE_REST} zile</a>` : `<a href="/depozit/de-livrat?rest_zile=${DPL.ZILE_REST_MAX}#rest-productie" data-rest-mai-vechi>Arată ${DPL.ZILE_REST_MAX} de zile</a>`}</p>
           ${rest.length
             ? `<input type="search" data-rest-cauta placeholder="caută după palet, marfă sau comanda de producție" autocomplete="off" style="width:100%;max-width:420px;margin-bottom:8px">
@@ -257,7 +257,10 @@ function register(router) {
     // Din lista „Rămas din producție" te întorci tot la ea, cu aceeași fereastră de zile.
     const dinRest = String(b.inapoi || "") === "rest";
     const zile = dinRest && /^\d{1,3}$/.test(String(b.rest_zile || "")) ? `&rest_zile=${b.rest_zile}` : "";
-    redirect(ctx.res, `/depozit/de-livrat?${r.ok && r.inchis ? "ok=" + encodeURIComponent(`Nimic de întors din paletul ${r.cod}: s-a folosit tot. Rândul a ieșit din listă.`) : r.ok ? "ok=" + encodeURIComponent(`S-au întors în depozit ${IN.cant(r.cantitate)} ${r.um}, pe paletul ${r.cod}. Așteaptă raftul în Intrare marfă.`) : "eroare=" + encodeURIComponent(r.eroare)}${zile}#${dinRest ? "rest-productie" : "de-dat-productie"}`);
+    // Din „Rămas din producție" restul se întoarce o singură dată: după întoarcere rândul iese din listă,
+    // ce n-a venit înapoi e socotit folosit (Vali, 21.12.2026: „după ce se întoarce să dispară din listă").
+    if (dinRest && r.ok && !r.inchis) await NC.inchideRest({ iesireId: b.iesire_id, user: ctx.user }).catch((e) => console.error("[de-livrat] închiderea restului:", e.message));
+    redirect(ctx.res, `/depozit/de-livrat?${r.ok && r.inchis ? "ok=" + encodeURIComponent(`Nimic de întors din paletul ${r.cod}: s-a folosit tot. Rândul a ieșit din listă.`) : r.ok ? "ok=" + encodeURIComponent(`S-au întors în depozit ${IN.cant(r.cantitate)} ${r.um}, pe paletul ${r.cod}. Așteaptă raftul în Intrare marfă.${dinRest ? " Rândul a ieșit din listă." : ""}`) : "eroare=" + encodeURIComponent(r.eroare)}${zile}#${dinRest ? "rest-productie" : "de-dat-productie"}`);
   });
 
   router.post("/comenzi/:id/indrumare", async (ctx) => {

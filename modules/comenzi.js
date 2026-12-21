@@ -1663,7 +1663,7 @@ function register(router) {
   // Formularul de comandă nouă, redat și la deschidere și când salvarea a fost
   // oprită. Ce a scris omul se întoarce cu el: o comandă cu zece linii nu se
   // tastează de două ori pentru că a uitat clientul.
-  async function formularComandaNoua(ctx, { eroare, valori } = {}) {
+  async function formularComandaNoua(ctx, { eroare, valori, dubla } = {}) {
     const v = valori || {};
     // Toți clienții din bază, nu doar ai agentului: căutarea de mai jos merge pe
     // orice bucată din nume sau din CUI, iar lângă fiecare firmă scrie al cui
@@ -1721,6 +1721,20 @@ function register(router) {
         : ""
     }
     <form method="post" action="/comenzi" class="form form-comanda" style="max-width:980px">
+      ${dubla ? `<input type="hidden" name="confirm_dubla" value="" data-confirm-dubla>
+      <div data-comanda-dubla="${dubla.id}" role="alertdialog" aria-modal="true" style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px">
+        <div style="background:#fff;border-radius:10px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 10px 40px rgba(0,0,0,.35)">
+          <h2 style="margin:0 0 8px;color:var(--danger)">Comanda asta a mai fost introdusă</h2>
+          <p style="margin:0 0 14px">O comandă identică — același client, aceleași produse și cantități — a fost introdusă
+            <strong>${esc(String(dubla.data).slice(0, 10).split("-").reverse().join("."))}${String(dubla.data).length > 15 ? " la " + esc(String(dubla.data).slice(11, 16)) : ""}</strong>${dubla.de ? ` de <strong>${esc(dubla.de)}</strong>` : ""}:
+            <a href="/comenzi/${dubla.id}" target="_blank">${esc(dubla.numar || "comanda #" + dubla.id)}</a>.
+            Dacă e altă comandă, confirmă și se introduce și cea nouă.</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn" type="submit" data-dubla-confirma onclick="this.form.querySelector('[data-confirm-dubla]').value='1'">Da, introdu și comanda nouă</button>
+            <button class="btn secondary" type="button" data-dubla-renunt onclick="this.closest('[data-comanda-dubla]').remove()">Nu, renunț</button>
+          </div>
+        </div>
+      </div>` : ""}
       <label class="field"><span>Client</span>
         ${cautaClient({
           nume: "client_cautat",
@@ -2070,6 +2084,11 @@ function register(router) {
       const deStoc = String(ctx.body.pentru_stoc || "") === "1" || (await CST.eClientulPropriu(idClient));
       const lipsa = CDC.lipsuri({ partener: fisa, livrare: livrareLa.valori, deStoc, livrareMod: valori.livrare_mod });
       if (lipsa.length) return await formularComandaNoua(ctx, { eroare: CDC.mesaj(lipsa, fisa), valori });
+    }
+    // Aceeași comandă de două ori (Vali, 21.12.2026; lib/comanda-dubla.js): pop-up, și se salvează doar după confirmare.
+    if (String(ctx.body.confirm_dubla || "") !== "1") {
+      const dubla = await require("../lib/comanda-dubla").gaseste(idClient, valori.linii).catch((e) => { console.error("[comenzi] verificarea comenzii duble:", e.message); return null; });
+      if (dubla) return await formularComandaNoua(ctx, { valori, dubla });
     }
     const info = await db
       .prepare(
