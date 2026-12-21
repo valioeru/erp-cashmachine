@@ -310,7 +310,21 @@ const text = (h) => String(h).replace(/<style[\s\S]*?<\/style>/g, " ").replace(/
   r = await emite(976001, AGENT);
   egal("după anulare, aceeași comandă primește proformă nouă: cea anulată nu ține locul uneia bune", [/nou=1$/.test(locatie(r)), nr((pfDe(idDinLocatie(r)) || {}).numar)], [true, 506]);
   r = await cer("/proforme", { user: AGENT });
-  bine("lista arată starea", />anulată</.test(r.corp) && />emisă</.test(r.corp));
+  bine("lista arată starea proformei", />proformă anulată</.test(r.corp) && />proformă emisă</.test(r.corp));
+  // Lângă ea, starea facturii fiscale a comenzii (Vali, 21.12.2026).
+  exec("DELETE FROM facturi WHERE serie = 'TPFF'");
+  bine("comanda fără factură: „nefacturată”", /data-stare-factura="nefacturata"/.test(r.corp), (r.corp.match(/data-stare-factura="[^"]*"/g) || []).slice(0, 4).join(","));
+  const clientPF = q("SELECT partener_id FROM comenzi WHERE id = 976001")[0].partener_id;
+  exec(`INSERT INTO facturi (serie, numar, partener_id, comanda_id, directie, status, document_extern) VALUES ('TPFF', 71, ${clientPF}, 976001, 'vanzare', 'emisa', 'TPFF0071')`);
+  r = await cer("/proforme", { user: AGENT });
+  bine("factura emisă a comenzii apare lângă proformă, cu numărul ei", /data-stare-factura="emisa"[^>]*>factură emisă TPFF0071</.test(r.corp), (r.corp.match(/data-stare-factura="[^"]*"[^<]*<?/g) || []).slice(0, 3).join(" | "));
+  exec("UPDATE facturi SET status = 'anulata' WHERE serie = 'TPFF'");
+  r = await cer("/proforme", { user: AGENT });
+  bine("factura anulată se vede ca anulată", /data-stare-factura="anulata"[^>]*>factură anulată TPFF0071</.test(r.corp));
+  exec("UPDATE facturi SET status = 'platita' WHERE serie = 'TPFF'");
+  r = await cer("/proforme", { user: AGENT });
+  bine("factura încasată se vede ca încasată", />factură emisă și încasată TPFF0071</.test(r.corp));
+  exec("DELETE FROM facturi WHERE serie = 'TPFF'");
 
   console.log("\n── Contorul ─────────────────────────────────────────────────");
   const pune = (user, serie, urmator) => cer("/proforme/contor", { metoda: "post", user, body: { serie, urmator } });
