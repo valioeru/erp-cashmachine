@@ -122,6 +122,44 @@ const idx = (id) => unul(`SELECT index_spv FROM facturi WHERE id = ${id}`);
   const cod = fs.readFileSync(path.join(RAD, "lib", "conta-trimitere.js"), "utf8");
   bine("indexul se pune la citirea cozii, doar pe facturile emise, în explicație", /f\.index_spv/.test(cod) && /d\.directie === "vanzare"[\s\S]{0,200}n\.index_spv = /.test(cod) && /index SPV \$\{n\.index_spv\}/.test(cod));
 
+  console.log("\n4. Puntea din SmartBill");
+  {
+    const codP = fs.readFileSync(path.join(RAD, "punte", "sincronizare.js"), "utf8");
+    const mem = {};
+    const cereri = [];
+    const zi = (n) => { const d = new Date(Date.now() - n * 86400000); return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`; };
+    const rand = (id, doc, n, anulata) => { const r = new Array(36).fill(""); r[0] = `<input class="id_check" id="check_${id}">`; r[2] = doc; r[3] = "Client"; r[4] = zi(n); r[5] = zi(n); r[11] = "{}"; r[13] = anulata ? "True" : "False"; r[14] = "False"; r[30] = { id, einvoicingStatus: `<a href="/raport/factura/${id}/">x</a>` }; return r; };
+    const pagini = { 11: "<p>Total</p> <span>Index incarcare SPV 7000000001, din data de 17/12/2026.</span>", 12: "<p>fara nimic</p>", 13: "Index incarcare SPV 7000000003", 15: "Index incarcare SPV 7000000009" };
+    const raspunsErp = { ok: true, scrise: 1, la_fel: 0, negasite: ["TISA 103"], diferite: [] };
+    const fetchFals = async (u, o) => {
+      cereri.push([String(u), o && o.body ? JSON.parse(o.body) : null]);
+      const m = String(u).match(/\/documente\/factura\/(\d+)\/$/);
+      if (m) return { text: async () => pagini[m[1]] || "" };
+      return { text: async () => JSON.stringify(raspunsErp) };
+    };
+    const fereastra = { location: { href: "https://cloud.smartbill.ro/raport/facturi/" }, localStorage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } } };
+    new Function("window", "document", "console", "fetch", codP)(fereastra, { querySelector: () => null, body: { innerText: "" } }, { log() {} }, fetchFals);
+    const S = fereastra.__sync;
+    bine("indexul se scoate din textul documentului", S.indexDin(pagini[11]) === "7000000001" && S.indexDin("<b>Index</b> incarcare SPV: 7123456789") === "7123456789" && S.indexDin(pagini[12]) === "");
+    bine("id-ul facturii se ia din rândul raportului", S.idFactura(rand(319548596, "X1", 1)) === "319548596" && S.idFactura(["<input id=\"check_77\">"]) === "77" && S.idFactura(["nimic"]) === "");
+    const brute = [rand(11, "TISA101", 2), rand(12, "TISA102", 3), rand(13, "TISA 103", 1), rand(14, "TISA104", 90), rand(15, "TISA105", 2, true)];
+    let n = await S.indexSpv(brute, "TIS FIRMA UNU SRL");
+    const citite = cereri.filter((c) => /\/documente\/factura\//.test(c[0])).map((c) => c[0].match(/(\d+)\/$/)[1]).sort();
+    bine("se deschid doar facturile emise din ultimele 30 de zile", JSON.stringify(citite) === '["11","12","13"]', citite);
+    const trimis = cereri.find((c) => /\/api\/ingest$/.test(c[0]));
+    bine("în ERP pleacă doar cele cu index, cu firma", n === 2 && trimis && trimis[1].tip === "index_spv" && trimis[1].firma === "TIS FIRMA UNU SRL" && trimis[1].randuri.map((x) => x.document + "=" + x.index).sort().join() === "TISA 103=7000000003,TISA101=7000000001", trimis && trimis[1]);
+    cereri.length = 0;
+    n = await S.indexSpv(brute, "TIS FIRMA UNU SRL");
+    const aDoua = cereri.filter((c) => /\/documente\/factura\//.test(c[0])).map((c) => c[0].match(/(\d+)\/$/)[1]);
+    bine("a doua oară: cea scrisă nu se mai deschide, cea fără index nici ea (azi); cea negăsită în ERP se reia", JSON.stringify(aDoua) === '["13"]', aDoua);
+    // Și capătul din ERP: ce trimite puntea chiar se scrie.
+    q(`UPDATE facturi SET index_spv = NULL WHERE serie IN ('TISA', 'TISB')`);
+    const IS = require(path.join(RAD, "lib", "index-spv.js"));
+    const rz = await IS.scrie([{ document: "TISA101", index: "7000000001" }, { document: "TISB101", index: "7000000005" }], "TIS FIRMA UNU SRL", "SmartBill (punte)");
+    bine("numele firmei din SmartBill („… SRL”) se potrivește cu firma din ERP; factura altei firme rămâne", rz.scrise === 1 && rz.negasite.join() === "TISB101" && idx(A1) === "7000000001" && idx(B1) === null, rz);
+    bine("o firmă necunoscută nu scrie nimic", (await IS.scrie([{ document: "TISA102", index: "7000000002" }], "ALTA FIRMA SRL", "x")).scrise === 0 && idx(A2) === null);
+  }
+
   curata();
   console.log(esecuri ? `\n${esecuri} ESECURI` : "\nTOATE BUNE");
   process.exit(esecuri ? 1 : 0);
