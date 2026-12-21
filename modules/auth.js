@@ -43,6 +43,8 @@ function register(router) {
     }
     const token = await auth.creeazaSesiune(user.id);
     ctx.res.setHeader("Set-Cookie", auth.cookieSesiune(token, { secure: !/localhost|127\.0\.0\.1/.test(ctx.req.headers.host || "") }));
+    // Contul de scaner pornește mereu de pe pagina de scaner (LIVRĂRI / RECEPȚII / PRINT), oriunde l-ar fi prins expirarea sesiunii.
+    if (auth.eContScaner(user)) return redirect(ctx.res, "/");
     redirect(ctx.res, redirectTo && redirectTo.startsWith("/") ? redirectTo : "/");
   });
 
