@@ -903,6 +903,17 @@ module.exports = function registerRute(router, deps) {
         return raspunde(500, { ok: false, eroare: "seriile nu s-au putut scrie" });
       }
     }
+    // Indexurile de încărcare SPV ale facturilor emise (lib/index-spv.js): ca seriile, se scriu pe loc — doar pe
+    // facturi care există deja și n-au index, doar cifre; un index scris nu se înlocuiește.
+    if (tip === "index_spv") {
+      try {
+        const r0 = Array.isArray(b.randuri) ? b.randuri : [];
+        return raspunde(200, Object.assign({ ok: true, tip }, await require("../lib/index-spv").scrie(r0.slice(0, 200), String(b.firma || (r0[0] && r0[0].firma) || ""), "SmartBill (punte)")));
+      } catch (e) {
+        console.error("[punte] index_spv:", e.message);
+        return raspunde(500, { ok: false, eroare: "indexurile SPV nu s-au putut scrie" });
+      }
+    }
     if (!HANDLERE[tip]) return raspunde(400, { ok: false, eroare: `tip necunoscut: ${tip}`, tipuri: Object.keys(HANDLERE) });
     const randuri = Array.isArray(b.randuri) ? b.randuri : [];
     if (!randuri.length) return raspunde(400, { ok: false, eroare: "randuri lipsă" });

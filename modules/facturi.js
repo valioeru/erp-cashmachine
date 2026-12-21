@@ -1571,30 +1571,7 @@ function register(router) {
     let randuri = b.randuri;
     if (typeof randuri === "string") { try { randuri = JSON.parse(randuri); } catch (e) { randuri = null; } }
     if (!Array.isArray(randuri)) return send(ctx.res, 400, JSON.stringify({ eroare: "randuri lipsă" }), { "Content-Type": "application/json; charset=utf-8" });
-    const firma = String(b.firma || "").trim();
-    const rez = { scrise: 0, la_fel: 0, diferite: [], negasite: [], rele: [] };
-    const acum = new Date().toISOString().slice(0, 19).replace("T", " ");
-    for (const r of randuri.slice(0, 500)) {
-      const doc = String((r && r.document) || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-      const x = String((r && r.index) || "").replace(/\s+/g, "");
-      if (!doc || !/^\d{6,15}$/.test(x)) { rez.rele.push(doc || "?"); continue; }
-      const gasite = await db
-        .prepare(
-          `SELECT f.id, f.index_spv FROM (SELECT * FROM facturi WHERE activ = 1) f LEFT JOIN firme fi ON fi.id = f.firma_id
-            WHERE f.directie = 'vanzare' AND f.status NOT IN ('ciorna', 'anulata')
-              AND (UPPER(REGEXP_REPLACE(COALESCE(f.serie, '') || COALESCE(f.numar::text, ''), '[^A-Za-z0-9]', '', 'g')) = ?
-                OR UPPER(REGEXP_REPLACE(COALESCE(f.smartbill_serie, '') || COALESCE(f.smartbill_numar, ''), '[^A-Za-z0-9]', '', 'g')) = ?)
-              AND (? = '' OR fi.nume ILIKE ?)`
-        )
-        .all(doc, doc, firma, "%" + firma + "%");
-      if (gasite.length !== 1) { rez.negasite.push(doc + (gasite.length > 1 ? " (" + gasite.length + " facturi)" : "")); continue; }
-      const f = gasite[0];
-      if (String(f.index_spv || "") === x) { rez.la_fel++; continue; }
-      if (f.index_spv) { rez.diferite.push(`${doc}: ${f.index_spv} în ERP, ${x} citit`); continue; }
-      await db.prepare("UPDATE facturi SET index_spv = ?, index_spv_la = ?, index_spv_de = ? WHERE id = ? AND index_spv IS NULL").run(x, acum, "SmartBill (" + (ctx.user.nume || "?") + ")", f.id);
-      rez.scrise++;
-    }
-    console.log(`[facturi] indexuri SPV din SmartBill (${firma || "orice firmă"}): ${rez.scrise} scrise, ${rez.la_fel} la fel, ${rez.diferite.length} diferite, ${rez.negasite.length} negăsite`);
+    const rez = await require("../lib/index-spv").scrie(randuri, String(b.firma || "").trim(), "SmartBill (" + (ctx.user.nume || "?") + ")");
     send(ctx.res, 200, JSON.stringify(rez), { "Content-Type": "application/json; charset=utf-8" });
   });
 
