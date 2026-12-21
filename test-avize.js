@@ -272,10 +272,15 @@ function refaContor() {
   egal("nu se poate pune un număr deja folosit", [decodeURIComponent(locatie(r)).includes("până la nr. 5004"), unul("SELECT valoare FROM setari_app WHERE cheie = 'aviz_urmator'")], [true, "5005"]);
   r = await cer("post", "/avize/contor", { user: VALI, body: { serie: "tst", urmator: "5010" } });
   egal("adminul mută contorul înainte", [unul("SELECT valoare FROM setari_app WHERE cheie = 'aviz_serie'"), unul("SELECT valoare FROM setari_app WHERE cheie = 'aviz_urmator'")], ["TST", "5010"]);
-  r = await cer("post", "/avize/:id/anuleaza", { user: GABI, params: { id: idFara }, body: { motiv: "greșit" } });
-  egal("ne-adminul nu anulează", unul(`SELECT anulat FROM avize WHERE id = ${idFara}`), "0");
-  r = await cer("post", "/avize/:id/anuleaza", { user: VALI, params: { id: idFara }, body: { motiv: "client greșit" } });
-  egal("adminul anulează, cu motiv", q(`SELECT anulat, motiv_anulare LIKE 'client greșit%' AS m FROM avize WHERE id = ${idFara}`)[0], { anulat: "1", m: "t" });
+  // Anularea nu mai e doar a administratorului (Vali, 21.12.2026): o face cine vede avizul, cu motiv.
+  r = await cer("post", "/avize/:id/anuleaza", { user: { id: 97998, nume: "Agent Străin", rol: "vanzari", sectiuni: "/crm" }, params: { id: idFara }, body: { motiv: "greșit" } });
+  egal("cine nu vede avizul nu-l anulează", unul(`SELECT anulat FROM avize WHERE id = ${idFara}`), "0");
+  r = await cer("post", "/avize/:id/anuleaza", { user: GABI, params: { id: idFara }, body: { motiv: "  " } });
+  egal("fără motiv nu se anulează", unul(`SELECT anulat FROM avize WHERE id = ${idFara}`), "0");
+  r = await cer("post", "/avize/:id/anuleaza", { user: GABI, params: { id: idFara }, body: { motiv: "client greșit" } });
+  egal("cel cu bifa „Avize” anulează, cu motiv, și ajunge pe foaia avizului", [q(`SELECT anulat, motiv_anulare LIKE 'client greșit (Gabi Test%' AS m FROM avize WHERE id = ${idFara}`)[0], locatie(r).startsWith(`/avize/${idFara}?mesaj=`)], [{ anulat: "1", m: "t" }, true]);
+  r = await cer("get", "/avize", { user: VALI });
+  contine("avizul anulat rămâne în listă, cu semnul „anulat”", r.corp, ['<span class="badge rosu">anulat</span>']);
   r = await cer("get", "/avize/:id", { user: VALI, params: { id: idFara } });
   contine("foaia anulată scrie ANULAT și motivul", r.corp, ['<div class="anulat">ANULAT</div>', "client greșit"]);
   egal("numărul anulat rămâne folosit", Number(unul(`SELECT COUNT(*) FROM avize WHERE serie = 'TST' AND numar = 5004`)), 1);

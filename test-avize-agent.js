@@ -148,7 +148,7 @@ const text = (h) => String(h).replace(/<style[\s\S]*?<\/style>/g, " ").replace(/
   egal("avizul se emite pe numărul următor, pe numele lui, legat de comandă", [r.cod, a.serie, nr(a.numar), a.client_nume, a.creat_de, nr(a.creat_de_id), nr(a.comanda_id), a.comanda_numar, a.delegat, contor()], [302, "AVT", 701, "AV-TEST Client SRL", "Gabriela Test", 97812, 978001, "AV-CMD-1", "Ion Șofer", ["AVT", "702"]]);
   egal("… cu linia lui, fără prețuri", q("SELECT denumire, cod, um, cantitate FROM avize_linii WHERE aviz_id = ?", [a1]).map((x) => [x.denumire, x.cod, x.um, nr(x.cantitate)]), [["Pungă curier AV", "AV-1", "buc", 100]]);
   r = await cer("/avize/:id", { user: AGENT, params: { id: String(a1) } });
-  bine("își deschide foaia: de tipărit, fără buton de anulare", r.cod === 200 && text(r.corp).includes("Seria AVT nr. 701") && />Tipărește</.test(r.corp) && !r.corp.includes(`/avize/${a1}/anuleaza`) && !/pret|Preț/i.test(text(r.corp).replace(/Tipărește/g, "")));
+  bine("își deschide foaia: de tipărit, cu anularea avizului lui", r.cod === 200 && text(r.corp).includes("Seria AVT nr. 701") && />Tipărește</.test(r.corp) && r.corp.includes(`/avize/${a1}/anuleaza`) && !/pret|Preț/i.test(text(r.corp).replace(/Tipărește/g, "")));
 
   console.log("\n── Nu pentru clienții altora ────────────────────────────────");
   r = await cer("/avize", { metoda: "post", user: AGENT, body: corp(97802) });
@@ -175,8 +175,8 @@ const text = (h) => String(h).replace(/<style[\s\S]*?<\/style>/g, " ").replace(/
   egal("cine are bifa le vede pe toate, fără nota „doar ale mele”", [inLista(r.corp), /data-doar-ale-mele/.test(r.corp)], [[true, true, true, true, true], false]);
   bine("administratorul are și contorul", (await cer("/avize", { user: ADMIN })).corp.includes('action="/avize/contor"'));
   egal("foaia: agentul nu o deschide pe a altui client; o deschid cel cu bifa și administratorul", [(await cer("/avize/:id", { user: AGENT, params: { id: String(a3) } })).cod, (await cer("/avize/:id", { user: ALT, params: { id: String(a1) } })).cod, (await cer("/avize/:id", { user: CUBIFA, params: { id: String(a1) } })).cod, (await cer("/avize/:id", { user: ADMIN, params: { id: String(a3) } })).cod, (await cer("/avize/:id", { user: ALOCAT, params: { id: String(a4) } })).cod], [403, 403, 200, 200, 200]);
-  r = await cer("/avize/:id/anuleaza", { metoda: "post", user: AGENT, params: { id: String(a1) }, body: { motiv: "greșit" } });
-  egal("agentul nu anulează: asta rămâne la administrator", [nr(q("SELECT anulat, 1 AS x FROM avize WHERE id = ?", [a1])[0].anulat), /Doar administratorul/.test(decodeURIComponent(locatie(r)))], [0, true]);
+  r = await cer("/avize/:id/anuleaza", { metoda: "post", user: ALT, params: { id: String(a1) }, body: { motiv: "greșit" } });
+  egal("agentul nu anulează avizul altui client", [nr(q("SELECT anulat, 1 AS x FROM avize WHERE id = ?", [a1])[0].anulat), /doar avizele făcute de tine/.test(decodeURIComponent(locatie(r)))], [0, true]);
   r = await cer("/avize/contor", { metoda: "post", user: AGENT, body: { serie: "AVT", urmator: "900" } });
   egal("… și nu schimbă contorul", contor(), ["AVT", "706"]);
 
