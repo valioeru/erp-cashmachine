@@ -621,8 +621,10 @@ function register(router) {
       Number(aviz.anulat) !== 1 && (await poateVedea(ctx.user, aviz)) ? `<a href="/avize/${aviz.id}/modifica" data-modifica-aviz>Modifică avizul</a>` : "",
       modificari ? `<span data-aviz-modificat title="Vezi ce s-a schimbat pe pagina „Modifică avizul”">modificat de ${modificari} ${modificari === 1 ? "dată" : "ori"}</span>` : "",
       q.mesaj ? `<span>${esc(q.mesaj)}</span>` : "",
-      eAdmin(ctx.user) && Number(aviz.anulat) !== 1 && inapoi.anulare
-        ? `<form method="post" action="/avize/${aviz.id}/anuleaza" style="display:inline" onsubmit="return confirm('Anulezi avizul ${esc(aviz.serie)} ${esc(String(aviz.numar))}? Numărul rămâne folosit.')">
+      // Anularea (Vali, 21.12.2026: „fă să putem anula avizul, dar să se vadă anulat"): o poate face cine vede
+      // avizul, nu doar administratorul. Avizul rămâne în listă și pe foaie, cu „ANULAT" mare și motivul scris.
+      Number(aviz.anulat) !== 1 && (await poateVedea(ctx.user, aviz))
+        ? `<form method="post" action="/avize/${aviz.id}/anuleaza" style="display:inline" data-anuleaza-aviz onsubmit="return confirm('Anulezi avizul ${esc(aviz.serie)} ${esc(String(aviz.numar))}? Rămâne în listă, marcat ANULAT, iar numărul rămâne folosit. Stocul nu se mișcă de aici.')">
              <input name="motiv" placeholder="motivul anulării" required style="width:180px"> <button type="submit">Anulează</button></form>`
         : "",
     ]
@@ -829,15 +831,20 @@ function register(router) {
 
   // ---- Anularea (doar admin) ------------------------------------------------------
   router.post("/avize/:id/anuleaza", async (ctx) => {
-    if (!eAdmin(ctx.user)) return redirect(ctx.res, "/avize?eroare=" + encodeURIComponent("Doar administratorul poate anula un aviz."));
-    const motiv = String((ctx.body && ctx.body.motiv) || "").trim();
-    const aviz = await db.prepare("SELECT id, serie, numar, anulat FROM avize WHERE id = ?").get(nr(ctx.params.id));
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const motiv = String((ctx.body && ctx.body.motiv) || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    const aviz = await db.prepare("SELECT * FROM avize WHERE id = ?").get(nr(ctx.params.id));
     if (!aviz) return redirect(ctx.res, "/avize");
-    if (!motiv) return redirect(ctx.res, "/avize?eroare=" + encodeURIComponent("Scrie motivul anulării."));
-    await db.prepare("UPDATE avize SET anulat = 1, motiv_anulare = ? WHERE id = ?").run(`${motiv} (${ctx.user.nume}, ${AV.dataAviz(aziRo())})`, aviz.id);
+    if (!(await poateVedea(ctx.user, aviz))) return redirect(ctx.res, "/avize?eroare=" + encodeURIComponent("Poți anula doar avizele făcute de tine sau ale clienților tăi."));
+    const foaia = (m) => redirect(ctx.res, `/avize/${aviz.id}?mesaj=` + encodeURIComponent(m));
+    if (Number(aviz.anulat) === 1) return foaia("Avizul e deja anulat.");
+    if (!motiv) return foaia("Scrie motivul anulării.");
+    await db.prepare("UPDATE avize SET anulat = 1, motiv_anulare = ? WHERE id = ? AND COALESCE(anulat, 0) = 0").run(`${motiv} (${ctx.user.nume}, ${AV.dataAviz(aziRo())})`, aviz.id);
+    await db.prepare("INSERT INTO avize_modificari (aviz_id, de, ce) VALUES (?, ?, ?)").run(aviz.id, ctx.user.nume || "?", `aviz anulat. Motiv: ${motiv}`).catch(() => {});
     console.log(`[avize] anulat ${aviz.serie} ${aviz.numar} de ${ctx.user.nume}: ${motiv}`);
-    redirect(ctx.res, "/avize?ok=" + encodeURIComponent(`Avizul ${aviz.serie} ${aviz.numar} e anulat. Numărul rămâne folosit.`));
+    foaia(`Avizul ${aviz.serie} ${aviz.numar} e anulat. Rămâne în listă, marcat ANULAT; numărul rămâne folosit.`);
   });
+
 }
 
 module.exports = { register, emite, deCompletat, citeste, contor, aziRo, awbAviz, eClientulLui, poateVedea };
