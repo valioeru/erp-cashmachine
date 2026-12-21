@@ -132,6 +132,8 @@ const linie = (rec, produs) => q("SELECT pret_unitar, pret_nota FROM receptii_li
   // „Prețul de ce nu îl iei din rețetă" (Vali, 21.12.2026): rola și bucata sunt aceeași unitate; iar când rețeta nu se ia, se spune cu cifre de ce.
   c = RCP.costulRandului(Object.assign({}, L, { um: "buc" }), null, reper);
   bine("rețeta pe rolă, rândul pe bucăți: se ia costul din rețetă", c.pret === 14 && c.sursa === "calculat: costul din rețetă", JSON.stringify(c));
+  c = RCP.costulRandului(Object.assign({}, L, { pret_vanzare: 0 }), null, reper, { propunere: true });
+  bine("fără preț de vânzare: pe pagina recepției costul din rețetă vine ca propunere, cu „verifică-l”", c.pret === 14 && /^calculat: costul din rețetă \(produsul n-are încă preț de vânzare/.test(c.sursa), JSON.stringify(c));
   c = RCP.costulRandului(Object.assign({}, L, { um: "kg" }), null, reper);
   bine("rețeta pe rolă, rândul pe kg: rămâne altă unitate", !c.pret && /rețeta e pe rola, rândul pe kg/.test(c.motiv), JSON.stringify(c));
   c = RCP.costulRandului(Object.assign({}, L, { cost_reteta: 348.51, pret_vanzare: 0.42 }), null, reper);
