@@ -210,7 +210,8 @@ const pal = (cod, c, zi) => {
   bine("40 kg se întorc de pe comanda terminată: palet nou, marfă bună, același lot și preț", /ok=/.test(unde(r)) && rtB && rtB.cod === "RT-DPT-B-1" && Number(rtB.cantitate) === 40 && rtB.lot === "LOT-DPT-B" && Number(rtB.pret_unitar) === 4 && Number(rtB.neconform) === 0 && rtB.data_iesire === null, unde(r) + JSON.stringify(rtB || null));
   bine("…și te întorci la lista de rest, cu aceeași fereastră de zile", /rest_zile=45#rest-productie$/.test(unde(r)), unde(r));
   rest = await DP.deIntors(14, []);
-  egal("din ieșirea aceea se mai pot întoarce 260", rest.filter((d) => d.iesire_id === iesB).map((d) => [d.ramas, d.intors, d.iesit]), [[260, 40, 300]]);
+  egal("după întoarcere rândul iese din lista de rest (Vali, 21.12.2026)", rest.filter((d) => d.iesire_id === iesB).length, 0);
+  bine("…și mesajul o spune", /R%C3%A2ndul%20a%20ie%C8%99it%20din%20list%C4%83/.test(unde(r)), unde(r));
   egal("costul comenzii terminate scade cu ce s-a întors: (150 + 260) × 4 = 1.640 lei", (await CL.productie(CP2)).materie, 1640);
   bine("paletul întors așteaptă raftul în Intrare marfă", (await require(path.join(RAD, "lib", "ct-scaner.js")).faraLoc("toate")).some((p) => p.cod === "RT-DPT-B-1"));
   r = await cer("post", "/depozit/de-livrat/intoarce-rest", DEP, { body: { iesire_id: String(iesB), cantitate: "260", inapoi: "rest" } });
