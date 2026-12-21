@@ -1121,6 +1121,18 @@ function register(router) {
                    <button class="btn small secondary" type="submit">Salvează</button></form>`
               : ""
           }</div>
+          ${
+            // Indexul de încărcare SPV (e-Factura), cum apare în SmartBill Facturare; merge cu factura în Conta.
+            eVanzare && !["ciorna", "anulata"].includes(String(factura.status))
+              ? `<div data-index-spv="${esc(String(factura.index_spv || ""))}"><div class="k">Index SPV</div>${factura.index_spv ? `<strong>${esc(factura.index_spv)}</strong>${factura.index_spv_la ? `<div style="font-size:12px;color:var(--text-muted)">${esc(String(factura.index_spv_la).slice(0, 10).split("-").reverse().join("."))}${factura.index_spv_de ? " · " + esc(factura.index_spv_de) : ""}</div>` : ""}` : '<span style="color:var(--text-muted)">încă neadus din SmartBill</span>'}${
+                  ctx.user && ["admin", "financiar"].includes(ctx.user.rol)
+                    ? `<form method="post" action="/facturi/${factura.id}/index-spv" class="inline-form" style="display:flex;gap:6px;align-items:center;margin-top:4px">
+                         <input name="index_spv" inputmode="numeric" autocomplete="off" value="${esc(String(factura.index_spv || ""))}" placeholder="index de încărcare" style="max-width:150px" aria-label="Indexul de încărcare SPV">
+                         <button class="btn small secondary" type="submit">Salvează</button></form>`
+                    : ""
+                }</div>`
+              : ""
+          }
           <div><div class="k">Status</div>${STATUS_LABEL[factura.status] || esc(factura.status)}</div>
           ${
             eVanzare
@@ -1532,6 +1544,58 @@ function register(router) {
     await db.prepare("UPDATE facturi SET data_scadenta = ? WHERE id = ?").run(d, id);
     console.log(`[facturi] scadența facturii de furnizor #${id}: ${String(f.data_scadenta || "—")} → ${d} (${ctx.user.nume || "?"})`);
     inapoi(`Scadența e acum ${d.split("-").reverse().join(".")}.`);
+  });
+
+  // Indexul de încărcare SPV, scris de mână pe o factură emisă.
+  router.post("/facturi/:id/index-spv", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const f = await db.prepare("SELECT id, directie, index_spv FROM (SELECT * FROM facturi WHERE activ = 1) facturi WHERE id = ?").get(id);
+    if (!f) return redirect(ctx.res, "/facturi");
+    const inapoi = (m) => redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(m)}`);
+    if (!["admin", "financiar"].includes(ctx.user.rol)) return inapoi("Indexul SPV îl scrie doar financiarul sau un administrator.");
+    if (f.directie !== "vanzare") return inapoi("Indexul SPV se scrie pe facturile emise.");
+    const x = String((ctx.body || {}).index_spv || "").replace(/\s+/g, "");
+    if (x !== "" && !/^\d{6,15}$/.test(x)) return inapoi("Indexul de încărcare SPV e un număr (cel din SmartBill, de la „Mesaje e-Factura”).");
+    await db.prepare("UPDATE facturi SET index_spv = ?, index_spv_la = ?, index_spv_de = ? WHERE id = ?").run(x || null, x ? new Date().toISOString().slice(0, 19).replace("T", " ") : null, x ? ctx.user.nume || "?" : null, id);
+    console.log(`[facturi] index SPV pe factura #${id}: ${String(f.index_spv || "—")} → ${x || "—"} (${ctx.user.nume || "?"})`);
+    inapoi(x ? `Indexul SPV e acum ${x}.` : "Indexul SPV a fost scos.");
+  });
+
+  // Indexurile SPV citite din SmartBill Facturare, mai multe odată (JSON: { firma: "Cash Machine" | "Warehouse All",
+  // randuri: [{ document: "CSHM3557", index: "7225348399" }] }). Factura se caută după serie + număr, la firma ei;
+  // un index deja scris nu se schimbă cu altul (se raportează ca „diferit”).
+  router.post("/facturi/index-spv", async (ctx) => {
+    if (!ctx.user || !["admin", "financiar"].includes(ctx.user.rol)) return send(ctx.res, 403, JSON.stringify({ eroare: "doar administrator sau financiar" }), { "Content-Type": "application/json; charset=utf-8" });
+    const b = ctx.body || {};
+    let randuri = b.randuri;
+    if (typeof randuri === "string") { try { randuri = JSON.parse(randuri); } catch (e) { randuri = null; } }
+    if (!Array.isArray(randuri)) return send(ctx.res, 400, JSON.stringify({ eroare: "randuri lipsă" }), { "Content-Type": "application/json; charset=utf-8" });
+    const firma = String(b.firma || "").trim();
+    const rez = { scrise: 0, la_fel: 0, diferite: [], negasite: [], rele: [] };
+    const acum = new Date().toISOString().slice(0, 19).replace("T", " ");
+    for (const r of randuri.slice(0, 500)) {
+      const doc = String((r && r.document) || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const x = String((r && r.index) || "").replace(/\s+/g, "");
+      if (!doc || !/^\d{6,15}$/.test(x)) { rez.rele.push(doc || "?"); continue; }
+      const gasite = await db
+        .prepare(
+          `SELECT f.id, f.index_spv FROM (SELECT * FROM facturi WHERE activ = 1) f LEFT JOIN firme fi ON fi.id = f.firma_id
+            WHERE f.directie = 'vanzare' AND f.status NOT IN ('ciorna', 'anulata')
+              AND (UPPER(REGEXP_REPLACE(COALESCE(f.serie, '') || COALESCE(f.numar::text, ''), '[^A-Za-z0-9]', '', 'g')) = ?
+                OR UPPER(REGEXP_REPLACE(COALESCE(f.smartbill_serie, '') || COALESCE(f.smartbill_numar, ''), '[^A-Za-z0-9]', '', 'g')) = ?)
+              AND (? = '' OR fi.nume ILIKE ?)`
+        )
+        .all(doc, doc, firma, "%" + firma + "%");
+      if (gasite.length !== 1) { rez.negasite.push(doc + (gasite.length > 1 ? " (" + gasite.length + " facturi)" : "")); continue; }
+      const f = gasite[0];
+      if (String(f.index_spv || "") === x) { rez.la_fel++; continue; }
+      if (f.index_spv) { rez.diferite.push(`${doc}: ${f.index_spv} în ERP, ${x} citit`); continue; }
+      await db.prepare("UPDATE facturi SET index_spv = ?, index_spv_la = ?, index_spv_de = ? WHERE id = ? AND index_spv IS NULL").run(x, acum, "SmartBill (" + (ctx.user.nume || "?") + ")", f.id);
+      rez.scrise++;
+    }
+    console.log(`[facturi] indexuri SPV din SmartBill (${firma || "orice firmă"}): ${rez.scrise} scrise, ${rez.la_fel} la fel, ${rez.diferite.length} diferite, ${rez.negasite.length} negăsite`);
+    send(ctx.res, 200, JSON.stringify(rez), { "Content-Type": "application/json; charset=utf-8" });
   });
 
   router.post("/facturi/:id/plata", async (ctx) => {
