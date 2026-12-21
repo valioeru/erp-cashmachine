@@ -38,6 +38,7 @@ function subnav(activ) {
     ["/configurari/ignorati", "Parteneri ignorați"],
     [CALE, "Codul produsului"],
     ["/configurari/unificare-coduri", "Unificare coduri"],
+    ["/configurari/produse-sameday", "Produse Sameday"],
     ["/configurari/unificare-clienti", "Unificare clienți"],
   ];
   return `<div class="subnav">${linkuri

@@ -1795,6 +1795,24 @@ async function sugestiiLegare(consumabile) {
 const eCodNou = (p) => require("../lib/cod-vechi").eBun(p);
 const ETICHETA_COD_VECHI = "COD VECHI — alege produsul cu cod nou";
 
+const CALE_CONFIG = "/configurari/produse-sameday";
+// Cât e acum în depozit din fiecare produs (paleți neieșiți, fără marfa neconformă); paletul mixt se numără pe rândurile lui.
+async function stocPeProdus() {
+  const r = await db
+    .prepare(
+      `SELECT pid, SUM(c) AS cantitate FROM (
+         SELECT l.produs_id AS pid, l.cantitate AS c FROM ct_palet_linii l JOIN ct_paleti p ON p.id = l.palet_id
+          WHERE p.data_iesire IS NULL AND COALESCE(p.neconform, 0) = 0
+         UNION ALL
+         SELECT p.produs_id, p.cantitate FROM ct_paleti p
+          WHERE p.data_iesire IS NULL AND COALESCE(p.neconform, 0) = 0 AND NOT EXISTS (SELECT 1 FROM ct_palet_linii l WHERE l.palet_id = p.id)
+       ) x WHERE pid IS NOT NULL GROUP BY pid`
+    )
+    .all()
+    .catch((e) => { console.error("[comenzi-zi] stocul pe produs:", e.message); return []; });
+  return new Map(r.map((x) => [Number(x.pid), nr(x.cantitate)]));
+}
+
 function formularLegare(consumabile, date) {
   const dupaId = new Map((date.nomenclator || []).map((p) => [Number(p.id), p]));
   const numeProdus = (p) => `${esc(p.denumire)}${p.cod ? ` [${esc(p.cod)}]` : ""}`;
@@ -2260,6 +2278,7 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
         achiziție scris pe produs. Costul scris de mână rămâne neatins. Un cost automat de peste cinci ori prețul
         de vânzare nu se acceptă — aia nu e marjă proastă, e legătură greșită.
       </p>
+      ${ctx.user && ctx.user.rol === "admin" ? `<p><a class="btn secondary" href="${CALE_CONFIG}" data-spre-produse-sameday>Produsele Sameday și produsele noastre (cu stoc)</a></p>` : ""}
       ${legare ? formularLegare(produse, legare) : `<p><a class="btn secondary" href="${CALE}?${per.qs}${perC0 ? "&" + perC0.qs : ""}&legare=1">Arată legăturile la nomenclator</a></p>`}
 
       <h2>Încarcă comenzile aprobate de Sameday</h2>
@@ -2500,6 +2519,63 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
     );
   });
 
+  // PRODUSELE SAMEDAY ↔ PRODUSELE NOASTRE, pe pagina ei (Vali, 21.12.2026: „comenzile zilnice de la Sameday vin
+  // cu produse care nu se găsesc între produsele noastre; lasă-le așa, dar fă o pagină de configurare unde să
+  // asociem cu produsele de la noi din stoc. Apoi ține minte și plasează comanda cu codurile noastre").
+  // Legătura e aceeași ca în raport (consumabile_produse.produs_id) și se salvează prin aceeași rută; aici se
+  // vede și STOCUL fiecărui produs, iar cele care sunt pe stoc stau primele în listă. Comanda zilei se face
+  // cu produsul legat aici; ce nu e legat rămâne cu numele de la Sameday, ca până acum.
+  router.get(CALE_CONFIG, async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (ctx.user.rol !== "admin") return redirect(ctx.res, CALE);
+    const consumabile = await db.prepare("SELECT id, denumire, pret, um, produs_id, aliasuri FROM consumabile_produse WHERE COALESCE(activ, 1) = 1 ORDER BY ordine, denumire").all();
+    const date = await sugestiiLegare(consumabile);
+    const stoc = await stocPeProdus();
+    const dupaId = new Map(date.nomenclator.map((p) => [Number(p.id), p]));
+    const cant = (v) => (Math.round(nr(v) * 100) / 100).toLocaleString("ro-RO");
+    const cuStoc = (p) => (nr(stoc.get(Number(p.id))) > 0 ? `stoc ${cant(stoc.get(Number(p.id)))} ${p.unitate_masura || ""}`.trim() : "fără stoc");
+    const nume = (p) => `${p.denumire}${p.cod ? ` [${p.cod}]` : ""}`;
+    const q = ctx.query || {};
+    const randuri = consumabile.map((c) => {
+      const legat = c.produs_id ? dupaId.get(Number(c.produs_id)) : null;
+      const stocLegat = legat ? nr(stoc.get(Number(legat.id))) : 0;
+      // Cele opt care seamănă la nume, cu cele de pe stoc primele.
+      const sug = (date.sugestii.get(Number(c.id)) || []).slice().sort((x, y) => (nr(stoc.get(Number(y.p.id))) > 0) - (nr(stoc.get(Number(x.p.id))) > 0) || y.s - x.s);
+      const legatNesugerat = c.produs_id && !sug.some((x) => Number(x.p.id) === Number(c.produs_id))
+        ? `<option value="${c.produs_id}" selected>${legat ? esc(nume(legat)) + " — " + esc(cuStoc(legat)) : `produsul #${Number(c.produs_id)} — nu mai e activ`}</option>`
+        : "";
+      return [
+        `<strong>${esc(c.denumire)}</strong>${c.aliasuri ? `<div style="font-size:12px;color:var(--text-muted)">și: ${esc(c.aliasuri)}</div>` : ""}`,
+        !c.produs_id
+          ? '<span class="badge" data-legat="nu">nelegat — pe comandă rămâne cu numele de la Sameday</span>'
+          : legat
+            ? `<a href="/produse/${legat.id}" target="_blank">${esc(legat.denumire)}</a>${legat.cod ? ` <span class="badge gri">${esc(legat.cod)}</span>` : ""}
+               <div style="margin-top:3px"><span class="badge ${stocLegat > 0 ? "verde" : "rosu"}" data-stoc-legat="${stocLegat}">${stocLegat > 0 ? "pe stoc: " + cant(stocLegat) + " " + esc(legat.unitate_masura || "") : "nu e pe stoc"}</span>${eCodNou(legat) ? "" : ' <span class="badge rosu">cod vechi</span>'}</div>`
+            : `<span class="badge rosu">produsul #${Number(c.produs_id)} nu mai e activ</span>`,
+        `<select name="l_${c.id}" style="max-width:440px"><option value="">— nelegat —</option>${legatNesugerat}${sug.map((x) => `<option value="${x.p.id}"${Number(c.produs_id) === Number(x.p.id) ? " selected" : ""}>${esc(nume(x.p))} — ${esc(cuStoc(x.p))}</option>`).join("")}</select>
+         <input name="alt_${c.id}" list="lista-produse-stoc" autocomplete="off" placeholder="alt produs: scrie numele sau codul și alege-l din listă" style="display:block;width:100%;max-width:440px;margin-top:4px;font-size:12px">`,
+      ];
+    });
+    const peStoc = date.noi.filter((p) => nr(stoc.get(Number(p.id))) > 0);
+    const faraStoc = consumabile.filter((c) => c.produs_id && !(nr(stoc.get(Number(c.produs_id))) > 0)).length;
+    const nelegate = consumabile.filter((c) => !c.produs_id).length;
+    const corp = `
+      <p style="margin:0 0 10px"><a href="${CALE}">← Comenzi consumabile la zi</a></p>
+      <h1 style="margin-top:0">Produsele Sameday și produsele noastre</h1>
+      <p style="max-width:860px;color:var(--text-muted);font-size:13px">Sameday comandă cu numele lui de produs. Aici alegi, o singură dată, produsul nostru care pleacă pentru fiecare. ERP-ul ține minte, iar comanda zilei se face cu codul nostru. Ce lași nelegat rămâne pe comandă cu numele de la Sameday. Lista arată întâi produsele care seamănă la nume și sunt pe stoc; în caseta de dedesubt găsești orice alt produs, cu stocul lui.</p>
+      ${q.legare_ok ? `<div class="flash" role="status" data-legare-ok>${esc(String(q.legare_ok))}</div>` : ""}
+      ${q.legare_eroare ? `<div class="flash flash-rosu" role="alert" data-legare-eroare>${esc(String(q.legare_eroare))}</div>` : ""}
+      ${faraStoc || nelegate ? `<div class="flash" style="background:#fbf0da;border-color:#e6d0a0;color:var(--warn)" data-de-vazut>${faraStoc ? `${faraStoc} ${faraStoc === 1 ? "produs e legat" : "produse sunt legate"} de ceva ce nu e acum pe stoc. ` : ""}${nelegate ? `${nelegate} ${nelegate === 1 ? "produs e nelegat" : "produse sunt nelegate"}.` : ""}</div>` : ""}
+      <form method="post" action="${CALE}/legare" class="form" data-form-produse-sameday>
+        <input type="hidden" name="inapoi" value="config"><input type="hidden" name="umple" value="1">
+        <datalist id="lista-produse-stoc">${peStoc.concat(date.noi.filter((p) => !(nr(stoc.get(Number(p.id))) > 0))).map((p) => `<option value="#${Number(p.id)} · ${esc(nume(p))} — ${esc(cuStoc(p))}">`).join("")}</datalist>
+        <div style="overflow-x:auto">${table(["Produsul din comanda Sameday", "Produsul nostru, acum", "Alege produsul nostru"], randuri)}</div>
+        <button class="btn" type="submit" style="margin-top:10px" data-salveaza-produse-sameday>Salvează asocierile</button>
+      </form>
+      <p style="font-size:12px;color:var(--text-muted);margin-top:8px;max-width:860px">Se pot alege doar produse cu cod nou (regula din 26.11.2026); dacă marfa de pe stoc stă încă pe un cod vechi, unifică-l în <a href="/configurari/unificare-coduri">Unificare coduri</a> și apoi alege-l aici. Comenzile deja făcute nu se schimbă: asocierea se aplică de la următoarea comandă a zilei.</p>`;
+    send(ctx.res, 200, rapoarte.pagina(ctx, "Produsele Sameday", CALE, corp));
+  });
+
   // Legarea la nomenclator + recalculul costurilor, într-un singur drum.
   router.post(`${CALE}/legare`, async (ctx) => {
     if (!ctx.user || ctx.user.rol !== "admin") return redirect(ctx.res, CALE);
@@ -2555,6 +2631,7 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
     if (refuzate.length) erori.push(`N-am găsit în nomenclator produsul ales la: ${refuzate.join(", ")}. Scrie numele sau codul și alege-l din lista care apare. A rămas legătura de dinainte.`);
     if (coduriVechi.length) erori.push(`Produsul ales are cod vechi, deci nu l-am legat: ${coduriVechi.join(", ")}. Se pot lega doar produse cu cod nou; a rămas legătura de dinainte.`);
     if (erori.length) q.set("legare_eroare", erori.join(" ").slice(0, 1500));
+    if (String(b.inapoi || "") === "config") { q.delete("legare"); return redirect(ctx.res, `${CALE_CONFIG}?${q.toString()}`); }
     return redirect(ctx.res, `${CALE}?${q.toString()}#legare`);
   });
 
@@ -2789,6 +2866,8 @@ module.exports = {
   comandaZilei,
   planComandaZi,
   poateUrca,
+  stocPeProdus,
+  CALE_CONFIG,
   // Expuse pentru teste: recunoașterea produsului e piesa de care atârnă jobul
   // de noapte, iar ea se verifică pe cele 419 etichete reale, nu din priviri.
   __test: { cheieExpeditie, grupeazaColete, cheieText, felProdus, codProdus, semnatura, indexeazaProduse, potrivesteProdus, scorPotrivire, costPlauzibil, eCostManual, ziDeComanda, ziDeDesfacut, ziuaLivrarii, eComandaZilei, textComandaZi, azi: null },

@@ -36,6 +36,7 @@ function subnav(activ) {
     ["/configurari/ignorati", "Parteneri ignorați"],
     ["/configurari/cod-produs", "Codul produsului"],
     ["/configurari/unificare-coduri", "Unificare coduri"],
+    ["/configurari/produse-sameday", "Produse Sameday"],
     ["/configurari/unificare-clienti", "Unificare clienți"],
     ["/configurari/smartbill-conta", "SmartBill Conta (API)"],
   ];
