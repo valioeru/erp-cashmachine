@@ -270,6 +270,46 @@ const nuAiVoie = (ctx, titlu, text) =>
     })
   );
 
+// Facturile fiscale ale comenzilor date: Map comanda_id -> [{ id, nume, status, data }], cele mai noi întâi.
+// Factura ține de comandă fie direct (facturi.comanda_id), fie prin facturi_comenzi (o factură pe mai multe comenzi).
+async function facturileComenzilor(ids) {
+  const out = new Map();
+  const u = [...new Set(ids.map(Number).filter((x) => x > 0))];
+  if (!u.length) return out;
+  const semne = u.map(() => "?").join(",");
+  const r = await db
+    .prepare(
+      `SELECT x.comanda_id, f.id, f.serie, f.numar, f.document_extern, f.status, f.data_emiterii
+         FROM (SELECT id AS factura_id, comanda_id FROM facturi WHERE comanda_id IN (${semne})
+               UNION SELECT factura_id, comanda_id FROM facturi_comenzi WHERE comanda_id IN (${semne})) x
+         JOIN (SELECT * FROM facturi WHERE activ = 1) f ON f.id = x.factura_id
+        WHERE f.directie = 'vanzare' ORDER BY f.id DESC`
+    )
+    .all(...u, ...u)
+    .catch(async () =>
+      db.prepare(`SELECT comanda_id, id, serie, numar, document_extern, status, data_emiterii FROM (SELECT * FROM facturi WHERE activ = 1) f WHERE directie = 'vanzare' AND comanda_id IN (${semne}) ORDER BY id DESC`).all(...u).catch(() => [])
+    );
+  for (const f of r) {
+    const k = Number(f.comanda_id);
+    if (!out.has(k)) out.set(k, []);
+    out.get(k).push({ id: Number(f.id), nume: String(f.document_extern || "").trim() || `${f.serie || ""}${f.status === "ciorna" ? "-" : ""}${f.numar == null ? f.id : f.numar}`, status: String(f.status || ""), data: String(f.data_emiterii || "").slice(0, 10) });
+  }
+  return out;
+}
+const STARI_FACTURA = { ciorna: ["gri", "factură în lucru (ciornă)"], emisa: ["verde", "factură emisă"], platita: ["verde", "factură emisă și încasată"], platita_partial: ["verde", "factură emisă, încasată parțial"], anulata: ["rosu", "factură anulată"] };
+function stareFactura(proforma, facturiPeComanda) {
+  if (!(Number(proforma.comanda_id) > 0)) return '<span class="badge gri" data-fara-comanda>fără comandă</span>';
+  const f = facturiPeComanda.get(Number(proforma.comanda_id)) || [];
+  if (!f.length) return '<span class="badge" data-stare-factura="nefacturata">nefacturată</span>';
+  return f
+    .slice(0, 4)
+    .map((x) => {
+      const [culoare, text] = STARI_FACTURA[x.status] || ["gri", "factură: " + x.status];
+      return `<a href="/facturi/${x.id}" class="badge ${culoare}" data-stare-factura="${esc(x.status)}" style="text-decoration:none">${esc(text)} ${esc(x.nume)}</a>`;
+    })
+    .join(" ") + (f.length > 4 ? ` <span class="mic">+${f.length - 4}</span>` : "");
+}
+
 function register(router) {
   // ---- Lista -----------------------------------------------------------------
   router.get("/proforme", async (ctx) => {
@@ -283,6 +323,9 @@ function register(router) {
           ORDER BY f.id DESC LIMIT 300`
       )
       .all(...(toti ? [] : patru(id)));
+    // Lângă starea proformei: ce s-a întâmplat cu factura fiscală a comenzii (Vali, 21.12.2026: „la proforme, la
+    // stare, să apară și dacă factura fiscală a fost emisă sau anulată etc., pe lângă starea proformei").
+    const facturiPeComanda = await facturileComenzilor(lista.map((f) => Number(f.comanda_id)).filter((x) => x > 0));
     const c = await contor();
     const q = ctx.query || {};
     const mesaj = q.ok ? `<div class="flash">${esc(q.ok)}</div>` : "";
@@ -351,7 +394,8 @@ function register(router) {
                 f.comanda_id ? `<a href="/comenzi/${f.comanda_id}">${esc(f.comanda_numar || "#" + f.comanda_id)}</a>` : esc(f.comanda_numar || "—"),
                 `${esc(PF.bani(f.total))} ${esc(PF.SIMBOL[PF.moneda(f.moneda)])}`,
                 esc(f.creat_de || "—"),
-                Number(f.anulat) === 1 ? `<span class="badge rosu">anulată</span>` : `<span class="badge verde">emisă</span>`,
+                `${Number(f.anulat) === 1 ? `<span class="badge rosu">proformă anulată</span>` : `<span class="badge verde">proformă emisă</span>`}
+                 <div style="margin-top:3px" data-factura-proformei="${f.id}">${stareFactura(f, facturiPeComanda)}</div>`,
               ])
             )
           : `<p style="color:var(--text-muted)">Nicio proformă încă. Apasă „Emite proformă" și alege comanda, sau deschide comanda și apasă „Emite proformă" acolo.</p>`
@@ -519,4 +563,4 @@ function register(router) {
   });
 }
 
-module.exports = { SQL_A_LUI, patru, peToti, register, emite, dinComanda, citeste, aleComenzii, poateEmite, poateVedea, contor, SERIE_IMPLICITA, URMATORUL_IMPLICIT };
+module.exports = { facturileComenzilor, stareFactura, SQL_A_LUI, patru, peToti, register, emite, dinComanda, citeste, aleComenzii, poateEmite, poateVedea, contor, SERIE_IMPLICITA, URMATORUL_IMPLICIT };
