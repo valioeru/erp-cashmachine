@@ -606,6 +606,7 @@ function register(router) {
       const liv = await LP.pentruAviz({ partenerId: aviz.partener_id, comandaId: aviz.comanda_id }).catch(() => null);
       if (liv) Object.assign(aviz, { livrare_adresa: liv.adresa, livrare_contact: liv.contact, livrare_telefon: liv.telefon });
     }
+    const modificari = nr((await db.prepare("SELECT COUNT(*) AS n FROM avize_modificari WHERE aviz_id = ?").get(aviz.id).catch(() => null) || {}).n);
     const q = ctx.query || {};
     const paleti = String(q.paleti || "").replace(/[^0-9,]/g, "");
     const bara = [
@@ -617,6 +618,8 @@ function register(router) {
       `<button onclick="window.print()" title="În fereastra de tipărire alege „Salvează ca PDF”" data-pdf-aviz>Descarcă PDF</button>`,
       `<a href="${esc(inapoi.href)}">${esc(inapoi.text)}</a>`,
       paleti ? `<a href="/stocuri/ct-park/etichete?paleti=${esc(paleti)}" target="_blank">etichetele paleților (A4)</a>` : "",
+      Number(aviz.anulat) !== 1 && (await poateVedea(ctx.user, aviz)) ? `<a href="/avize/${aviz.id}/modifica" data-modifica-aviz>Modifică avizul</a>` : "",
+      modificari ? `<span data-aviz-modificat title="Vezi ce s-a schimbat pe pagina „Modifică avizul”">modificat de ${modificari} ${modificari === 1 ? "dată" : "ori"}</span>` : "",
       q.mesaj ? `<span>${esc(q.mesaj)}</span>` : "",
       eAdmin(ctx.user) && Number(aviz.anulat) !== 1 && inapoi.anulare
         ? `<form method="post" action="/avize/${aviz.id}/anuleaza" style="display:inline" onsubmit="return confirm('Anulezi avizul ${esc(aviz.serie)} ${esc(String(aviz.numar))}? Numărul rămâne folosit.')">
@@ -716,6 +719,112 @@ function register(router) {
     const q = ctx.query || {};
     const palet = nr(q.palet);
     await foaie(ctx, palet ? { href: `/stocuri/ct-park/palet/${palet}`, text: "înapoi la palet" } : { href: "/stocuri/ct-park", text: "înapoi la depozit" });
+  });
+
+  // ---- Modificarea avizului după ce a fost creat (Vali, 21.12.2026) ----------------
+  //
+  // Se schimbă ce e scris pe foaie: data, delegatul, mijlocul de transport, observațiile și rândurile
+  // (denumire, U.M., cantitate; rânduri noi sau scoase). Seria, numărul, clientul și firma rămân. Avizul e
+  // un document: stocul nu se mișcă de aici — ce a ieșit din depozit rămâne ieșit. Fiecare schimbare se
+  // scrie în avize_modificari. Poate modifica cine poate vedea avizul; cel anulat nu se mai atinge.
+  const cifra = (v) => { const n = Number(String(v == null ? "" : v).replace(/\s+/g, "").replace(",", ".")); return Number.isFinite(n) ? n : NaN; };
+  const cant = (v) => String(Math.round((Number(v) || 0) * 1000) / 1000).replace(".", ",");
+  async function paginaModifica(ctx, eroare, scrise) {
+    const r = await citeste(ctx.params.id);
+    if (!r) return redirect(ctx.res, "/avize");
+    const { aviz, linii } = r;
+    if (!(await poateVedea(ctx.user, aviz))) return redirect(ctx.res, "/avize");
+    if (Number(aviz.anulat) === 1) return redirect(ctx.res, `/avize/${aviz.id}?mesaj=` + encodeURIComponent("Avizul e anulat: nu se mai modifică."));
+    const v = scrise || {};
+    const istoric = await db.prepare("SELECT la, de, ce FROM avize_modificari WHERE aviz_id = ? ORDER BY id DESC LIMIT 30").all(aviz.id).catch(() => []);
+    const rand = (l, i) => `<tr>
+        <td><input type="hidden" name="linie_id[]" value="${l.id || ""}"><input name="denumire[]" value="${esc(l.denumire || "")}" maxlength="300" style="width:100%" ${l.id ? "" : 'placeholder="rând nou: denumirea"'}>${l.cod ? `<div class="mic" style="color:var(--text-muted)">${esc(l.cod)}</div>` : ""}</td>
+        <td><input name="um[]" value="${esc(l.um || "")}" maxlength="20" style="width:70px"></td>
+        <td><input name="cantitate[]" value="${l.cantitate == null || l.cantitate === "" ? "" : esc(typeof l.cantitate === "number" ? cant(l.cantitate) : String(l.cantitate))}" inputmode="decimal" autocomplete="off" style="width:110px"></td>
+        <td>${l.id ? `<label style="white-space:nowrap"><input type="checkbox" name="scoate_${l.id}" value="1"${v["scoate_" + l.id] ? " checked" : ""}> scoate rândul</label>` : ""}</td>
+      </tr>`;
+    const randuri = scrise && scrise.__linii ? scrise.__linii : linii.concat([{}, {}, {}]);
+    const body = `${subnav(ctx.user, "/avize")}
+      <p style="margin:0 0 8px"><a href="/avize/${aviz.id}">← Avizul ${esc(aviz.serie)} ${esc(String(aviz.numar))}</a></p>
+      <h1 style="margin-top:0">Modifică avizul ${esc(aviz.serie)} nr. ${esc(String(aviz.numar))}</h1>
+      <p style="max-width:820px;color:var(--text-muted);font-size:13px">Client: <strong>${esc(aviz.client_nume || "")}</strong>. Se schimbă ce scrie pe foaie. Seria, numărul și clientul rămân; stocul nu se mișcă de aici — ce a ieșit din depozit rămâne ieșit. Dacă avizul a fost deja tipărit sau dat clientului, tipărește-l din nou după modificare.</p>
+      ${eroare ? `<div class="flash" role="alert" style="border-color:var(--danger);color:var(--danger)">${esc(eroare)}</div>` : ""}
+      <form method="post" action="/avize/${aviz.id}/modifica" class="form" style="max-width:980px" data-form-modifica-aviz>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <label class="field"><span>Data avizului</span><input type="date" name="data" value="${esc(String(v.data || aviz.data || "").slice(0, 10))}" required></label>
+          <label class="field"><span>Delegat</span><input name="delegat" value="${esc(v.delegat !== undefined ? v.delegat : aviz.delegat || "")}" maxlength="120"></label>
+          <label class="field"><span>Mijloc de transport</span><input name="transport" value="${esc(v.transport !== undefined ? v.transport : aviz.mijloc_transport || "")}" maxlength="120"></label>
+        </div>
+        <label class="field"><span>Observații</span><textarea name="observatii" rows="2" maxlength="1000">${esc(v.observatii !== undefined ? v.observatii : aviz.observatii || "")}</textarea></label>
+        <div style="overflow-x:auto"><table class="table"><thead><tr><th>Denumire</th><th>U.M.</th><th>Cantitate</th><th></th></tr></thead><tbody>${randuri.map(rand).join("")}</tbody></table></div>
+        <label class="field"><span>De ce se modifică (rămâne în istoric)</span><input name="motiv" value="${esc(v.motiv || "")}" maxlength="200" required placeholder="ex. clientul a luat mai puțin, greșeală de tastare"></label>
+        <button class="btn" type="submit" data-salveaza-aviz>Salvează modificările</button>
+        <a class="btn secondary" href="/avize/${aviz.id}">Renunță</a>
+      </form>
+      ${istoric.length ? `<h2>Ce s-a schimbat până acum</h2>${table(["Când", "Cine", "Ce"], istoric.map((h) => [esc(String(h.la || "").slice(0, 16)), esc(h.de || ""), `<span style="white-space:normal">${esc(h.ce)}</span>`]))}` : ""}`;
+    send(ctx.res, eroare ? 400 : 200, layout({ user: ctx.user, title: `Modifică avizul ${aviz.serie} ${aviz.numar}`, active: "/avize", body }));
+  }
+  router.get("/avize/:id/modifica", async (ctx) => paginaModifica(ctx));
+  router.post("/avize/:id/modifica", async (ctx) => {
+    const r = await citeste(ctx.params.id);
+    if (!r) return redirect(ctx.res, "/avize");
+    const { aviz, linii } = r;
+    if (!(await poateVedea(ctx.user, aviz))) return redirect(ctx.res, "/avize");
+    if (Number(aviz.anulat) === 1) return redirect(ctx.res, `/avize/${aviz.id}?mesaj=` + encodeURIComponent("Avizul e anulat: nu se mai modifică."));
+    const b = ctx.body || {};
+    const lista = (k) => [].concat(b[k + "[]"] || b[k] || []);
+    const ids = lista("linie_id"), den = lista("denumire"), um = lista("um"), cnt = lista("cantitate");
+    const unRand = (x, n) => String(x == null ? "" : x).replace(/\s+/g, " ").trim().slice(0, n);
+    const scrise = { data: unRand(b.data, 10), delegat: unRand(b.delegat, 120), transport: unRand(b.transport, 120), observatii: String(b.observatii == null ? "" : b.observatii).trim().slice(0, 1000), motiv: unRand(b.motiv, 200) };
+    scrise.__linii = den.map((d, i) => ({ id: nr(ids[i]) || null, denumire: d, um: um[i], cantitate: cnt[i], cod: (linii.find((l) => Number(l.id) === nr(ids[i])) || {}).cod }));
+    for (const k of Object.keys(b)) if (/^scoate_\d+$/.test(k)) scrise[k] = 1;
+    const inapoi = (m) => paginaModifica(ctx, m, scrise);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(scrise.data) || Number.isNaN(new Date(scrise.data + "T00:00:00Z").getTime())) return inapoi("Scrie data avizului (zi, lună, an).");
+    if (!scrise.motiv) return inapoi("Scrie de ce se modifică avizul — rămâne în istoric.");
+    const ce = [];
+    const deScris = [], deScos = [], noi = [];
+    const vazute = new Set();
+    for (let i = 0; i < den.length; i++) {
+      const id = nr(ids[i]);
+      const d = unRand(den[i], 300), u = unRand(um[i], 20), c = cifra(cnt[i]);
+      if (id) {
+        const l = linii.find((x) => Number(x.id) === id);
+        if (!l || vazute.has(id)) continue;
+        vazute.add(id);
+        if (scrise["scoate_" + id]) { deScos.push(l); continue; }
+        if (!d) return inapoi("Un rând a rămas fără denumire. Dacă nu mai trebuie, bifează „scoate rândul”.");
+        if (!(c > 0) || c > 1e9) return inapoi(`Cantitatea de la „${d.slice(0, 60)}” trebuie să fie un număr mai mare ca zero. Dacă rândul nu mai trebuie, bifează „scoate rândul”.`);
+        const s = [];
+        if (d !== unRand(l.denumire, 300)) s.push(`denumirea „${unRand(l.denumire, 80)}” → „${d.slice(0, 80)}”`);
+        if (u !== unRand(l.um, 20)) s.push(`U.M. ${unRand(l.um, 20) || "—"} → ${u || "—"}`);
+        if (Math.abs(c - (Number(l.cantitate) || 0)) > 1e-9) s.push(`cantitatea ${cant(l.cantitate)} → ${cant(c)}`);
+        if (s.length) { deScris.push({ id, d, u, c }); ce.push(`${unRand(l.denumire, 60)}: ${s.join(", ")}`); }
+      } else if (d || String(cnt[i] || "").trim()) {
+        if (!d) return inapoi("Un rând nou are cantitate, dar nu are denumire.");
+        if (!(c > 0) || c > 1e9) return inapoi(`Rândul nou „${d.slice(0, 60)}” n-are cantitate.`);
+        noi.push({ d, u, c });
+      }
+    }
+    if (linii.length - deScos.length + noi.length < 1) return inapoi("Avizul trebuie să rămână cu cel puțin un rând. Dacă nu mai e bun deloc, îl anulează un administrator.");
+    const cap = [];
+    if (scrise.data !== String(aviz.data || "").slice(0, 10)) cap.push(`data ${AV.dataAviz(aviz.data)} → ${AV.dataAviz(scrise.data)}`);
+    if (scrise.delegat !== unRand(aviz.delegat, 120)) cap.push(`delegat „${unRand(aviz.delegat, 60)}” → „${scrise.delegat.slice(0, 60)}”`);
+    if (scrise.transport !== unRand(aviz.mijloc_transport, 120)) cap.push(`transport „${unRand(aviz.mijloc_transport, 60)}” → „${scrise.transport.slice(0, 60)}”`);
+    if (scrise.observatii !== String(aviz.observatii || "").trim()) cap.push("observațiile");
+    for (const l of deScos) ce.push(`scos rândul ${unRand(l.denumire, 60)} (${cant(l.cantitate)} ${unRand(l.um, 20)})`);
+    for (const n of noi) ce.push(`rând nou ${n.d.slice(0, 60)} (${cant(n.c)} ${n.u})`);
+    const tot = cap.concat(ce);
+    if (!tot.length) return redirect(ctx.res, `/avize/${aviz.id}?mesaj=` + encodeURIComponent("Nimic de schimbat: avizul a rămas la fel."));
+    if (cap.length) await db.prepare("UPDATE avize SET data = ?, delegat = ?, mijloc_transport = ?, observatii = ? WHERE id = ?").run(scrise.data, scrise.delegat || null, scrise.transport || null, scrise.observatii || null, aviz.id);
+    for (const x of deScris) await db.prepare("UPDATE avize_linii SET denumire = ?, um = ?, cantitate = ? WHERE id = ? AND aviz_id = ?").run(x.d, x.u || null, x.c, x.id, aviz.id);
+    for (const l of deScos) await db.prepare("DELETE FROM avize_linii WHERE id = ? AND aviz_id = ?").run(l.id, aviz.id);
+    for (const n of noi) {
+      const p = await produsDinText(n.d);
+      await db.prepare("INSERT INTO avize_linii (aviz_id, produs_id, denumire, cod, um, cantitate) VALUES (?, ?, ?, ?, ?, ?)").run(aviz.id, (p && p.id) || null, (p && p.id && p.denumire) || n.d, (p && p.cod) || null, n.u || (p && p.unitate_masura) || null, n.c);
+    }
+    await db.prepare("INSERT INTO avize_modificari (aviz_id, de, ce) VALUES (?, ?, ?)").run(aviz.id, (ctx.user && ctx.user.nume) || "?", `${tot.join("; ")}. Motiv: ${scrise.motiv}`.slice(0, 2000));
+    console.log(`[avize] ${aviz.serie} ${aviz.numar} modificat de ${(ctx.user && ctx.user.nume) || "?"}: ${tot.join("; ").slice(0, 300)}`);
+    redirect(ctx.res, `/avize/${aviz.id}?mesaj=` + encodeURIComponent("Aviz modificat. Tipărește-l din nou dacă a fost deja dat."));
   });
 
   // ---- Anularea (doar admin) ------------------------------------------------------
