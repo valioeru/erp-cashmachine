@@ -351,6 +351,40 @@ function refaContor() {
   r = await cer("post", "/avize/contor", { body: { firma: "wa", serie: "TSW", urmator: "200" } });
   egal("contorul Warehouse All se schimbă separat", [unul("SELECT valoare FROM setari_app WHERE cheie = 'aviz_urmator_wa'"), unul("SELECT valoare FROM setari_app WHERE cheie = 'aviz_urmator'")], ["200", String(Number(cmInainte) + 1)]);
 
+  // ---------------------------------------------------------------------------
+  console.log("\nModificarea avizului după ce a fost creat (Vali, 21.12.2026)");
+  exec("DELETE FROM avize WHERE serie = 'TMOD'");
+  const AM = Number(unul("INSERT INTO avize (serie, numar, data, partener_id, client_nume, delegat, mijloc_transport, observatii, creat_de_id) VALUES ('TMOD', 1, '2098-03-01', 97101, 'Client TMOD', 'Ion', 'B 01 AAA', 'vechi', 1) RETURNING id"));
+  const L1 = Number(unul(`INSERT INTO avize_linii (aviz_id, denumire, cod, um, cantitate) VALUES (${AM}, 'Folie TMOD', 'TM-1', 'buc', 100) RETURNING id`));
+  const L2 = Number(unul(`INSERT INTO avize_linii (aviz_id, denumire, cod, um, cantitate) VALUES (${AM}, 'Banda TMOD', 'TM-2', 'buc', 20) RETURNING id`));
+  const liniiM = () => unul(`SELECT STRING_AGG(denumire || '=' || cantitate || ' ' || COALESCE(um, ''), '; ' ORDER BY id) FROM avize_linii WHERE aviz_id = ${AM}`);
+  const corpM = (x) => Object.assign({ data: "2098-03-01", delegat: "Ion", transport: "B 01 AAA", observatii: "vechi", motiv: "test", "linie_id[]": [String(L1), String(L2), ""], "denumire[]": ["Folie TMOD", "Banda TMOD", ""], "um[]": ["buc", "buc", ""], "cantitate[]": ["100", "20", ""] }, x || {});
+  r = await cer("get", "/avize/:id", { params: { id: String(AM) } });
+  if (r.corp.includes("data-modifica-aviz") && !r.corp.includes("data-aviz-modificat")) ok("foaia avizului are „Modifică avizul”"); else rau("foaia avizului are „Modifică avizul”");
+  r = await cer("get", "/avize/:id/modifica", { params: { id: String(AM) } });
+  if (r.cod === 200 && r.corp.includes("data-form-modifica-aviz") && r.corp.includes("Folie TMOD") && r.corp.includes(`name="scoate_${L1}"`)) ok("pagina de modificare arată rândurile avizului"); else rau("pagina de modificare arată rândurile avizului", String(r.cod));
+  r = await cer("post", "/avize/:id/modifica", { params: { id: String(AM) }, body: corpM() });
+  egal("fără nicio schimbare nu se scrie nimic", [/Nimic%20de%20schimbat/.test(locatie(r)), Number(unul(`SELECT COUNT(*) FROM avize_modificari WHERE aviz_id = ${AM}`))], [true, 0]);
+  r = await cer("post", "/avize/:id/modifica", { params: { id: String(AM) }, body: corpM({ motiv: "", "cantitate[]": ["90", "20", ""] }) });
+  egal("fără motiv: refuzat, avizul neschimbat", [r.cod, liniiM()], [400, "Folie TMOD=100 buc; Banda TMOD=20 buc"]);
+  r = await cer("post", "/avize/:id/modifica", { params: { id: String(AM) }, body: corpM({ "cantitate[]": ["0", "20", ""] }) });
+  egal("cantitate zero pe un rând păstrat: refuzat", [r.cod, liniiM()], [400, "Folie TMOD=100 buc; Banda TMOD=20 buc"]);
+  r = await cer("post", "/avize/:id/modifica", { params: { id: String(AM) }, body: corpM({ [`scoate_${L1}`]: "1", [`scoate_${L2}`]: "1" }) });
+  egal("nu poate rămâne fără niciun rând", [r.cod, liniiM()], [400, "Folie TMOD=100 buc; Banda TMOD=20 buc"]);
+  r = await cer("post", "/avize/:id/modifica", { params: { id: String(AM) }, body: corpM({ data: "2098-03-02", delegat: "Gheorghe", motiv: "clientul a luat mai puțin", [`scoate_${L2}`]: "1", "denumire[]": ["Folie TMOD", "Banda TMOD", "Colțar carton"], "um[]": ["buc", "buc", "buc"], "cantitate[]": ["90,5", "20", "12"] }) });
+  egal("cantitate schimbată, rând scos, rând nou, dată și delegat", [/Aviz%20modificat/.test(locatie(r)), liniiM(), unul(`SELECT data || '|' || delegat FROM avize WHERE id = ${AM}`)], [true, "Folie TMOD=90.5 buc; Colțar carton=12 buc", "2098-03-02|Gheorghe"]);
+  const ist = String(unul(`SELECT de || ' :: ' || ce FROM avize_modificari WHERE aviz_id = ${AM}`));
+  if (/^Vali :: /.test(ist) && /cantitatea 100 → 90,5/.test(ist) && /scos rândul Banda TMOD/.test(ist) && /rând nou Colțar carton/.test(ist) && /delegat „Ion” → „Gheorghe”/.test(ist) && /Motiv: clientul a luat mai puțin/.test(ist)) ok("istoricul spune cine, ce și de ce"); else rau("istoricul spune cine, ce și de ce", ist);
+  r = await cer("get", "/avize/:id", { params: { id: String(AM) } });
+  if (r.corp.includes("data-aviz-modificat")) ok("foaia arată că avizul a fost modificat"); else rau("foaia arată că avizul a fost modificat");
+  const STRAIN = { id: 97999, nume: "Agent Străin", rol: "vanzari", sectiuni: "/crm" };
+  r = await cer("post", "/avize/:id/modifica", { user: STRAIN, params: { id: String(AM) }, body: corpM({ "linie_id[]": [String(L1)], "denumire[]": ["Folie TMOD"], "um[]": ["buc"], "cantitate[]": ["1"] }) });
+  egal("agentul care nu vede avizul nu-l poate modifica", liniiM(), "Folie TMOD=90.5 buc; Colțar carton=12 buc");
+  exec(`UPDATE avize SET anulat = 1 WHERE id = ${AM}`);
+  r = await cer("post", "/avize/:id/modifica", { params: { id: String(AM) }, body: corpM({ "linie_id[]": [String(L1)], "denumire[]": ["Folie TMOD"], "um[]": ["buc"], "cantitate[]": ["1"] }) });
+  egal("avizul anulat nu se mai modifică", liniiM(), "Folie TMOD=90.5 buc; Colțar carton=12 buc");
+  exec("DELETE FROM avize WHERE serie = 'TMOD'");
+
   for (const s of CURATENIE) exec(s);
   refaContor();
   console.log(rele ? "\n" + rele + " probleme." : "\nTotul curat.");
