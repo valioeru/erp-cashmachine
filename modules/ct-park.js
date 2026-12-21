@@ -395,9 +395,10 @@ async function paginaSectiune(ctx) {
 // nu se amestecă, dar cuvintele da: cine adaugă o categorie într-un loc
 // trebuie să se uite și în celălalt, altfel apar pe ecrane vecine două
 // vocabulare pentru aceleași rafturi.
-const CATEGORII = ["produse finite", "produse intermediare", "consumabile", "materie primă"];
+const CATEGORII = ["produse finite", "mărfuri", "produse intermediare", "consumabile", "materie primă"];
 const CULORI_CATEGORII = {
   "produse finite": "#2f7d4f",
+  "mărfuri": "#2f5d9c",
   "produse intermediare": "#1a6e8e",
   consumabile: "#8a5cc4",
   "materie primă": "#c07018",
