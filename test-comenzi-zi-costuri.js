@@ -364,6 +364,23 @@ const num = (v) => (v == null ? null : Number(v));
   pag = await cer("get", CALE, ADMIN);
   bine("pagina spune la ce folosește legătura și că ce e scris de mână rămâne", /ce produs din nomenclator intră pe comanda zilei/.test(pag.corp) && /Costul scris de mână rămâne neatins/.test(pag.corp));
 
+  // Pagina de configurare „Produsele Sameday și produsele noastre" (Vali, 21.12.2026): aceeași legătură, cu stocul la vedere.
+  console.log("\nProdusele Sameday și produsele noastre, pe pagina lor");
+  q("DELETE FROM ct_paleti WHERE cod = 'TSTCFG-1'");
+  await cer("post", `${CALE}/legare`, ADMIN, { body: { [`l_${id.a}`]: String(NOMENCLATOR) } });
+  let pc = await cer("get", "/configurari/produse-sameday", ADMIN);
+  bine("pagina arată formularul și spune că produsul legat nu e pe stoc", pc.cod === 200 && pc.corp.includes("data-form-produse-sameday") && pc.corp.includes('data-stoc-legat="0"') && pc.corp.includes("nu e pe stoc"), pc.cod);
+  q(`INSERT INTO ct_paleti (cod, produs_id, produs_text, cantitate, cantitate_intrare, um, data_intrare) VALUES ('TSTCFG-1', ${NOMENCLATOR}, 'test', 500, 500, 'buc', '2098-01-01')`);
+  pc = await cer("get", "/configurari/produse-sameday", ADMIN);
+  bine("cu marfă în depozit, arată stocul produsului legat", pc.corp.includes('data-stoc-legat="500"') && /pe stoc: 500/.test(pc.corp), (pc.corp.match(/data-stoc-legat="[^"]*"/g) || []).join(","));
+  bine("…și stocul în lista din care se alege", /— stoc 500/.test(pc.corp));
+  const pn = await cer("get", "/configurari/produse-sameday", { id: 987, nume: "Agent", rol: "vanzari" });
+  bine("doar administratorul intră pe pagină", pn.cod === 302 && !String(pn.corp || "").includes("data-form-produse-sameday"), pn.cod);
+  const ps = await cer("post", `${CALE}/legare`, ADMIN, { body: { inapoi: "config", [`l_${id.a}`]: "" } });
+  const us = new URL(String(ps.antet.Location), "http://erp.test");
+  bine("salvarea de pe pagina de configurare se întoarce pe ea, cu ce s-a schimbat", us.pathname === "/configurari/produse-sameday" && /nelegat/.test(us.searchParams.get("legare_ok") || "") && unul(`SELECT produs_id FROM consumabile_produse WHERE id = ${id.a}`) === null, String(ps.antet.Location));
+  q("DELETE FROM ct_paleti WHERE cod = 'TSTCFG-1'");
+
   curata();
   console.log(esecuri ? `\n${esecuri} EȘECURI` : "\nTOATE BUNE");
   process.exit(esecuri ? 1 : 0);
