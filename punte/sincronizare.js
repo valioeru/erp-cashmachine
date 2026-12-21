@@ -422,6 +422,13 @@
       }
     }
     log("facturi: citite", { citite: toate.length, din_fereastra: ales.noi, mai_vechi_cu_starea_schimbata: ales.vechi });
+    // Indexul de încărcare SPV al facturilor din ultimele INDEX_ZILE zile (Vali, 21.12.2026). O cădere aici nu
+    // strică facturile: rămâne scrisă în jurnal și se reia la rularea următoare.
+    try {
+      await S.indexSpv(j.aaData || [], firma);
+    } catch (e) {
+      log("index SPV: EȘUAT", { motiv: String((e && e.message) || e).slice(0, 200) });
+    }
     // Odată cu facturile pleacă și numerele curente ale seriilor de proforme și
     // avize — așa le prinde fiecare rulare de 30 de minute, fără alt pas. Doar
     // pe Cash Machine: seriile ERP-ului sunt ale ei. O cădere aici nu strică
@@ -434,6 +441,71 @@
       }
     }
     return ales.randuri.length;
+  };
+
+  // ---- indexul de încărcare SPV (e-Factura) ----------------------------------
+  //
+  // Vali, 21.12.2026: „când transmitem facturile din ERP în Conta trebuie și indexul de încărcare SPV, pe care
+  // îl găsești în SmartBill Facturare". Indexul nu e în raportul de facturi; e pe documentul fiecărei facturi
+  // („Index incarcare SPV 7225348399, din data de 17/12/2026"), care se citește cu un GET simplu. Doar se citește.
+  // Ce s-a aflat se ține minte în localStorage, pe firmă, ca o factură să fie deschisă o singură dată; cele încă
+  // fără index (nevalidate în SPV) se mai încearcă o dată pe zi, cât sunt mai noi de INDEX_ZILE zile.
+  const INDEX_ZILE = 30;
+  const INDEX_PE_RULARE = 40;
+  S.idFactura = (r) => (String(JSON.stringify(r) || "").match(/\/raport\/factura\/(\d+)\//) || String((r && r[0]) || "").match(/check_(\d+)/) || [])[1] || "";
+  S.indexDin = (html) => (String(html || "").replace(/<[^>]+>/g, " ").match(/Index\s+incarcare\s+SPV\s*:?\s*(\d{6,15})/i) || [])[1] || "";
+  S.indexSpv = async function (brute, firma) {
+    const cheie = "erp-sync-index-spv:" + String(firma || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    let stiut = {};
+    try {
+      stiut = JSON.parse(window.localStorage.getItem(cheie) || "{}") || {};
+    } catch (e) {
+      stiut = {};
+    }
+    const azi = isoMinus(0);
+    const prag = isoMinus(INDEX_ZILE);
+    const deCitit = [];
+    for (const r of brute) {
+      const x = S.randFactura(r, firma);
+      if (!x.document || x.status !== "emisa" || String(x.data || "") < prag) continue;
+      const s = stiut[x.document];
+      if (s && s !== "-" + azi && !/^-/.test(s)) continue; // index știut și trimis
+      if (s === "-" + azi) continue; // încercat azi, încă fără index
+      const id = S.idFactura(r);
+      if (id) deCitit.push({ document: x.document, id, data: String(x.data || "") });
+    }
+    deCitit.sort((a, b) => (a.data < b.data ? 1 : -1));
+    const randuri = [];
+    for (const d of deCitit.slice(0, INDEX_PE_RULARE)) {
+      try {
+        const h = await (await fetch("/documente/factura/" + d.id + "/", { credentials: "same-origin" })).text();
+        const idx = S.indexDin(h);
+        if (idx) randuri.push({ document: d.document, index: idx, firma });
+        else stiut[d.document] = "-" + azi;
+      } catch (e) {
+        /* se reia la rularea următoare */
+      }
+    }
+    let raspuns = null;
+    if (randuri.length) {
+      const r = await fetch(ERP + "/api/ingest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tip: "index_spv", firma, randuri }) });
+      try {
+        raspuns = JSON.parse(await r.text());
+      } catch (e) {
+        raspuns = null;
+      }
+      if (raspuns && raspuns.ok) {
+        const negasite = new Set((raspuns.negasite || []).map((n) => String(n).toUpperCase().replace(/[^A-Z0-9]/g, "")));
+        for (const x of randuri) if (!negasite.has(String(x.document).toUpperCase().replace(/[^A-Z0-9]/g, ""))) stiut[x.document] = x.index;
+      }
+    }
+    try {
+      window.localStorage.setItem(cheie, JSON.stringify(stiut));
+    } catch (e) {
+      /* fără localStorage: data viitoare se citesc din nou — nimic pierdut */
+    }
+    log("index SPV: citite", { de_citit: deCitit.length, cu_index: randuri.length, scrise: raspuns ? raspuns.scrise : 0, la_fel: raspuns ? raspuns.la_fel : 0, negasite: raspuns ? (raspuns.negasite || []).length : 0, diferite: raspuns ? (raspuns.diferite || []).length : 0 });
+    return randuri.length;
   };
 
   // ---- numerele curente ale seriilor (proforme, avize) ---------------------
