@@ -236,7 +236,7 @@ const celuleRand = (tr) => tr.split(/<td[^>]*>/).slice(1).map((c) => c.replace(/
   egal("paletul mixt FĂRĂ categorie o primește", [catPalet(PC1), catPalet(PM), r.paleti], ["consumabile", "consumabile", 2]);
 
   r = await SC.seteaza(A, { tip: "ceva inventat" }, ADMIN);
-  bine("o categorie simplă din afara celor patru e refuzată", /una din: produse finite, produse intermediare, consumabile, materie primă/.test(r.eroare || "") && produs(A).categorie_depozit === "materie primă", r.eroare);
+  bine("o categorie simplă din afara listei e refuzată", /una din: produse finite, mărfuri, produse intermediare, consumabile, materie primă/.test(r.eroare || "") && produs(A).categorie_depozit === "materie primă", r.eroare);
   r = await SC.seteaza(A, { tip: "" }, ADMIN);
   egal("goală: se șterge de pe produs, paleții rămân cu ce aveau", [produs(A).categorie_depozit, catPalet(PA1)], [null, "materie primă"]);
   r = await SC.seteaza(A, { tip: "materie primă" }, ADMIN);
@@ -259,7 +259,12 @@ const celuleRand = (tr) => tr.split(/<td[^>]*>/).slice(1).map((c) => c.replace(/
   egal("…dar nu și paletul pe care a rămas doar alt produs, nici (cu „doar goi”) cel care are deja o categorie", [catPalet(PF_ALTUL), catPalet(PF_ZERO_CU_CAT)], [null, "produse finite"]);
   r = await SC.seteaza(F, { tip: "produse intermediare" }, ADMIN);
   egal("fără „doar goi”, paletul fără cantitate cu altă categorie o ia pe cea nouă", [catPalet(PF_ZERO_CU_CAT), catPalet(PF_ALTUL), r.paleti], ["produse intermediare", null, 4]);
-  egal("cele patru categorii simple", SC.TIPURI, ["produse finite", "produse intermediare", "consumabile", "materie primă"]);
+  // „mărfuri" e din 21.12.2026 (Vali: „creează și gestiunea mărfuri și produs finit, să putem muta articole acolo").
+  egal("categoriile simple, cu mărfurile despărțite de produsele finite", SC.TIPURI, ["produse finite", "mărfuri", "produse intermediare", "consumabile", "materie primă"]);
+  const NCm = require(path.join(__dirname, "lib", "note-contabile.js"));
+  if (NCm.felMarfa) {
+    egal("marfa din categoria „mărfuri” e marfă (371) de oriunde ar veni; produsul finit rămâne după sursă", [NCm.felMarfa("mărfuri", { sursa: "productie" }), NCm.felMarfa("mărfuri", { sursa: "furnizor" }), NCm.felMarfa("produse finite", { sursa: "productie" }), NCm.felMarfa("produse finite", { sursa: "furnizor" })], ["marfuri", "marfuri", "finite", "marfuri"]);
+  }
 
   // ------------------------------------------------------------------------
   console.log("\n3. Paletul nou moștenește categoria");
