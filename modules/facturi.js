@@ -991,6 +991,13 @@ function register(router) {
                  <button class="btn small secondary" type="submit" data-muta-rand-buton style="justify-self:start">Mută rândul</button>
                </form></details>`
           : "") +
+        `<details style="margin-top:8px" data-schimba-client${ctx.query.client ? " open" : ""}><summary style="cursor:pointer;font-size:13px">În SmartBill factura e pe alt client — schimbă clientul (doar administratorul)</summary>
+           <form method="post" action="/facturi/${factura.id}/client" style="display:grid;gap:8px;max-width:760px;margin-top:8px"
+                 onsubmit="return confirm('Schimb clientul facturii? Sumele, rândurile, plățile și stocul rămân cum sunt.')">
+             <label class="field" style="margin:0"><span>Clientul din SmartBill: CUI-ul sau numele întreg</span><input name="client" required maxlength="160" placeholder="ex. RO27438402 sau EUROBIKE UNIVERSAL SRL"></label>
+             <label class="field" style="margin:0"><span>De ce (rămâne în istoric)</span><input name="motiv" required maxlength="300" placeholder="ex. în SmartBill factura e pe alt client"></label>
+             <button class="btn small secondary" type="submit" data-schimba-client-buton style="justify-self:start">Schimbă clientul</button>
+           </form></details>` +
         (istM.length ? `<div data-corectii-factura style="margin-top:8px;font-size:13px"><strong>Corecții pe factură:</strong>${istM.map((h) => `<div>${esc(String(h.la || "").slice(0, 16))} · ${esc(h.de || "")} — ${esc(h.ce)}. Motiv: ${esc(h.motiv || "")}</div>`).join("")}</div>` : "");
     }
     const { subtotal, tva, total } = calcTotals(linii);
@@ -1598,6 +1605,15 @@ function register(router) {
     if (!Array.isArray(randuri)) return send(ctx.res, 400, JSON.stringify({ eroare: "randuri lipsă" }), { "Content-Type": "application/json; charset=utf-8" });
     const rez = await require("../lib/index-spv").scrie(randuri, String(b.firma || "").trim(), "SmartBill (" + (ctx.user.nume || "?") + ")");
     send(ctx.res, 200, JSON.stringify(rez), { "Content-Type": "application/json; charset=utf-8" });
+  });
+
+  router.post("/facturi/:id/client", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const b = ctx.body || {};
+    const r = await require("../lib/factura-muta-rand").schimbaClientul({ facturaId: id, client: b.client, motiv: b.motiv, user: ctx.user });
+    if (!r.ok) return redirect(ctx.res, `/facturi/${id}?client=1&mesaj=${encodeURIComponent(r.eroare)}`);
+    redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(`Factura ${r.document} e acum pe ${r.nou} (era pe ${r.vechi}). Sumele, rândurile, plățile și stocul au rămas cum erau.${r.comanda ? " Comanda din care vine a rămas pe clientul ei." : ""}`)}`);
   });
 
   router.post("/facturi/:id/muta-rand", async (ctx) => {
