@@ -1,0 +1,135 @@
+"use strict";
+// Un rând mutat de pe o factură emisă pe altă factură a clientului, după SmartBill (Vali, 21.12.2026, eMAG CSHM3482 / CSHM3492).
+const path = require("path");
+const fs = require("fs");
+const Module = require("module");
+const { execFileSync } = require("child_process");
+
+const RAD = __dirname;
+const ENV = Object.assign({}, process.env, { PGHOST: "127.0.0.1", PGPORT: "5433", PGUSER: "postgres", PGDATABASE: "erp" });
+const lit = (v) => (v == null ? "NULL" : typeof v === "number" ? String(v) : "'" + String(v).replace(/'/g, "''") + "'");
+function csv(t) {
+  const R = []; let c = "", r = [], q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { r.push(c); c = ""; }
+    else if (ch === "\n") { r.push(c); R.push(r); r = []; c = ""; }
+    else if (ch !== "\r") c += ch;
+  }
+  if (c !== "" || r.length) { r.push(c); R.push(r); }
+  return R;
+}
+function q(sql, p) {
+  let i = 0;
+  const s = String(sql).replace(/\?/g, () => lit((p || [])[i++]));
+  let out;
+  try { out = execFileSync("psql", ["-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-c", s], { env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); }
+  catch (e) { throw new Error("SQL a picat:\n" + s.slice(0, 400) + "\n-> " + (e.stderr || e.message)); }
+  const L = csv(out).filter((x) => x.length && !(x.length === 1 && x[0] === ""));
+  if (!L.length) return [];
+  const h = L[0];
+  return L.slice(1).map((x) => { const o = {}; h.forEach((k, j) => (o[k] = x[j] === "" ? null : x[j])); return o; });
+}
+const unul = (sql, p) => { const r = q(sql, p); return r[0] ? Object.values(r[0])[0] : null; };
+
+process.env.DATABASE_URL = "postgres://postgres@127.0.0.1:5433/erp";
+const orig = Module._load;
+Module._load = function (req) {
+  if (req === "pg") return { Pool: function () { return { on: () => {}, query: async () => ({ rows: [] }) }; } };
+  if (/(^|\/)mail$/.test(req)) return { configUtilizator: () => null, trimite: async () => { throw new Error("test: fără email"); } };
+  return orig.apply(this, arguments);
+};
+const db = require(path.join(RAD, "lib", "db.js"));
+db.prepare = (sql) => ({
+  all: async (...p) => q(sql, p),
+  get: async (...p) => q(sql, p)[0] || null,
+  run: async (...p) => {
+    const s = String(sql);
+    if (/^\s*(UPDATE|DELETE)/i.test(s) && !/RETURNING/i.test(s)) {
+      let i = 0;
+      const t = s.replace(/\?/g, () => lit(p[i++]));
+      const out = execFileSync("psql", ["-X", "-v", "ON_ERROR_STOP=1", "-c", t], { env: ENV, encoding: "utf8" });
+      const m = out.match(/(?:UPDATE|DELETE) (\d+)/);
+      return { changes: m ? Number(m[1]) : 0 };
+    }
+    const r = q(sql, p);
+    return { lastInsertRowid: r[0] && r[0].id ? Number(r[0].id) : undefined, changes: r.length };
+  },
+});
+
+
+
+
+const MR = require(path.join(RAD, "lib", "factura-muta-rand.js"));
+let esecuri = 0;
+const bine = (t, c, d) => { console.log(`  ${c ? "ok    " : "ESEC  "} ${t}${c ? "" : "  -> " + JSON.stringify(d)}`); if (!c) esecuri++; };
+const ADMIN = { id: 1, nume: "TMR Admin", rol: "admin" };
+function curata() {
+  q("DELETE FROM facturi_corectii WHERE factura_id IN (SELECT id FROM facturi WHERE serie IN ('TMRF', 'TMRS'))");
+  q("DELETE FROM miscari_stoc WHERE document_ref LIKE 'Factura TMR%'");
+  q("DELETE FROM facturi_linii WHERE factura_id IN (SELECT id FROM facturi WHERE serie IN ('TMRF', 'TMRS'))");
+  q("DELETE FROM facturi WHERE serie IN ('TMRF', 'TMRS')");
+  q("DELETE FROM produse WHERE denumire LIKE 'TMR %'");
+  q("DELETE FROM parteneri WHERE nume LIKE 'TMR %'");
+}
+const linii = (id) => q(`SELECT denumire, cantitate, pret_unitar, COALESCE(produs_id, 0) AS p FROM facturi_linii WHERE factura_id = ${id} ORDER BY id`).map((l) => `${l.denumire}|${Number(l.cantitate)}|${Number(l.pret_unitar)}|${Number(l.p) ? "p" : "-"}`).join(" ; ");
+const net = (id) => Number(unul(`SELECT COALESCE(SUM(cantitate * pret_unitar), 0) FROM facturi_linii WHERE factura_id = ${id}`));
+(async () => {
+  curata();
+  const DEP = Number(unul("SELECT id FROM depozite ORDER BY id LIMIT 1"));
+  const C = Number(unul("INSERT INTO parteneri (nume, tip) VALUES ('TMR Client', 'client') RETURNING id"));
+  const C2 = Number(unul("INSERT INTO parteneri (nume, tip) VALUES ('TMR Alt client', 'client') RETURNING id"));
+  const P5 = Number(unul("INSERT INTO produse (denumire) VALUES ('TMR Sac 5 buc') RETURNING id"));
+  const P10 = Number(unul("INSERT INTO produse (denumire) VALUES ('TMR Sac 10 buc') RETURNING id"));
+  const fa = (serie, numar, client, status, data, doc) => Number(unul(`INSERT INTO facturi (serie, numar, partener_id, directie, status, data_emiterii, document_extern) VALUES ('${serie}', ${numar}, ${client}, 'vanzare', '${status}', '${data}', ${doc ? "'" + doc + "'" : "NULL"}) RETURNING id`));
+  const S = fa("TMRF", 56, C, "emisa", "2098-12-07", "TMRS3492");
+  const L5 = Number(unul(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${S}, ${P5}, 'TMR Sac 5 buc', 35000, 0.57, 21) RETURNING id`));
+  const L10 = Number(unul(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${S}, ${P10}, 'TMR Sac 10 buc', 60000, 0.57, 21) RETURNING id`));
+  q(`INSERT INTO miscari_stoc (produs_id, depozit_id, tip, cantitate, pret_unitar, document_ref, data) VALUES (${P5}, ${DEP}, 'iesire', 35000, 0.57, 'Factura TMRF 56', '2098-12-07'), (${P10}, ${DEP}, 'iesire', 60000, 0.57, 'Factura TMRF 56', '2098-12-07')`);
+  const T = fa("TMRS", 3482, C, "emisa", "2098-12-03", "TMRS3482");
+  q(`INSERT INTO facturi_linii (factura_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${T}, 'Conform document TMRS3482 (punte SmartBill, fără detaliu pe produse)', 1, 19950, 21)`);
+  const T2 = fa("TMRS", 3483, C, "emisa", "2098-12-04", "TMRS3483");
+  q(`INSERT INTO facturi_linii (factura_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${T2}, 'Conform document TMRS3483 (punte SmartBill, fără detaliu pe produse)', 1, 500, 21)`);
+  const ALT = fa("TMRS", 3484, C2, "emisa", "2098-12-04", "TMRS3484");
+  const CIORNA = fa("TMRS", 3485, C, "ciorna", "2098-12-04", null);
+  const VECHE = fa("TMRS", 3400, C, "emisa", "2098-09-01", "TMRS3400");
+
+  console.log("\n1. Pe ce facturi se poate muta");
+  const t = (await MR.tinte({ id: S, partener_id: C, firma_id: null, data_emiterii: "2098-12-07" })).map((x) => x.nume).sort();
+  bine("doar facturile emise ale aceluiași client, apropiate ca dată", JSON.stringify(t) === '["TMRS3482","TMRS3483"]', t);
+
+  console.log("\n2. Ce se refuză");
+  let r = await MR.muta({ facturaId: S, linieId: L5, tintaId: T, motiv: "x", user: { id: 2, nume: "Agent", rol: "vanzari" } });
+  bine("doar administratorul", !r.ok && net(S) === 54150, r);
+  r = await MR.muta({ facturaId: S, linieId: L5, tintaId: T, motiv: " ", user: ADMIN });
+  bine("fără motiv", !r.ok && /de ce/.test(r.eroare), r);
+  r = await MR.muta({ facturaId: S, linieId: L5, tintaId: ALT, motiv: "x", user: ADMIN });
+  bine("pe factura altui client", !r.ok && /aceluiași client/.test(r.eroare), r);
+  r = await MR.muta({ facturaId: S, linieId: L5, tintaId: CIORNA, motiv: "x", user: ADMIN });
+  bine("pe o ciornă", !r.ok, r);
+  r = await MR.muta({ facturaId: S, linieId: L5, tintaId: T2, motiv: "x", user: ADMIN });
+  bine("când valoarea fără detaliu de pe cealaltă factură nu e cea a rândului: nimic mutat", !r.ok && /n-ar mai ieși ca în SmartBill/.test(r.eroare) && net(S) === 54150 && net(T2) === 500, r);
+  r = await MR.muta({ facturaId: T, linieId: Number(unul(`SELECT id FROM facturi_linii WHERE factura_id = ${T}`)), tintaId: S, motiv: "x", user: ADMIN });
+  bine("singurul rând al unei facturi nu pleacă", !r.ok && /fără niciun rând/.test(r.eroare), r);
+
+  console.log("\n3. Mutarea");
+  r = await MR.muta({ facturaId: S, linieId: L5, tintaId: T, motiv: "în SmartBill rândul e pe TMRS3482", user: ADMIN });
+  bine("rândul trece cu produs, cantitate și preț; rândul fără detaliu dispare", r.ok && linii(S) === "TMR Sac 10 buc|60000|0.57|p" && linii(T) === "TMR Sac 5 buc|35000|0.57|p", [r, linii(S), linii(T)]);
+  bine("sumele ies ca în SmartBill: 34.200 și 19.950 fără TVA", Math.abs(net(S) - 34200) < 0.01 && Math.abs(net(T) - 19950) < 0.01, [net(S), net(T)]);
+  const mv = q(`SELECT produs_id, cantitate, document_ref FROM miscari_stoc WHERE document_ref LIKE 'Factura TMR%' ORDER BY id`).map((m) => `${Number(m.produs_id) === P5 ? "5" : "10"}:${Number(m.cantitate)}:${m.document_ref}`).join(" ; ");
+  bine("stocul: aceeași ieșire, pe documentul celeilalte facturi; nimic în plus", mv === "5:35000:Factura TMRS 3482 ; 10:60000:Factura TMRF 56", mv);
+  const ist = await MR.istoric(S);
+  bine("istoricul e pe ambele facturi, cu cine și de ce", ist.length === 1 && ist[0].de === "TMR Admin" && /mutat de pe TMRS3492 pe TMRS3482/.test(ist[0].ce) && (await MR.istoric(T)).length === 1, ist);
+  r = await MR.muta({ facturaId: S, linieId: L5, tintaId: T, motiv: "iar", user: ADMIN });
+  bine("a doua oară rândul nu mai e pe factura veche", !r.ok && linii(T) === "TMR Sac 5 buc|35000|0.57|p", r);
+
+  console.log("\n4. Pagina");
+  const cod = fs.readFileSync(path.join(RAD, "modules", "facturi.js"), "utf8");
+  bine("formularul și ruta există, doar pentru administrator", cod.includes("data-muta-rand-buton") && cod.includes('router.post("/facturi/:id/muta-rand"') && /function eVanzareDeCorectat[\s\S]{0,200}user\.rol === "admin"/.test(cod));
+
+  curata();
+  console.log(esecuri ? `\n${esecuri} ESECURI` : "\nTOATE BUNE");
+  process.exit(esecuri ? 1 : 0);
+})().catch((e) => { console.error(e); try { curata(); } catch (x) {} process.exit(1); });
