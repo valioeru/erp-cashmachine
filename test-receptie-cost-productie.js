@@ -183,6 +183,15 @@ const linie = (rec, produs) => q("SELECT pret_unitar, pret_nota FROM receptii_li
   egal("a doua oară nu mai scrie nimic", r.scrise, 0);
   egal("recepția de la furnizor nu se atinge", [(await RCP.completeaza(R2)).scrise, linie(R2, PA)], [0, [null, null]]);
   egal("nici cea nefinalizată", [(await RCP.completeaza(R3)).scrise, linie(R3, PA)], [0, [null, null]]);
+  // Propunerea de pe pagina recepției nefinalizate (Vali, 21.12.2026): se calculează, nu se scrie.
+  ex(`INSERT INTO receptii_linii (receptie_id, produs_id, cantitate_asteptata, cantitate_primita, um, pret_unitar, pret_nota, stare) VALUES (${R3}, ${PD}, 5, NULL, 'buc', NULL, NULL, 'asteptata')`);
+  const pr = await RCP.propune(R3);
+  const idA = Number(unul(`SELECT id FROM receptii_linii WHERE receptie_id = ${R3} AND produs_id = ${PA}`));
+  const idD = Number(unul(`SELECT id FROM receptii_linii WHERE receptie_id = ${R3} AND produs_id = ${PD}`));
+  egal("recepția nefinalizată: rândul cu rețetă bună are costul propus", [pr.get(idA).pret, pr.get(idA).sursa], [14, "calculat: costul din rețetă"]);
+  bine("…rândul încă neprimit, cu rețetă pe lot, are motivul", !pr.get(idD).pret && /nu stă în picioare/.test(pr.get(idD).motiv), JSON.stringify(pr.get(idD)));
+  egal("…și nimic nu s-a scris pe rânduri", [linie(R3, PA), linie(R3, PD)], [[null, null], [null, null]]);
+  egal("recepția finalizată și cea de la furnizor n-au propuneri", [(await RCP.propune(R1)).size, (await RCP.propune(R2)).size], [0, 0]);
   // Rețeta se schimbă după intrare: costul de pe rând rămâne cel de la intrare.
   ex(`UPDATE produse SET cost_reteta = 15 WHERE id = ${PA}`);
   const t = await RCP.completeazaToate("2098-08-01");
