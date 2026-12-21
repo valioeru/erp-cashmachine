@@ -563,6 +563,20 @@ function register(router) {
     const toataLista = String(qy.lista || "") === "1";
     const doarComenzi = z.expeditii.filter((e) => /^CMD-/.test(e.awb)).length;
     const nelegate = await AW.nelegate();
+    // Teancul vine pe email după miezul nopții și poartă ziua comenzilor (cea dinainte): pe scaner se spune și când a venit,
+    // ca „AWB-urile de sâmbătă" să fie găsite sub ziua de vineri (Vali, 21.12.2026).
+    let venite = "";
+    if (z.zi) {
+      const maine = new Date(Date.parse(z.zi + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
+      const t = await db
+        .prepare("SELECT MAX(m.data) AS d, COUNT(DISTINCT a.drive_id) AS n FROM email_atasamente a JOIN email_mesaje m ON m.id = a.mesaj_id WHERE a.nume ILIKE 'awbs%.pdf' AND a.drive_id IS NOT NULL AND REPLACE(m.data, 'T', ' ') >= ? AND REPLACE(m.data, 'T', ' ') < ?")
+        .get(z.zi + " 12:00", maine + " 12:00")
+        .catch(() => null);
+      if (t && t.d && Number(t.n)) {
+        const ro = require("./fulfillment").ziOraRo(t.d);
+        venite = `Comenzile din ${dataRo(z.zi)} — etichetele au venit pe email ${dataRo(ro.zi)} la ${ro.ora} (${Number(t.n)} ${Number(t.n) === 1 ? "teanc" : "teancuri"}).`;
+      }
+    }
     const ultimele = z.expeditii.filter((e) => e.ultima).sort((a, b) => String(b.ultima).localeCompare(String(a.ultima))).slice(0, 8);
     const rand = (e) => `
       <div class="sc-rand" data-awb="${esc(e.awb)}" data-facute="${e.facute}" data-colete="${e.colete}"${String(qy.ultim || "") === e.awb ? ' style="outline:3px solid #1f7a4a"' : ""}>
@@ -578,6 +592,7 @@ function register(router) {
       ${campScan(`${CALE}/awb`, toataLista ? { zi: z.zi, lista: 1 } : { zi: z.zi }, "Scanează AWB-ul de pe colet")}
       <div class="sc-card" data-awb-rezumat data-gata="${gata.length}" data-total="${z.expeditii.length}">
         <strong>Ziua ${esc(dataRo(z.zi))}:</strong> ${gata.length} din ${z.expeditii.length} expediții făcute · ${coleteFacute} din ${colete} colete scanate${partiale.length ? ` · ${partiale.length} începute` : ""}
+        ${venite ? `<br><span class="sc-mic" data-awb-venite>${esc(venite)}</span>` : ""}
       </div>
       ${z.zile.length > 1 ? `<p class="sc-mic">Altă zi: ${z.zile.map((d) => (d === z.zi ? `<strong>${esc(dataRo(d))}</strong>` : `<a href="${CALE}/awb${q({ zi: d })}">${esc(dataRo(d))}</a>`)).join(" · ")}</p>` : ""}
       ${
