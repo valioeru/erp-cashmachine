@@ -135,6 +135,11 @@ function numarFiscal(f) {
 
 // Cum se numește factura pe pagina ei: cu numărul fiscal din SmartBill, dacă a
 // fost trimisă din ERP („CSHM3409 (FCT-4 în ERP)"); altfel cu seria și numărul ei.
+// Factura emisă de vânzare pe care administratorul o poate corecta după SmartBill.
+function eVanzareDeCorectat(f, user) {
+  return Boolean(f && user && user.rol === "admin" && f.directie === "vanzare" && ["emisa", "platita", "platita_partial"].includes(String(f.status)));
+}
+
 function numeFactura(f) {
   const erp = `${f.serie}-${f.numar ?? f.id}`;
   return eTrimisaDinErp(f) ? `${String(f.document_extern).trim()} (${erp} în ERP)` : erp;
@@ -969,6 +974,25 @@ function register(router) {
     }
 
     const linii = await db.prepare("SELECT * FROM facturi_linii WHERE factura_id = ?").all(factura.id);
+    // Corecție după SmartBill (lib/factura-muta-rand.js): un rând al facturii emise se mută pe altă factură a clientului.
+    let mutaRand = "";
+    if (eVanzareDeCorectat(factura, ctx.user)) {
+      const MR = require("../lib/factura-muta-rand");
+      const tinteM = linii.length > 1 ? await MR.tinte(factura) : [];
+      const istM = await MR.istoric(factura.id);
+      mutaRand =
+        (tinteM.length
+          ? `<details style="margin-top:8px" data-muta-rand${ctx.query.muta ? " open" : ""}><summary style="cursor:pointer;font-size:13px">Un rând e de fapt pe altă factură a clientului — mută-l (doar administratorul)</summary>
+               <form method="post" action="/facturi/${factura.id}/muta-rand" style="display:grid;gap:8px;max-width:760px;margin-top:8px"
+                     onsubmit="return confirm('Mut rândul pe factura aleasă? Factura asta scade cu valoarea lui, cealaltă își primește produsul, iar ieșirea din stoc trece pe ea.')">
+                 <label class="field" style="margin:0"><span>Rândul</span><select name="linie_id" required><option value="">alege rândul…</option>${linii.map((l) => `<option value="${l.id}">${esc(String(l.denumire).slice(0, 90))} — ${esc(String(l.cantitate))} × ${esc(String(l.pret_unitar))}</option>`).join("")}</select></label>
+                 <label class="field" style="margin:0"><span>Pe factura</span><select name="tinta_id" required><option value="">alege factura…</option>${tinteM.map((t) => `<option value="${t.id}">${esc(t.nume)} · ${esc(String(t.data_emiterii || "").slice(0, 10))} · ${esc(Number(t.net).toFixed(2))} lei fără TVA</option>`).join("")}</select></label>
+                 <label class="field" style="margin:0"><span>De ce (rămâne în istoric)</span><input name="motiv" required maxlength="300" placeholder="ex. în SmartBill rândul e pe CSHM3482"></label>
+                 <button class="btn small secondary" type="submit" data-muta-rand-buton style="justify-self:start">Mută rândul</button>
+               </form></details>`
+          : "") +
+        (istM.length ? `<div data-corectii-factura style="margin-top:8px;font-size:13px"><strong>Corecții pe factură:</strong>${istM.map((h) => `<div>${esc(String(h.la || "").slice(0, 16))} · ${esc(h.de || "")} — ${esc(h.ce)}. Motiv: ${esc(h.motiv || "")}</div>`).join("")}</div>` : "");
+    }
     const { subtotal, tva, total } = calcTotals(linii);
     const paletiPeFactura = factura.paleti_mod ? require("../lib/paleti-factura").text(factura, await require("../lib/paleti-factura").peFactura(factura.id)) : "";
     const plati = await db.prepare("SELECT * FROM (SELECT * FROM plati WHERE activ = 1) plati WHERE factura_id = ? ORDER BY id DESC").all(factura.id);
@@ -1008,6 +1032,7 @@ function register(router) {
                 ? "Cash Machine: pleacă în SmartBill la validare, iar numărul fiscal îl dă SmartBill."
                 : "Cash Machine: numărul fiscal e cel dat de SmartBill."
           }</p>
+          ${mutaRand}
           ${
             eWa && ctx.user && ctx.user.rol === "admin" && !String(factura.sursa_import || "").trim() && ["emisa", "platita", "platita_partial"].includes(String(factura.status))
               ? `<details style="margin-top:8px" data-numar-smartbill><summary style="cursor:pointer;font-size:13px">În SmartBill factura a primit alt număr (doar administratorul)</summary>
@@ -1573,6 +1598,17 @@ function register(router) {
     if (!Array.isArray(randuri)) return send(ctx.res, 400, JSON.stringify({ eroare: "randuri lipsă" }), { "Content-Type": "application/json; charset=utf-8" });
     const rez = await require("../lib/index-spv").scrie(randuri, String(b.firma || "").trim(), "SmartBill (" + (ctx.user.nume || "?") + ")");
     send(ctx.res, 200, JSON.stringify(rez), { "Content-Type": "application/json; charset=utf-8" });
+  });
+
+  router.post("/facturi/:id/muta-rand", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const b = ctx.body || {};
+    const r = await require("../lib/factura-muta-rand").muta({ facturaId: id, linieId: b.linie_id, tintaId: b.tinta_id, motiv: b.motiv, user: ctx.user });
+    if (!r.ok) return redirect(ctx.res, `/facturi/${id}?muta=1&mesaj=${encodeURIComponent(r.eroare)}`);
+    await recomputeStatus(id).catch(() => {});
+    await recomputeStatus(parseInt(b.tinta_id, 10) || 0).catch(() => {});
+    redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(`Rândul de ${r.net.toFixed(2)} lei fără TVA a trecut pe ${r.tinta}; ${r.stoc}.`)}`);
   });
 
   router.post("/facturi/:id/plata", async (ctx) => {
