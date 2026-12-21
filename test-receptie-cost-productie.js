@@ -129,6 +129,13 @@ const linie = (rec, produs) => q("SELECT pret_unitar, pret_nota FROM receptii_li
   bine("costul real al comenzii, cu sursa spusă", c.pret === 14.72 && /^calculat: costul real al comenzii de producție CP-5/.test(c.sursa), JSON.stringify(c));
   c = RCP.costulRandului(L, real({ gata: false }), reper);
   bine("comanda neîncheiată: se ia rețeta, nu costul umflat", c.pret === 14 && c.sursa === "calculat: costul din rețetă", JSON.stringify(c));
+  // „Prețul de ce nu îl iei din rețetă" (Vali, 21.12.2026): rola și bucata sunt aceeași unitate; iar când rețeta nu se ia, se spune cu cifre de ce.
+  c = RCP.costulRandului(Object.assign({}, L, { um: "buc" }), null, reper);
+  bine("rețeta pe rolă, rândul pe bucăți: se ia costul din rețetă", c.pret === 14 && c.sursa === "calculat: costul din rețetă", JSON.stringify(c));
+  c = RCP.costulRandului(Object.assign({}, L, { um: "kg" }), null, reper);
+  bine("rețeta pe rolă, rândul pe kg: rămâne altă unitate", !c.pret && /rețeta e pe rola, rândul pe kg/.test(c.motiv), JSON.stringify(c));
+  c = RCP.costulRandului(Object.assign({}, L, { cost_reteta: 348.51, pret_vanzare: 0.42 }), null, reper);
+  bine("rețeta pe lot: motivul spune costul din rețetă și prețul de vânzare", !c.pret && /rețeta dă 348,51 lei pe rola, iar produsul se vinde cu 0,42 lei \(rețetă scrisă pe lot\)/.test(c.motiv), JSON.stringify(c));
   c = RCP.costulRandului(L, real({ faraPret: 2 }), reper);
   egal("materia cu loturi fără preț: rețeta", c.pret, 14);
   c = RCP.costulRandului(L, real({ cp: { id: 5, numar: "CP-5", um: "kg", produs_id: PA } }), reper);
