@@ -287,6 +287,16 @@ function peColoane(ins) {
     bine("denumirea scrisă de om nu mai e înlocuită de cea din caracteristici", /name="denumire" value="Plic scris de mine" data-auto="0"/.test(r.text));
   }
   {
+    // Rețeta e obligatorie la produsul nou (Vali, 22.12.2026).
+    BAZA.inserturi = [];
+    let r = await cheama(R, "POST", "/produse/nou-cu-cod", corp("Plic AWB", { ...PLIC, "Lățime": 240 }, { ...FISA, reteta_mod: "" }), ADMIN);
+    bine("fără răspuns la rețetă produsul nu se salvează, iar formularul spune de ce", r.stare === 400 && /Spune cum are produsul rețeta/.test(r.text) && BAZA.inserturi.length === 0, r.stare);
+    r = await cheama(R, "POST", "/produse/nou-cu-cod", corp("Plic AWB", { ...PLIC, "Lățime": 240 }, { ...FISA, reteta_mod: "copiaza", reteta_de_la: "ceva scris de mana" }), ADMIN);
+    bine("„o iau de la alt produs” fără produs ales din listă e refuzat", r.stare === 400 && /alege-l din listă/.test(r.text) && BAZA.inserturi.length === 0, r.stare);
+    const f = await cheama(R, "GET", "/produse/nou-cu-cod", null, ADMIN, { familie: String(FAM["Plic AWB"]) });
+    bine("formularul întreabă de rețetă, cu cele trei răspunsuri", f.text.includes("data-reteta-obligatorie") && ["copiaza", "noua", "fara"].every((x) => f.text.includes(`name="reteta_mod" value="${x}" required`)));
+  }
+  {
     BAZA.inserturi = [];
     BAZA.dubluLaInsert = true;
     const r = await cheama(R, "POST", "/produse/nou-cu-cod", corp("Plic AWB", { ...PLIC, "Lățime": 230 }, FISA), ADMIN);
