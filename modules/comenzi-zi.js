@@ -2552,8 +2552,10 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
             ? `<a href="/produse/${legat.id}" target="_blank">${esc(legat.denumire)}</a>${legat.cod ? ` <span class="badge gri">${esc(legat.cod)}</span>` : ""}
                <div style="margin-top:3px"><span class="badge ${stocLegat > 0 ? "verde" : "rosu"}" data-stoc-legat="${stocLegat}">${stocLegat > 0 ? "pe stoc: " + cant(stocLegat) + " " + esc(legat.unitate_masura || "") : "nu e pe stoc"}</span>${eCodNou(legat) ? "" : ' <span class="badge rosu">cod vechi</span>'}</div>`
             : `<span class="badge rosu">produsul #${Number(c.produs_id)} nu mai e activ</span>`,
-        `<select name="l_${c.id}" style="max-width:440px"><option value="">— nelegat —</option>${legatNesugerat}${sug.map((x) => `<option value="${x.p.id}"${Number(c.produs_id) === Number(x.p.id) ? " selected" : ""}>${esc(nume(x.p))} — ${esc(cuStoc(x.p))}</option>`).join("")}</select>
-         <input name="alt_${c.id}" list="lista-produse-stoc" autocomplete="off" placeholder="alt produs: scrie numele sau codul și alege-l din listă" style="display:block;width:100%;max-width:440px;margin-top:4px;font-size:12px">`,
+        `<select name="l_${c.id}" style="width:100%;min-width:560px" data-alege-produs><option value="">— nelegat —</option>${legatNesugerat}${sug.map((x) => `<option value="${x.p.id}"${Number(c.produs_id) === Number(x.p.id) ? " selected" : ""}>${esc(nume(x.p))} — ${esc(cuStoc(x.p))}</option>`).join("")}</select>
+         <div class="mic" data-ales-intreg style="margin-top:3px;white-space:normal;color:var(--text-muted)"></div>
+         <input name="alt_${c.id}" autocomplete="off" data-cauta-produs placeholder="alt produs: scrie numele sau codul și alege-l din listă" style="display:block;width:100%;min-width:560px;margin-top:4px;font-size:13px">
+         <div data-rezultate-produs hidden style="border:1px solid var(--border,#d0d5dd);border-radius:6px;margin-top:2px;max-height:320px;overflow:auto;background:#fff"></div>`,
       ];
     });
     const peStoc = date.noi.filter((p) => nr(stoc.get(Number(p.id))) > 0);
@@ -2568,10 +2570,50 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
       ${faraStoc || nelegate ? `<div class="flash" style="background:#fbf0da;border-color:#e6d0a0;color:var(--warn)" data-de-vazut>${faraStoc ? `${faraStoc} ${faraStoc === 1 ? "produs e legat" : "produse sunt legate"} de ceva ce nu e acum pe stoc. ` : ""}${nelegate ? `${nelegate} ${nelegate === 1 ? "produs e nelegat" : "produse sunt nelegate"}.` : ""}</div>` : ""}
       <form method="post" action="${CALE}/legare" class="form" data-form-produse-sameday>
         <input type="hidden" name="inapoi" value="config"><input type="hidden" name="umple" value="1">
-        <datalist id="lista-produse-stoc">${peStoc.concat(date.noi.filter((p) => !(nr(stoc.get(Number(p.id))) > 0))).map((p) => `<option value="#${Number(p.id)} · ${esc(nume(p))} — ${esc(cuStoc(p))}">`).join("")}</datalist>
+        <script type="application/json" id="produse-de-ales">${JSON.stringify(peStoc.concat(date.noi.filter((p) => !(nr(stoc.get(Number(p.id))) > 0))).map((p) => ({ v: `#${Number(p.id)} · ${nume(p)}`, s: cuStoc(p), a: nr(stoc.get(Number(p.id))) > 0 ? 1 : 0 }))).replace(/</g, "\\u003c")}</script>
         <div style="overflow-x:auto">${table(["Produsul din comanda Sameday", "Produsul nostru, acum", "Alege produsul nostru"], randuri)}</div>
         <button class="btn" type="submit" style="margin-top:10px" data-salveaza-produse-sameday>Salvează asocierile</button>
       </form>
+      <script>
+        // Denumirea întreagă, la vedere (Vali, 22.12.2026): lista de căutare e a noastră, pe mai multe rânduri, nu cea
+        // a browserului, care taie numele; sub lista de ales scrie întreg produsul ales.
+        (function () {
+          var toate = [];
+          try { toate = JSON.parse(document.getElementById("produse-de-ales").textContent); } catch (e) { toate = []; }
+          var curat = function (t) { return String(t || "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, ""); };
+          toate.forEach(function (p) { p.k = curat(p.v); });
+          document.querySelectorAll("[data-alege-produs]").forEach(function (sel) {
+            var sub = sel.parentNode.querySelector("[data-ales-intreg]");
+            var arata = function () { var o = sel.options[sel.selectedIndex]; sub.textContent = o && o.value ? o.textContent : ""; };
+            sel.addEventListener("change", arata); arata();
+          });
+          document.querySelectorAll("[data-cauta-produs]").forEach(function (camp) {
+            var cutie = camp.parentNode.querySelector("[data-rezultate-produs]");
+            var deseneaza = function () {
+              var cuv = curat(camp.value).split(/\\s+/).filter(Boolean);
+              if (!cuv.length || /^#\\d+ · /.test(camp.value)) { cutie.hidden = true; return; }
+              var gasite = toate.filter(function (p) { return cuv.every(function (c) { return p.k.indexOf(c) >= 0; }); }).slice(0, 60);
+              cutie.innerHTML = "";
+              if (!gasite.length) { cutie.innerHTML = '<div style="padding:6px 8px;color:var(--text-muted)">niciun produs cu numele sau codul ăsta</div>'; cutie.hidden = false; return; }
+              gasite.forEach(function (p) {
+                var d = document.createElement("div");
+                d.setAttribute("data-produs-gasit", "1");
+                d.style.cssText = "padding:6px 8px;cursor:pointer;white-space:normal;border-bottom:1px solid #eef0f3;font-size:13px";
+                d.textContent = p.v + " — ";
+                var st = document.createElement("strong");
+                st.textContent = p.s; st.style.color = p.a ? "#1f7a4a" : "#9aa1ab";
+                d.appendChild(st);
+                d.addEventListener("mousedown", function (e) { e.preventDefault(); camp.value = p.v; cutie.hidden = true; });
+                cutie.appendChild(d);
+              });
+              cutie.hidden = false;
+            };
+            camp.addEventListener("input", deseneaza);
+            camp.addEventListener("focus", deseneaza);
+            camp.addEventListener("blur", function () { setTimeout(function () { cutie.hidden = true; }, 150); });
+          });
+        })();
+      </script>
       <p style="font-size:12px;color:var(--text-muted);margin-top:8px;max-width:860px">Se pot alege doar produse cu cod nou (regula din 26.11.2026); dacă marfa de pe stoc stă încă pe un cod vechi, unifică-l în <a href="/configurari/unificare-coduri">Unificare coduri</a> și apoi alege-l aici. Comenzile deja făcute nu se schimbă: asocierea se aplică de la următoarea comandă a zilei.</p>`;
     send(ctx.res, 200, rapoarte.pagina(ctx, "Produsele Sameday", CALE, corp));
   });
