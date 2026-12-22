@@ -117,6 +117,7 @@ function curata() {
   q(`DELETE FROM facturi WHERE id IN (${FV}, ${FA})`);
   q(`DELETE FROM conta_conturi WHERE firma_cif IN ('98801', '98899')`);
   q(`DELETE FROM banca_conturi_conta WHERE iban = '${IBAN}'`);
+  q(`DELETE FROM banca_invatate WHERE firma_id = ${F}`);
   q(`DELETE FROM extrase_banca WHERE cont = '${IBAN}'`);
   q(`DELETE FROM parteneri WHERE id IN (${CL}, ${FZ})`);
   q(`DELETE FROM utilizatori WHERE id = ${FIN.id}`);
@@ -236,6 +237,16 @@ function curata() {
   egal("contul de bancă scris de om e ținut minte pe IBAN și propus de aici înainte", BN.contBanca(una(T.cui), await BN.context()), "5121.BCR");
   r = await cer("post", `/banca/${T.card}/nota`, FIN, { body: { cont_debit: "625", cont_credit: "5121.BRD" } });
   egal("nota se poate corecta; rămâne una singură", [Number(unul(`SELECT COUNT(*) FROM note_contabile WHERE sursa_tip = 'banca' AND sursa_id = ${T.card}`)), nota(T.card).slice(1, 3)], [1, ["625", "5121.BRD"]]);
+
+  // Ce a validat omul se ține minte pentru tranzacțiile la fel (lib/banca-invatate.js, 22.12.2026).
+  {
+    const C3 = await BN.context();
+    const tc = una(T.card);
+    const urm = BN.propune(Object.assign({}, tc, { id: 0, suma: -41.2, data: "2031-05-02", descriere: String(tc.descriere).replace(/\d+/g, "7") }), C3, null);
+    egal("următoarea plată la fel primește conturile validate de om, cu banca ei, și e sigură", [urm.debit, urm.credit, urm.sigur, urm.invatat], ["625", "5121.BRD", true, true]);
+    const alta = BN.propune(Object.assign({}, tc, { id: 0, suma: 41.2, data: "2031-05-02" }), C3, null);
+    bine("o încasare de la același nume nu ia conturile plății", !alta.invatat, [alta.debit, alta.credit]);
+  }
 
   console.log("\n── Notele ajung în Note contabile și la trimiterea în Conta ─");
   const NC = require("./lib/note-contabile");

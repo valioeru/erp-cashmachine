@@ -174,6 +174,8 @@ const definite = async () => (await CM.definite()).filter((d) => /^Cmtest/.test(
   bine("în lista de componente apare doar categoria cu materii, nu cea goală și nu categoriile din nomenclator", r.corp.includes(`value="cat:${CAT}" data-optiune-categorie>CATEGORIE · ${CAT} — alegi materia la producție (3 materii)`) && !r.corp.includes(`value="cat:${CAT2}"`) && !r.corp.includes('value="cat:diverse"'), r.cod);
   r = await cer("post", `/produse/${FIN}/reteta`, ADMIN, { body: { componenta_id: "cat:" + CAT, cantitate: "0,02" } });
   egal("categoria pusă în rețetă", [/categorie_ok=/.test(unde(r)), q(`SELECT componenta_id, categorie FROM retete_componente WHERE produs_id = ${FIN}`).map((x) => [Number(x.componenta_id), x.categorie])], [true, [[M1, CAT]]]);
+  { const rf = await cer("get", `/produse/${FIN}`, ADMIN, { query: {} });
+    bine("pagina produsului arată formula costului din rețetă și prețul fiecărei componente", rf.corp.includes("data-formula-pret") && rf.corp.includes("Preț componentă") && /cantitate × prețul fiecărei componente/.test(rf.corp), rf.cod); }
   r = await cer("post", `/produse/${FIN}/reteta`, ADMIN, { body: { componenta_id: "cat:diverse", cantitate: "1" } });
   bine("o categorie din nomenclator nu se poate pune în rețetă", /categorie_eroare=/.test(unde(r)), unde(r));
 
