@@ -31,6 +31,7 @@ const EB = require("../lib/extras-brd");
 const EI = require("../lib/extrase-istoric");
 const EBC = require("../lib/extras-bcr");
 const EBT = require("../lib/extras-bt");
+const ERZ = require("../lib/extras-raiffeisen");
 const BN = require("../lib/banca-note");
 const { subnavFinanciar } = require("../lib/render");
 
@@ -435,7 +436,7 @@ function register(router) {
       ${d.faraCont.length ? `<p style="margin-top:18px;font-size:13px;color:var(--text-muted)" data-extras-fara-cont>${d.faraCont.length} tranzacții din ${esc(numeLuna(luna))} au venit din fișiere fără cont (CSV simplu) și nu se pot pune pe o bancă; le găsești în <a href="/banca">Bancă</a>.</p>` : ""}
       <div class="detail-box" style="margin-top:22px" data-extras-urca>
         <h2 style="margin-top:0">Urcă un extras</h2>
-        <p style="font-size:13px;color:var(--text-muted)">PDF-ul „Extras de cont” de la BRD, CSV-ul din George Business de la BCR sau arhiva ZIP cu CSV-uri din BT24 (Banca Transilvania) — arhiva se urcă întreagă, cum o dă banca. Firma, banca, contul și perioada se citesc din fișier. Poți urca extrase suprapuse: tranzacțiile deja urcate sunt sărite.</p>
+        <p style="font-size:13px;color:var(--text-muted)">PDF-ul „Extras de cont” de la BRD, CSV-ul din George Business de la BCR arhiva ZIP cu CSV-uri din BT24 (Banca Transilvania), urcată întreagă, cum o dă banca, sau Excel-ul din Raiffeisen Online. Firma, banca, contul și perioada se citesc din fișier. Poți urca extrase suprapuse: tranzacțiile deja urcate sunt sărite.</p>
         <form method="post" action="/banca/import" enctype="multipart/form-data" class="filtre">
           <input type="hidden" name="inapoi" value="extrase">
           <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf,.zip" multiple required>
@@ -502,6 +503,11 @@ function register(router) {
       if (/\.pdf$/i.test(String(file.filename || "")) || Buffer.from(file.data).subarray(0, 5).toString("latin1") === "%PDF-") {
         extras = EB.citeste(Buffer.from(file.data));
         rows = EB.caRanduri(extras);
+      } else if (ERZ.eRaiffeisen(file.data, file.filename)) {
+        // Extrasul Raiffeisen din Raiffeisen Online (Excel, lib/extras-raiffeisen.js).
+        extras = ERZ.citeste(Buffer.from(file.data));
+        if (extras.gol) return pagina("Extras fără mișcări", `<p data-extras-gol>Extrasul Raiffeisen nu are nicio tranzacție în perioada lui, deci nu e nimic de urcat.</p><a class="btn" href="/financiar/extrase">Înapoi</a>`, "fără mișcări");
+        rows = ERZ.caRanduri(extras);
       } else if (EBT.eBt(file.data)) {
         // Extrasul BT din BT24 (lib/extras-bt.js). Titularul nu e în fișier: numele arhivei, apoi contul urcat
         // altă dată, apoi firma aleasă la urcare.
@@ -660,7 +666,7 @@ function register(router) {
           fisier: file.filename,
           user: ctx.user,
         });
-        const d = await EI.inDrive(idExtras, { nume: file.filename, mime: extras && extras.banca === "BRD" ? "application/pdf" : extras ? "text/csv" : file.type || "application/octet-stream", continut: Buffer.from(file.data) });
+        const d = await EI.inDrive(idExtras, { nume: file.filename, mime: extras && extras.banca === "BRD" ? "application/pdf" : extras && extras.banca === "Raiffeisen" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : extras ? "text/csv" : file.type || "application/octet-stream", continut: Buffer.from(file.data) });
         driveNota = d.inDrive ? "&drive=1" : "&drive=0";
       } catch (e) {
         driveNota = "&drive=0";
