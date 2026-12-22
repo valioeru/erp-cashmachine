@@ -879,6 +879,16 @@ function register(router) {
       if (!r.lipsa.length && !r.gresite.length) probleme.push(esc("Din caracteristicile alese nu iese niciun cod."));
     }
     for (const g of fisa.gresite) probleme.push(esc(g));
+    // Produsul nou își spune rețeta (Vali, 22.12.2026: „când creez produs nou
+    // să trebuiască creată și rețeta lui, astfel ca prețul să se calculeze
+    // automat"). Trei răspunsuri: o iau de la alt produs, o scriu acum, ori
+    // produsul e marfă cumpărată și n-are rețetă. Fără răspuns nu se salvează.
+    // Produsul vechi care își primește doar codul nou nu e întrebat.
+    const modReteta = b.reteta_mod === undefined ? null : String(b.reteta_mod || "").trim();
+    if (modReteta !== null && !vechi) {
+      if (!["copiaza", "noua", "fara"].includes(modReteta)) probleme.push(esc("Spune cum are produsul rețeta: o iei de la alt produs, o scrii acum, sau e marfă cumpărată, fără rețetă. Din rețetă se calculează singur costul."));
+      else if (modReteta === "copiaza" && !/^#\s*\d+\b/.test(String(b.reteta_de_la || "").trim())) probleme.push(esc("Ai ales rețeta de la alt produs: scrie numele lui și alege-l din listă."));
+    }
     if (probleme.length) return refuza(probleme.join("<br>"));
 
     let scris;
@@ -901,7 +911,10 @@ function register(router) {
     }
     // Rețeta aleasă la produsul nou (Vali, 27.11.2026; lib/retete.js): se
     // copiază de la produsul ales. O greșeală aici nu pierde produsul făcut.
-    const reteta = String(b.reteta_de_la || "").trim();
+    const reteta = modReteta === "noua" || modReteta === "fara" ? "" : String(b.reteta_de_la || "").trim();
+    if (modReteta === "noua" && !vechi) {
+      return redirect(ctx.res, `/productie/retete/${scris.id}?ok=${encodeURIComponent("Produsul e făcut. Scrie-i acum rețeta: adaugă componentele de mai jos, iar costul lui se calculează singur din ele.")}`);
+    }
     if (reteta) {
       try {
         const din = Number((reteta.match(/^#\s*(\d+)\b/) || [])[1] || 0);
@@ -1169,9 +1182,16 @@ async function formularProdusNou({ familieId, valori, mesaj, denAuto, vechi } = 
       ${rand(["pret_achizitie", "pret_productie", "adaos_lista"])}
       ${rand(["pret_minim", "pret_vanzare", "cota_tva", "stoc_minim"])}
       ${rand(["pret_nota"])}
-      <label class="field" data-reteta-la-produs-nou><span>Rețeta: ia-o de la produsul (opțional)</span>
-        <input name="reteta_de_la" list="pn-retete" autocomplete="off" value="${esc(scris("reteta_de_la"))}" placeholder="scrie numele sau codul unui produs care are rețetă și alege-l din listă">
-        <small style="display:block;color:var(--text-muted);font-size:12px;margin-top:3px">Pentru un produs care se fabrică la fel ca altul: i se copiază componentele, iar după salvare le schimbi pe cele care diferă, din Producție → Rețete. Lasă gol dacă n-are rețetă sau o scrii de la zero.</small>
+      ${vechi ? "" : `<fieldset data-reteta-obligatorie style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:8px 12px;margin:10px 0 4px">
+        <legend style="font-weight:600;font-size:14px;padding:0 6px">Rețeta produsului — obligatoriu</legend>
+        <div style="color:var(--text-muted);font-size:12px;margin-bottom:6px">Din rețetă se calculează singur costul produsului, deci și prețul lui. Alege una din trei.</div>
+        <label style="display:block;font-weight:400;margin:3px 0"><input type="radio" name="reteta_mod" value="copiaza" required style="width:auto" ${scris("reteta_mod") === "copiaza" ? "checked" : ""}> O iau de la un produs care se fabrică la fel (schimb apoi ce diferă)</label>
+        <label style="display:block;font-weight:400;margin:3px 0"><input type="radio" name="reteta_mod" value="noua" required style="width:auto" ${scris("reteta_mod") === "noua" ? "checked" : ""}> O scriu acum, de la zero — după salvare se deschide pagina rețetei</label>
+        <label style="display:block;font-weight:400;margin:3px 0"><input type="radio" name="reteta_mod" value="fara" required style="width:auto" ${scris("reteta_mod") === "fara" ? "checked" : ""}> Nu are rețetă: e marfă pe care o cumpărăm gata făcută (scrie-i prețul de achiziție mai sus)</label>
+      </fieldset>`}
+      <label class="field" data-reteta-la-produs-nou><span>Rețeta: ia-o de la produsul</span>
+        <input name="reteta_de_la" list="pn-retete" autocomplete="off" value="${esc(scris("reteta_de_la"))}" placeholder="scrie numele sau codul unui produs care are rețetă și alege-l din listă" oninput="if(this.value.trim()){var r=this.form.querySelector('input[name=reteta_mod][value=copiaza]');if(r)r.checked=true}">
+        <small style="display:block;color:var(--text-muted);font-size:12px;margin-top:3px">Pentru un produs care se fabrică la fel ca altul: i se copiază componentele, iar după salvare le schimbi pe cele care diferă, din Producție → Rețete.</small>
       </label>
       <datalist id="pn-retete">${reteteExistente.map((x) => `<option value="#${Number(x.id)} · ${esc(x.denumire || "")}${x.cod ? " [" + esc(x.cod) + "]" : ""}" label="${Number(x.componente)} componente">`).join("")}</datalist>
       <div class="form-actions">

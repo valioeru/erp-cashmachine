@@ -2417,7 +2417,7 @@ function register(router) {
           ].concat(
             peProduse
               ? [
-                  `<span data-status-linie="${l.id}">${poateStatusLinii ? `<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0"><input type="checkbox" name="linie" value="${l.id}" form="status-linii" style="width:auto" aria-label="alege produsul"> ` : ""}${stari.eticheta(SL.efectiv(l, comanda))}${poateStatusLinii ? "</label>" : ""}${
+                  `<span data-status-linie="${l.id}">${poateStatusLinii ? `<label style="display:flex;align-items:center;gap:6px;font-weight:400;margin:0"><input type="checkbox" name="linie" value="${l.id}" form="status-linii" style="width:auto" aria-label="alege produsul"> ` : ""}${stari.eticheta(SL.efectiv(l, comanda))}${poateStatusLinii ? "</label>" : ""}${notaNefacturat(l, comanda)}${
                     SL.areStatusPropriu(l, comanda) && l.status_linie_de
                       ? `<div class="mic" style="color:var(--text-muted);font-size:11px">pus de ${esc(l.status_linie_de)}${l.status_linie_la ? ", " + esc(String(l.status_linie_la).slice(0, 16)) : ""}</div>`
                       : ""
@@ -2537,7 +2537,7 @@ function register(router) {
              <div class="toolbar" style="flex-wrap:wrap;gap:8px">
                ${
                  stoc.acoperiteTot
-                   ? `<a class="btn" href="/comenzi/${comanda.id}/facturare" data-spre-facturare>Facturează tot</a>`
+                   ? `<a class="btn" href="/comenzi/${comanda.id}/facturare" data-spre-facturare>${stari.eFacturataPartial(comanda) ? "Facturează restul comenzii" : "Facturează tot"}</a>`
                    : acceptaPartial
                      ? `<a class="btn" href="/comenzi/${comanda.id}/facturare" data-spre-facturare>Facturează parțial ce e în stoc</a>`
                      : `<span style="color:var(--text-muted);font-size:13px;max-width:460px">
@@ -4085,6 +4085,19 @@ async function inlocuiesteLiniile(id, linii, user, motiv) {
   }
   await scrieIstoric(id, user, schimbari.concat([{ ce: "Pusă la zi automat", vechi: "", nou: motiv || "" }]));
   return schimbari.length;
+}
+
+// Comanda facturată doar pe o parte (Vali, 22.12.2026: „de ce produsele livrate
+// apar din nou pentru facturare?"): produsul rămas nefacturat purta și el
+// eticheta „facturată", a comenzii. Acum spune sub ea cât e de fapt facturat.
+function notaNefacturat(l, comanda) {
+  const stari = require("../lib/comenzi-stari"), SL = require("../lib/status-linii");
+  if (!stari.eFacturataPartial(comanda)) return "";
+  if (!["facturata", "in_livrare", "livrata", "livrata_partial"].includes(SL.efectiv(l, comanda))) return "";
+  const c = Number(l.cantitate) || 0, f = Number(l.cantitate_livrata) || 0;
+  if (c - f <= 0.0001) return "";
+  const n = (v) => Number(v).toLocaleString("ro-RO", { maximumFractionDigits: 3 });
+  return `<div class="mic" data-linie-nefacturata style="color:var(--danger,#b91c1c);font-size:11px;font-weight:600">${f > 0.0001 ? `facturat doar ${n(f)} din ${n(c)}` : "încă nefacturat"}</div>`;
 }
 
 module.exports = { register, STATUS_LABEL, creeazaComandaAutomata, stergeComandaAutomata, inlocuiesteLiniile, anuntaComandaNoua };
