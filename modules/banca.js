@@ -118,13 +118,41 @@ function register(router) {
     const filtru = String(ctx.query.status || "de_lucrat");
     // Extrasul se lucreaza de obicei pe luna curenta, dar tot istoricul e la un
     // click — presetarile sunt aceleasi ca peste tot in aplicatie.
-    const per = perioadaDin(ctx.query, "tot");
+    // Filtrele de perioadă pe zi, lună și an și filtrul de cont (Vali, 22.12.2026). Butoanele de perioadă
+    // bat; apoi ziua / luna / anul alese; apoi perioada ținută de la pagina dinainte.
+    const qf = Object.assign({}, ctx.query || {});
+    const ziF = /^\d{4}-\d{2}-\d{2}$/.test(String(qf.zi || "")) ? String(qf.zi) : "";
+    const lunaF = /^\d{4}-\d{2}$/.test(String(qf.luna || "")) ? String(qf.luna) : "";
+    const anF = /^\d{4}$/.test(String(qf.an || "")) ? String(qf.an) : "";
+    let felPer = "";
+    if (!qf.perioada) {
+      if (ziF) { felPer = "zi"; Object.assign(qf, { perioada: "custom", de_la: ziF, pana_la: ziF }); }
+      else if (lunaF) { felPer = "luna"; const [a, l] = lunaF.split("-").map(Number); Object.assign(qf, { perioada: "custom", de_la: `${lunaF}-01`, pana_la: `${lunaF}-${String(new Date(Date.UTC(a, l, 0)).getUTCDate()).padStart(2, "0")}` }); }
+      else if (anF) { felPer = "an"; Object.assign(qf, { perioada: "custom", de_la: `${anF}-01-01`, pana_la: `${anF}-12-31` }); }
+      else if (qf.tine) qf.perioada = String(qf.tine);
+    }
+    const per = perioadaDin(qf, "tot");
+    if (felPer === "zi") per.eticheta = ziF.split("-").reverse().join(".");
+    if (felPer === "luna") per.eticheta = "luna " + lunaF.split("-").reverse().join(".");
+    if (felPer === "an") per.eticheta = "anul " + anF;
+    const conturiFiltru = await db.prepare(
+      `SELECT c.cont, MAX(e.banca) AS banca, MAX(e.valuta) AS valuta, MAX(f.nume) AS firma, c.n
+         FROM (SELECT COALESCE(cont, '') AS cont, COUNT(*) AS n FROM tranzactii_banca GROUP BY COALESCE(cont, '')) c
+         LEFT JOIN extrase_banca e ON e.cont = c.cont
+         LEFT JOIN firme f ON f.id = e.firma_id
+        GROUP BY c.cont, c.n ORDER BY MAX(f.nume), MAX(e.banca), c.cont`
+    ).all().catch(() => []);
+    const contF = String(qf.cont || "");
+    const contAles = contF === "-" ? "" : conturiFiltru.some((c) => c.cont && c.cont === contF) ? contF : null;
     const conditii = [];
+    const condCont = contAles === null ? "" : " AND COALESCE(t.cont, '') = ?";
+    const argeCont = contAles === null ? [] : [contAles];
     if (filtru === "de_lucrat") conditii.push("t.status IN ('nepotrivita', 'potrivita')");
     else if (filtru !== "toate")
       conditii.push(`t.status = '${["nepotrivita", "potrivita", "confirmata", "ignorata", "nota"].includes(filtru) ? filtru : "nepotrivita"}'`);
     conditii.push("t.data >= ?", "t.data <= ?");
-    const argePer = [per.de, per.la + " 23:59:59"];
+    if (contAles !== null) conditii.push("COALESCE(t.cont, '') = ?");
+    const argePer = [per.de, per.la + " 23:59:59", ...argeCont];
     const where = "WHERE " + conditii.join(" AND ");
 
     const tranzactii = await db
@@ -148,7 +176,7 @@ function register(router) {
                 COALESCE(SUM(CASE WHEN t.suma < 0 THEN -t.suma ELSE 0 END), 0) AS iesiri,
                 COALESCE(SUM(t.suma), 0) AS net
          FROM tranzactii_banca t
-         WHERE t.status <> 'ignorata' AND t.data >= ? AND t.data <= ?
+         WHERE t.status <> 'ignorata' AND t.data >= ? AND t.data <= ?${condCont}
          GROUP BY SUBSTRING(t.data, 1, 10)
          ORDER BY data DESC`
       )
@@ -238,6 +266,7 @@ function register(router) {
           .join("")
       : `<p style="font-size:13px;color:var(--text-muted)" data-extrase-gol>Niciun extras urcat încă. După primul, aici apar perioadele urcate pe fiecare cont și ce mai lipsește.</p>`;
 
+    const eticheteCont = new Map(conturiFiltru.filter((c) => c.cont).map((c) => [c.cont, `${c.banca || ""} ${c.valuta || ""} …${String(c.cont).slice(-4)}`.trim()]));
     const q = ctx.query || {};
     const mesajImport =
       q.importate !== undefined
@@ -277,8 +306,21 @@ function register(router) {
           <input type="date" name="de_la" value="${esc(per.de)}">
           <span class="perioade-sageata">→</span>
           <input type="date" name="pana_la" value="${esc(per.la)}">
-          <button class="chip${per.cheie === "custom" ? " activ" : ""}" type="submit" name="perioada" value="custom">Aplică</button>
+          <button class="chip${per.cheie === "custom" && !felPer ? " activ" : ""}" type="submit" name="perioada" value="custom">Aplică</button>
         </span>
+        <input type="hidden" name="tine" value="${felPer ? "" : esc(per.cheie)}">
+        <span data-filtru-zi-luna-an style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <label style="font-size:12px;color:var(--text-muted)">zi <input type="date" name="zi" value="${felPer === "zi" ? esc(ziF) : ""}" onchange="banFiltru(this)"></label>
+          <label style="font-size:12px;color:var(--text-muted)">lună <input type="month" name="luna" value="${felPer === "luna" ? esc(lunaF) : ""}" onchange="banFiltru(this)"></label>
+          <label style="font-size:12px;color:var(--text-muted)">an <select name="an" onchange="banFiltru(this)"><option value="">—</option>${[0, 1, 2, 3].map((k) => String(new Date().getFullYear() - k)).map((a) => `<option value="${a}"${felPer === "an" && anF === a ? " selected" : ""}>${a}</option>`).join("")}</select></label>
+        </span>
+        <select name="cont" onchange="this.form.submit()" data-filtru-cont aria-label="Contul">
+          <option value="">toate conturile</option>
+          ${conturiFiltru.map((c) => c.cont
+            ? `<option value="${esc(c.cont)}"${contAles === c.cont ? " selected" : ""}>${esc([c.firma, c.banca, c.valuta].filter(Boolean).join(" · ") || "cont")} …${esc(String(c.cont).slice(-6))} (${Number(c.n)})</option>`
+            : `<option value="-"${contAles === "" ? " selected" : ""}>fără cont în fișier (${Number(c.n)})</option>`).join("")}
+        </select>
+        <script>function banFiltru(el){var f=el.form;["zi","luna","an"].forEach(function(n){var e=f.elements[n];if(e&&e!==el)e.value="";});f.elements["tine"].value="";f.submit();}</script>
         <select name="status" onchange="this.form.submit()">
           <option value="de_lucrat"${filtru === "de_lucrat" ? " selected" : ""}>De lucrat (propuse + nepotrivite)</option>
           <option value="toate"${filtru === "toate" ? " selected" : ""}>Toate</option>
@@ -314,9 +356,10 @@ function register(router) {
         <div class="card"><div class="label">Tranzacții</div><div class="value">${Number(tPer.tranzactii || 0).toLocaleString("ro-RO")}</div></div>
       </div>
       ${table(
-        ["Data", "Suma", "Descriere", "Factura potrivită", "Motiv", "Notă contabilă", "Status", "Acțiuni"],
+        ["Data", "Cont", "Suma", "Descriere", "Factura potrivită", "Motiv", "Notă contabilă", "Status", "Acțiuni"],
         tranzactii.map((t) => [
           esc(t.data),
+          `<span style="font-size:12px;white-space:nowrap" data-cont-tranzactie>${esc(eticheteCont.get(t.cont || "") || "—")}</span>`,
           `<span style="color:${t.suma >= 0 ? "var(--success)" : "var(--danger)"}">${money(t.suma)}</span>`,
           `<span style="font-size:12px">${esc(String(t.descriere || "").slice(0, 90))}</span>`,
           t.factura_id ? `<a href="/facturi/${t.factura_id}">${esc(t.document_extern || `${t.serie}-${t.numar}`)}</a><br><span style="font-size:12px">${esc(t.factura_partener || "")}</span>` : "—",
