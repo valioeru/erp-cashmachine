@@ -2552,9 +2552,9 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
             ? `<a href="/produse/${legat.id}" target="_blank">${esc(legat.denumire)}</a>${legat.cod ? ` <span class="badge gri">${esc(legat.cod)}</span>` : ""}
                <div style="margin-top:3px"><span class="badge ${stocLegat > 0 ? "verde" : "rosu"}" data-stoc-legat="${stocLegat}">${stocLegat > 0 ? "pe stoc: " + cant(stocLegat) + " " + esc(legat.unitate_masura || "") : "nu e pe stoc"}</span>${eCodNou(legat) ? "" : ' <span class="badge rosu">cod vechi</span>'}</div>`
             : `<span class="badge rosu">produsul #${Number(c.produs_id)} nu mai e activ</span>`,
-        `<select name="l_${c.id}" style="width:100%;min-width:560px" data-alege-produs><option value="">— nelegat —</option>${legatNesugerat}${sug.map((x) => `<option value="${x.p.id}"${Number(c.produs_id) === Number(x.p.id) ? " selected" : ""}>${esc(nume(x.p))} — ${esc(cuStoc(x.p))}</option>`).join("")}</select>
+        `<select name="l_${c.id}" style="width:100%" data-alege-produs><option value="">— nelegat —</option>${legatNesugerat}${sug.map((x) => `<option value="${x.p.id}"${Number(c.produs_id) === Number(x.p.id) ? " selected" : ""}>${esc(nume(x.p))} — ${esc(cuStoc(x.p))}</option>`).join("")}</select>
          <div class="mic" data-ales-intreg style="margin-top:3px;white-space:normal;color:var(--text-muted)"></div>
-         <input name="alt_${c.id}" autocomplete="off" data-cauta-produs placeholder="alt produs: scrie numele sau codul și alege-l din listă" style="display:block;width:100%;min-width:560px;margin-top:4px;font-size:13px">
+         <input name="alt_${c.id}" autocomplete="off" data-cauta-produs placeholder="alt produs: scrie numele sau codul și alege-l din listă" style="display:block;width:100%;margin-top:4px;font-size:13px">
          <div data-rezultate-produs hidden style="border:1px solid var(--border,#d0d5dd);border-radius:6px;margin-top:2px;max-height:320px;overflow:auto;background:#fff"></div>`,
       ];
     });
@@ -2568,6 +2568,14 @@ ${filtruPerioada(per, luniSelect, { pastreaza: perC0 ? perC0.qs : "" })}
       ${q.legare_ok ? `<div class="flash" role="status" data-legare-ok>${esc(String(q.legare_ok))}</div>` : ""}
       ${q.legare_eroare ? `<div class="flash flash-rosu" role="alert" data-legare-eroare>${esc(String(q.legare_eroare))}</div>` : ""}
       ${faraStoc || nelegate ? `<div class="flash" style="background:#fbf0da;border-color:#e6d0a0;color:var(--warn)" data-de-vazut>${faraStoc ? `${faraStoc} ${faraStoc === 1 ? "produs e legat" : "produse sunt legate"} de ceva ce nu e acum pe stoc. ` : ""}${nelegate ? `${nelegate} ${nelegate === 1 ? "produs e nelegat" : "produse sunt nelegate"}.` : ""}</div>` : ""}
+      <style>
+        [data-form-produse-sameday] { max-width: none; }
+        [data-form-produse-sameday] table { width: 100%; }
+        [data-form-produse-sameday] td { white-space: normal; vertical-align: top; }
+        [data-form-produse-sameday] td:nth-child(1) { min-width: 220px; width: 18%; }
+        [data-form-produse-sameday] td:nth-child(2) { min-width: 300px; width: 30%; }
+        [data-form-produse-sameday] td:nth-child(3) { min-width: 520px; }
+      </style>
       <form method="post" action="${CALE}/legare" class="form" data-form-produse-sameday>
         <input type="hidden" name="inapoi" value="config"><input type="hidden" name="umple" value="1">
         <script type="application/json" id="produse-de-ales">${JSON.stringify(peStoc.concat(date.noi.filter((p) => !(nr(stoc.get(Number(p.id))) > 0))).map((p) => ({ v: `#${Number(p.id)} · ${nume(p)}`, s: cuStoc(p), a: nr(stoc.get(Number(p.id))) > 0 ? 1 : 0 }))).replace(/</g, "\\u003c")}</script>
