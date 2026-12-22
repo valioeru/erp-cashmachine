@@ -315,6 +315,31 @@ const scurt = (p) => p.deTrimis.map((g) => [g.actiune, g.data, g.cont_debit, g.c
   const gol = await CT.porneste({ firma: F, luna: LUNA, doarValidate: true, user: { nume: "Test" } });
   bine("fără nimic validat nu pornește niciun lot", !gol.ok && /validat/.test(gol.eroare), JSON.stringify(gol));
 
+  console.log("\n── Luna închisă din ERP ─────────────────────────────────────");
+  {
+    const NID = Number(unul(`SELECT MIN(id) FROM note_contabile WHERE firma_id = ${F} AND data LIKE '${LUNA}%'`));
+    q(`UPDATE note_contabile SET stare = 'validata' WHERE firma_id = ${F} AND data LIKE '${LUNA}%'`);
+    let x = await cer("post", "/financiar/note-contabile/conta/inchide-luna", AGENT, { body: { firma: String(F), luna: LUNA } });
+    bine("un agent nu închide luna", Number(unul(`SELECT COALESCE(MAX(blocata), 0) FROM conta_luni WHERE firma_id = ${F} AND luna = '${LUNA}'`)) === 0);
+    x = await cer("post", "/financiar/note-contabile/conta/inchide-luna", FIN, { body: { firma: String(F), luna: LUNA } });
+    const st = await CT.lunaInConta(F, LUNA);
+    bine("financiarul închide luna: e ținută ca închisă, cu cine și când", Number(st.blocata) === 1 && Number(st.deschisa) === 0 && st.blocata_de === FIN.nume && /ok=/.test(unde(x)), [st, unde(x).slice(0, 80)]);
+    const pp = await CT.porneste({ firma: F, luna: LUNA, doarValidate: true, user: FIN });
+    bine("în luna închisă nu mai pornește nicio trimitere în Conta", !pp.ok && /închis/.test(pp.eroare), pp);
+    await CT.scrieLuna(F, LUNA, true, FIN);
+    bine("ce se vede în SmartBill Conta („deschisă”) nu redeschide luna închisă din ERP", Number((await CT.lunaInConta(F, LUNA)).deschisa) === 0);
+    x = await cer("post", `/financiar/note-contabile/${NID}/propunere`, FIN, { body: {} });
+    bine("nota din luna închisă nu se mai întoarce la propunere și nu se mai modifică", /eroare=/.test(unde(x)) && unul(`SELECT stare FROM note_contabile WHERE id = ${NID}`) === "validata", unde(x).slice(0, 90));
+    x = await cer("post", `/financiar/note-contabile/${NID}`, FIN, { body: { data: `${LUNA}-05`, firma_id: String(F), cont_debit: "628", cont_credit: "401", suma: "1" } });
+    bine("…nici prin formularul ei", /eroare=/.test(unde(x)), unde(x).slice(0, 60));
+    bine("nota din altă lună nu e oprită", (await CT.blocajNota(0, F, "2031-04-02")) === "" && /închisă/.test(await CT.blocajNota(0, F, `${LUNA}-02`)));
+    x = await cer("post", "/financiar/note-contabile/conta/inchide-luna", FIN, { body: { firma: String(F), luna: LUNA, redeschide: "1" } });
+    bine("financiarul nu o poate redeschide: doar proprietarul", /eroare=/.test(unde(x)) && Number((await CT.lunaInConta(F, LUNA)).blocata) === 1 && !CT.eProprietar(FIN) && !CT.eProprietar({ nume: "Admin", rol: "admin", email: "altcineva@example.com" }), unde(x).slice(0, 80));
+    const pg = await cer("get", "/financiar/note-contabile", FIN, { query: { firma: String(F), de: `${LUNA}-01`, la: `${LUNA}-31`, conta: "1", conta_luna: LUNA } });
+    bine("pagina spune că luna e închisă din ERP și nu arată butonul de redeschidere altcuiva", pg.corp.includes("data-luna-blocata") && !/name="redeschide"/.test(pg.corp), pg.cod);
+    q(`UPDATE conta_luni SET blocata = 0 WHERE firma_id = ${F}`);
+  }
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);
