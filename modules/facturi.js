@@ -998,6 +998,15 @@ function register(router) {
              <label class="field" style="margin:0"><span>De ce (rămâne în istoric)</span><input name="motiv" required maxlength="300" placeholder="ex. în SmartBill factura e pe alt client"></label>
              <button class="btn small secondary" type="submit" data-schimba-client-buton style="justify-self:start">Schimbă clientul</button>
            </form></details>` +
+        `<details style="margin-top:8px" data-pret-smartbill${ctx.query.pret ? " open" : ""}><summary style="cursor:pointer;font-size:13px">În SmartBill prețul sau scadența sunt altele — aliniază (doar administratorul)</summary>
+           <form method="post" action="/facturi/${factura.id}/pret-smartbill" style="display:grid;gap:8px;max-width:760px;margin-top:8px"
+                 onsubmit="return confirm('Schimb prețul / scadența facturii emise? Cantitățile, stocul și plățile rămân cum sunt.')">
+             <label class="field" style="margin:0"><span>Rândul</span><select name="linie_id"><option value="">— nu schimb prețul —</option>${linii.map((l) => `<option value="${l.id}">${esc(String(l.denumire || "").slice(0, 110))} · ${esc(String(Number(l.cantitate)))} × ${esc(String(Number(l.pret_unitar)).replace(".", ","))}</option>`).join("")}</select></label>
+             <label class="field" style="margin:0"><span>Prețul unitar din SmartBill (fără TVA)</span><input name="pret" inputmode="decimal" maxlength="20" placeholder="ex. 0,169"></label>
+             <label class="field" style="margin:0"><span>Scadența din SmartBill (lasă gol dacă e aceeași)</span><input type="date" name="data_scadenta"></label>
+             <label class="field" style="margin:0"><span>De ce (rămâne în istoric)</span><input name="motiv" required maxlength="300" placeholder="ex. în SmartBill factura a fost modificată după trimitere"></label>
+             <button class="btn small secondary" type="submit" data-pret-smartbill-buton style="justify-self:start">Aliniază cu SmartBill</button>
+           </form></details>` +
         (istM.length ? `<div data-corectii-factura style="margin-top:8px;font-size:13px"><strong>Corecții pe factură:</strong>${istM.map((h) => `<div>${esc(String(h.la || "").slice(0, 16))} · ${esc(h.de || "")} — ${esc(h.ce)}. Motiv: ${esc(h.motiv || "")}</div>`).join("")}</div>` : "");
     }
     const { subtotal, tva, total } = calcTotals(linii);
@@ -1607,6 +1616,14 @@ function register(router) {
     send(ctx.res, 200, JSON.stringify(rez), { "Content-Type": "application/json; charset=utf-8" });
   });
 
+  router.post("/facturi/:id/pret-smartbill", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const b = ctx.body || {};
+    const r = await require("../lib/factura-muta-rand").corecteazaPret({ facturaId: id, linieId: b.linie_id, pret: b.pret, scadenta: b.data_scadenta, motiv: b.motiv, user: ctx.user });
+    if (r.ok) await recomputeStatus(id).catch(() => {});
+    redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(r.ok ? `Schimbat pe ${r.document}: ${r.ce}. Notele contabile deja validate nu se recalculează singure — verifică-le.` : r.eroare)}${r.ok ? "" : "&pret=1"}`);
+  });
   router.post("/facturi/:id/client", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     const id = parseInt(ctx.params.id, 10) || 0;
