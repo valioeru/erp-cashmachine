@@ -254,6 +254,12 @@ console.error = () => {};
   console.log("\n3. Biblioteca nu inventează coduri");
   const cf = (linii) => JSON.parse(JSON.stringify(SB.construiesteFactura({ partener_nume: "X", moneda: "RON" }, linii, {}))).products;
   egal("codul dat pleacă fără spațiile din jur", cf([{ denumire: "a", cod_smartbill: "  A1 " }])[0].code, "A1");
+  // Zecimalele prețului (22.12.2026): SmartBill socotea cu 2 zecimale și schimba suma facturii.
+  const fact = (linii) => JSON.parse(JSON.stringify(SB.construiesteFactura({ partener_nume: "X", moneda: "RON" }, linii, {})));
+  egal("prețuri cu două zecimale: precizia rămâne 2", fact([{ denumire: "a", cantitate: 1, pret_unitar: 3.5 }, { denumire: "b", cantitate: 2, pret_unitar: 17.56 }]).precision, 2);
+  egal("un preț cu patru zecimale duce precizia la 4, iar prețul pleacă întreg", [fact([{ denumire: "a", cantitate: 210000, pret_unitar: 0.0174 }, { denumire: "b", cantitate: 1, pret_unitar: 13.51 }]).precision, fact([{ denumire: "a", cantitate: 210000, pret_unitar: 0.0174 }]).products[0].price], [4, 0.0174]);
+  egal("trei zecimale: precizia 3", fact([{ denumire: "a", cantitate: 240000, pret_unitar: 0.169 }]).precision, 3);
+  egal("mai mult de patru zecimale se rotunjesc la patru (și fără cozi de virgulă mobilă)", [fact([{ denumire: "a", cantitate: 1, pret_unitar: 9.956751 }]).products[0].price, fact([{ denumire: "a", cantitate: 1, pret_unitar: 0.1 + 0.2 }]).precision], [9.9568, 2]);
   egal("cod gol, din spații sau lipsă: fără cheia „code”",
     cf([{ denumire: "a", cod_smartbill: "" }, { denumire: "b", cod_smartbill: "   " }, { denumire: "c", cod_smartbill: null }, { denumire: "d" }]).map((x) => "code" in x),
     [false, false, false, false]);

@@ -152,6 +152,20 @@ const net = (id) => Number(unul(`SELECT COALESCE(SUM(cantitate * pret_unitar), 0
   r = await MR.corecteazaPret({ facturaId: S, linieId: L0, pret: "0.169", scadenta: "2027-02-12", motiv: "iar", user: ADMIN });
   bine("a doua oară nu mai e nimic de schimbat", !r.ok, r);
   bine("schimbarea e în istoric", (await MR.istoric(S)).some((h) => /preț unitar/.test(h.ce) && /scadența/.test(h.ce)));
+  // Prețul merge și pe linia comenzii din care vine rândul, dacă avea prețul vechi.
+  {
+    const lf = unul(`SELECT produs_id || '|' || pret_unitar FROM facturi_linii WHERE id = ${L0}`).split("|");
+    const KX = Number(unul(`INSERT INTO comenzi (partener_id, status) VALUES (${C}, 'facturata') RETURNING id`));
+    const CLX = Number(unul(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) VALUES (${KX}, ${lf[0]}, 5, ${lf[1]}) RETURNING id`));
+    q(`UPDATE facturi_linii SET comanda_linie_id = ${CLX} WHERE id = ${L0}`);
+    r = await MR.corecteazaPret({ facturaId: S, linieId: L0, pret: "0,2", motiv: "cu comanda", user: ADMIN });
+    bine("linia comenzii ia același preț și comanda are schimbarea în istoricul ei", r.ok && /linia comenzii/.test(r.ce) && Number(unul(`SELECT pret_unitar FROM comenzi_linii WHERE id = ${CLX}`)) === 0.2 && Number(unul(`SELECT COUNT(*) FROM comenzi_istoric WHERE comanda_id = ${KX}`)) === 1, r);
+    q(`UPDATE comenzi_linii SET pret_unitar = 9 WHERE id = ${CLX}`);
+    r = await MR.corecteazaPret({ facturaId: S, linieId: L0, pret: "0,3", motiv: "alt pret pe comanda", user: ADMIN });
+    bine("o linie de comandă cu alt preț decât factura nu e atinsă", r.ok && !/linia comenzii/.test(r.ce) && Number(unul(`SELECT pret_unitar FROM comenzi_linii WHERE id = ${CLX}`)) === 9, r);
+    q(`UPDATE facturi_linii SET comanda_linie_id = NULL WHERE id = ${L0}`);
+    q(`DELETE FROM comenzi_istoric WHERE comanda_id = ${KX}`); q(`DELETE FROM comenzi_linii WHERE comanda_id = ${KX}`); q(`DELETE FROM comenzi WHERE id = ${KX}`);
+  }
 
   console.log("\n4. Pagina");
   const cod = fs.readFileSync(path.join(RAD, "modules", "facturi.js"), "utf8");
