@@ -167,6 +167,30 @@ const net = (id) => Number(unul(`SELECT COALESCE(SUM(cantitate * pret_unitar), 0
     q(`DELETE FROM comenzi_istoric WHERE comanda_id = ${KX}`); q(`DELETE FROM comenzi_linii WHERE comanda_id = ${KX}`); q(`DELETE FROM comenzi WHERE id = ${KX}`);
   }
 
+  console.log("\n3d. Rândul împărțit între două facturi și returul parțial");
+  {
+    const A = fa("TMRF", 78, C, "emisa", "2098-12-11", "TMRS3521");
+    const LA = Number(unul(`INSERT INTO facturi_linii (factura_id, produs_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${A}, ${P10}, 'TMR Sac 10 buc', 10080, 18.67, 21) RETURNING id`));
+    const B = fa("TMRS", 3472, C, "emisa", "2098-12-02", "TMRS3472");
+    q(`INSERT INTO facturi_linii (factura_id, denumire, cantitate, pret_unitar, cota_tva) VALUES (${B}, 'Conform document TMRS3472 (punte SmartBill, fără detaliu pe produse)', 1, 60426, 21)`);
+    const KA = Number(unul(`INSERT INTO comenzi (partener_id, status) VALUES (${C}, 'livrata') RETURNING id`));
+    const CLA = Number(unul(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar, cantitate_livrata) VALUES (${KA}, ${P10}, 10080, 18.67, 10080) RETURNING id`));
+    q(`UPDATE facturi SET comanda_id = ${KA} WHERE id = ${A}`); q(`UPDATE facturi_linii SET comanda_linie_id = ${CLA} WHERE id = ${LA}`);
+    r = await MR.imparte({ facturaId: A, linieId: LA, tintaId: B, cantitate: "3240", pret: "18,67", motiv: "x", user: ADMIN });
+    bine("partea mutată trebuie să dea exact valoarea din SmartBill a celeilalte facturi", !r.ok && linii(A) === "TMR Sac 10 buc|10080|18.67|p", r);
+    r = await MR.imparte({ facturaId: A, linieId: LA, tintaId: B, cantitate: "3240", pret: "18,65", motiv: "3240 sunt pe TMRS3472", user: ADMIN });
+    bine("3.240 trec pe cealaltă factură la prețul ei, 6.840 rămân", r.ok && linii(A) === "TMR Sac 10 buc|6840|18.67|p" && linii(B) === "TMR Sac 10 buc|3240|18.65|p" && net(B) === 60426, [r, linii(A), linii(B)]);
+    bine("cealaltă factură închide aceeași comandă, iar comanda rămâne cu tot facturat", Number(unul(`SELECT COUNT(*) FROM facturi_comenzi WHERE factura_id = ${B} AND comanda_id = ${KA}`)) === 1 && Number(unul(`SELECT cantitate_livrata FROM comenzi_linii WHERE id = ${CLA}`)) === 10080 && Number(unul(`SELECT comanda_linie_id FROM facturi_linii WHERE factura_id = ${B}`)) === CLA);
+    r = await MR.returPartial({ facturaId: A, linieId: LA, cantitate: "9000", motiv: "x", user: ADMIN });
+    bine("returul nu poate mări cantitatea", !r.ok, r);
+    r = await MR.returPartial({ facturaId: A, linieId: LA, cantitate: "6800", motiv: "retur 40", user: ADMIN });
+    const rl = q(`SELECT rl.cantitate_primita, rl.stare, rl.conditie, r.sursa, r.stare AS rs, r.comanda_id FROM receptii_linii rl JOIN receptii r ON r.id = rl.receptie_id WHERE r.id = ${r.receptie}`)[0];
+    bine("factura scade la 6.800, iar cele 40 intră în stoc printr-o recepție de retur gata primită, de pus pe raft", r.ok && linii(A) === "TMR Sac 10 buc|6800|18.67|p" && Number(rl.cantitate_primita) === 40 && rl.stare === "primita" && rl.conditie === "bun" && rl.sursa === "retur_tert" && rl.rs === "finalizata" && rl.comanda_id === null, [r, rl]);
+    bine("linia comenzii scade la fel, comandat și facturat", unul(`SELECT cantitate || '|' || cantitate_livrata FROM comenzi_linii WHERE id = ${CLA}`) === "10040|10040");
+    q(`DELETE FROM receptii WHERE id = ${r.receptie}`); q(`DELETE FROM facturi_comenzi WHERE comanda_id = ${KA}`); q(`UPDATE facturi SET comanda_id = NULL WHERE id = ${A}`); q(`UPDATE facturi_linii SET comanda_linie_id = NULL WHERE factura_id IN (${A}, ${B})`);
+    q(`DELETE FROM comenzi_istoric WHERE comanda_id = ${KA}`); q(`DELETE FROM comenzi_linii WHERE comanda_id = ${KA}`); q(`DELETE FROM comenzi WHERE id = ${KA}`);
+  }
+
   console.log("\n4. Pagina");
   const cod = fs.readFileSync(path.join(RAD, "modules", "facturi.js"), "utf8");
   bine("formularul și ruta există, doar pentru administrator", cod.includes("data-muta-rand-buton") && cod.includes('router.post("/facturi/:id/muta-rand"') && /function eVanzareDeCorectat[\s\S]{0,200}user\.rol === "admin"/.test(cod));
