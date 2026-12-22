@@ -140,6 +140,19 @@ const net = (id) => Number(unul(`SELECT COALESCE(SUM(cantitate * pret_unitar), 0
   bine("după numele întreg, fără să conteze literele mari", r.ok && Number(unul(`SELECT partener_id FROM facturi WHERE id = ${S}`)) === C, r);
   bine("fiecare schimbare e în istoric", (await MR.istoric(S)).filter((h) => /clientul schimbat/.test(h.ce)).length === 2);
 
+  console.log("\n3c. Prețul și scadența aliniate după SmartBill");
+  const L0 = Number(unul(`SELECT id FROM facturi_linii WHERE factura_id = ${S} ORDER BY id LIMIT 1`));
+  const cant0 = Number(unul(`SELECT cantitate FROM facturi_linii WHERE id = ${L0}`));
+  r = await MR.corecteazaPret({ facturaId: S, linieId: L0, pret: "0,169", motiv: "x", user: { id: 2, nume: "Agent", rol: "vanzari" } });
+  bine("doar administratorul schimbă prețul", !r.ok, r);
+  r = await MR.corecteazaPret({ facturaId: S, linieId: L0, pret: "abc", motiv: "x", user: ADMIN });
+  bine("un preț care nu e număr e refuzat", !r.ok, r);
+  r = await MR.corecteazaPret({ facturaId: S, linieId: L0, pret: "0,169", scadenta: "2027-02-12", motiv: "modificată în SmartBill", user: ADMIN });
+  bine("prețul și scadența se schimbă, cantitatea rămâne", r.ok && Number(unul(`SELECT pret_unitar FROM facturi_linii WHERE id = ${L0}`)).toFixed(3) === "0.169" && Number(unul(`SELECT cantitate FROM facturi_linii WHERE id = ${L0}`)) === cant0 && String(unul(`SELECT data_scadenta FROM facturi WHERE id = ${S}`)).slice(0, 10) === "2027-02-12", r);
+  r = await MR.corecteazaPret({ facturaId: S, linieId: L0, pret: "0.169", scadenta: "2027-02-12", motiv: "iar", user: ADMIN });
+  bine("a doua oară nu mai e nimic de schimbat", !r.ok, r);
+  bine("schimbarea e în istoric", (await MR.istoric(S)).some((h) => /preț unitar/.test(h.ce) && /scadența/.test(h.ce)));
+
   console.log("\n4. Pagina");
   const cod = fs.readFileSync(path.join(RAD, "modules", "facturi.js"), "utf8");
   bine("formularul și ruta există, doar pentru administrator", cod.includes("data-muta-rand-buton") && cod.includes('router.post("/facturi/:id/muta-rand"') && /function eVanzareDeCorectat[\s\S]{0,200}user\.rol === "admin"/.test(cod));
