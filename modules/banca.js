@@ -30,6 +30,7 @@ const { parseFisier, normalizeHeader, parseNumar, parseData } = require("../lib/
 const EB = require("../lib/extras-brd");
 const EI = require("../lib/extrase-istoric");
 const EBC = require("../lib/extras-bcr");
+const EBT = require("../lib/extras-bt");
 const BN = require("../lib/banca-note");
 const { subnavFinanciar } = require("../lib/render");
 
@@ -257,7 +258,7 @@ function register(router) {
         <p style="font-size:13px;color:var(--text-muted)" data-pdf-brd><strong>BRD:</strong> urcă direct PDF-ul „Extras de cont” din BRD@ffice. Se citesc toate tranzacțiile și se verifică la ban cu soldurile și totalurile din extras; dacă nu se potrivesc, nu se importă nimic.</p>
         <p style="font-size:13px;color:var(--text-muted)" data-csv-bcr><strong>BCR:</strong> urcă CSV-ul extrasului din George Business, câte un fișier pe cont (RON, EUR, USD). Se citesc contul, perioada, partenerul și codul lui fiscal și se verifică soldul de început + încasări − plăți = soldul final.</p>
         <form method="post" action="/banca/import" enctype="multipart/form-data" class="filtre">
-          <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf" required>
+          <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf,.zip" multiple required>
           <button class="btn" type="submit">Importă și potrivește automat</button>
         </form>
       </div>
@@ -434,10 +435,10 @@ function register(router) {
       ${d.faraCont.length ? `<p style="margin-top:18px;font-size:13px;color:var(--text-muted)" data-extras-fara-cont>${d.faraCont.length} tranzacții din ${esc(numeLuna(luna))} au venit din fișiere fără cont (CSV simplu) și nu se pot pune pe o bancă; le găsești în <a href="/banca">Bancă</a>.</p>` : ""}
       <div class="detail-box" style="margin-top:22px" data-extras-urca>
         <h2 style="margin-top:0">Urcă un extras</h2>
-        <p style="font-size:13px;color:var(--text-muted)">PDF-ul „Extras de cont” de la BRD sau CSV-ul din George Business de la BCR, câte un fișier pe cont. Firma, banca, contul și perioada se citesc din fișier. Poți urca extrase suprapuse: tranzacțiile deja urcate sunt sărite.</p>
+        <p style="font-size:13px;color:var(--text-muted)">PDF-ul „Extras de cont” de la BRD, CSV-ul din George Business de la BCR sau arhiva ZIP cu CSV-uri din BT24 (Banca Transilvania) — arhiva se urcă întreagă, cum o dă banca. Firma, banca, contul și perioada se citesc din fișier. Poți urca extrase suprapuse: tranzacțiile deja urcate sunt sărite.</p>
         <form method="post" action="/banca/import" enctype="multipart/form-data" class="filtre">
           <input type="hidden" name="inapoi" value="extrase">
-          <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf" required>
+          <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf,.zip" multiple required>
           <button class="btn" type="submit">Urcă extrasul</button>
         </form>
         <p style="font-size:12px;color:var(--text-muted)">Potrivirea cu facturile și notele contabile se fac în <a href="/banca">Bancă</a>.</p>
@@ -452,8 +453,47 @@ function register(router) {
 
   router.post("/banca/import", async (ctx) => {
     const files = (ctx.body.__files && ctx.body.__files.fisier) || [];
-    const file = files[0];
-    if (!file) return redirect(ctx.res, "/banca");
+    if (!files[0]) return redirect(ctx.res, "/banca");
+    // Arhiva ZIP din BT24 (lib/extras-bt.js) și mai multe fișiere alese deodată: fiecare extras trece pe rând prin
+    // același import. Titularul extraselor BT e doar în numele arhivei.
+    const deUrcat = [];
+    try {
+      for (const f of files) {
+        if (/\.zip$/i.test(String(f.filename || "")) && EBT.eZip(f.data)) {
+          const titular = EBT.titularDinNume(f.filename);
+          for (const x of EBT.dezarhiveaza(f.data)) if (/\.(csv|pdf)$/i.test(x.nume)) deUrcat.push({ filename: x.nume, data: x.data, type: /\.pdf$/i.test(x.nume) ? "application/pdf" : "text/csv", titularArhiva: titular, arhiva: f.filename });
+        } else deUrcat.push(f);
+      }
+    } catch (e) {
+      return send(ctx.res, 200, layout({ user: ctx.user, title: "Eroare", active: "/banca", body: `<p>${esc(e.message)}</p><a class="btn" href="/banca">Înapoi</a>` }));
+    }
+    if (!deUrcat.length) return send(ctx.res, 200, layout({ user: ctx.user, title: "Arhivă fără extrase", active: "/banca", body: `<p>În arhivă nu e niciun fișier CSV sau PDF.</p><a class="btn" href="/banca">Înapoi</a>` }));
+    const unul = deUrcat.length === 1;
+    const rezultate = [];
+    for (const f of deUrcat) rezultate.push(Object.assign(await importaUnFisier(ctx, f), { fisier: f.filename }));
+    if (unul && rezultate[0].pagina) return send(ctx.res, 200, layout(Object.assign({ user: ctx.user, active: "/banca" }, rezultate[0].pagina)));
+    if (unul) return redirect(ctx.res, rezultate[0].spre);
+    // Mai multe extrase: un singur rezumat, cu ce n-a intrat spus pe nume.
+    const bune = rezultate.filter((r) => !r.pagina);
+    const rele = rezultate.filter((r) => r.pagina);
+    const sumaDe = (k) => bune.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+    const conturi = new Set(bune.map((r) => r.extras && r.extras.cont).filter(Boolean));
+    const banci = [...new Set(bune.map((r) => r.extras && r.extras.banca).filter(Boolean))].join(", ");
+    const titulari = [...new Set(bune.map((r) => r.extras && r.extras.titular).filter(Boolean))].join(", ");
+    const zile = bune.map((r) => r.extras && r.extras.la).filter(Boolean).sort();
+    const roZ = (d) => String(d || "").split("-").reverse().join(".");
+    const text = `${bune.length} extrase ${banci} ${titulari} pe ${conturi.size} ${conturi.size === 1 ? "cont" : "conturi"}${zile.length ? ", până la " + roZ(zile[zile.length - 1]) : ""}, fiecare verificat la ban cu soldurile lui.` +
+      (rele.length ? ` NEURCATE (${rele.length}): ${rele.map((r) => `${r.fisier.replace(/[A-Z]{2}\d{2}[A-Z0-9]{10,30}/g, (m) => "…" + m.slice(-4))} — ${String(r.motiv || "necitit").slice(0, 160)}`).join("; ")}` : "");
+    const drive = bune.some((r) => r.driveNota === "&drive=0") ? "&drive=0" : bune.some((r) => r.driveNota === "&drive=1") ? "&drive=1" : "";
+    const luna = String(zile[zile.length - 1] || "").slice(0, 7);
+    if (String((ctx.body || {}).inapoi || "") === "extrase") return redirect(ctx.res, `/financiar/extrase?${luna ? "luna=" + luna + "&" : ""}importate=${sumaDe("importate")}&sarite=${sumaDe("sarite")}${drive}&extras=${encodeURIComponent(text)}`);
+    redirect(ctx.res, `/banca?importate=${sumaDe("importate")}&propuse=${sumaDe("propuse")}&sarite=${sumaDe("sarite")}${drive}&extras=${encodeURIComponent(text)}`);
+  });
+
+  // Un fișier de extras. Întoarce { pagina: { title, body }, motiv } când nu s-a putut urca, altfel numerele și
+  // adresa la care se întoarce omul (`spre`).
+  async function importaUnFisier(ctx, file) {
+    const pagina = (title, body, motiv) => ({ pagina: { title, body }, motiv: motiv || title });
 
     let rows;
     // Extrasul BRD vine doar ca PDF (lib/extras-brd.js): îl citim și îl dăm mai departe în aceeași formă ca un CSV.
@@ -462,15 +502,32 @@ function register(router) {
       if (/\.pdf$/i.test(String(file.filename || "")) || Buffer.from(file.data).subarray(0, 5).toString("latin1") === "%PDF-") {
         extras = EB.citeste(Buffer.from(file.data));
         rows = EB.caRanduri(extras);
+      } else if (EBT.eBt(file.data)) {
+        // Extrasul BT din BT24 (lib/extras-bt.js). Titularul nu e în fișier: numele arhivei, apoi contul urcat
+        // altă dată, apoi firma aleasă la urcare.
+        let titular = file.titularArhiva || "";
+        const brut = EBT.citeste(Buffer.from(file.data), {});
+        if (!titular) {
+          const vechi = await db.prepare("SELECT titular FROM extrase_banca WHERE cont = ? AND COALESCE(titular, '') <> '' ORDER BY id DESC LIMIT 1").get(brut.cont).catch(() => null);
+          titular = (vechi && vechi.titular) || "";
+        }
+        if (!titular && Number((ctx.body || {}).firma_id) > 0) {
+          const fr = await db.prepare("SELECT nume FROM firme WHERE id = ?").get(Number(ctx.body.firma_id)).catch(() => null);
+          titular = (fr && fr.nume) || "";
+        }
+        if (!titular) return pagina("Extras BT fără firmă", `<p data-extras-bt-fara-firma>Extrasul BT „${esc(String(file.filename || "").replace(/[A-Z]{2}\d{2}[A-Z0-9]{10,30}/g, (m) => "…" + m.slice(-4)))}” nu spune al cui e contul. Urcă arhiva ZIP întreagă, cum o dă BT24 (numele firmei e în numele arhivei).</p><a class="btn" href="/financiar/extrase">Înapoi</a>`, "nu se știe firma contului");
+        extras = Object.assign(brut, { titular });
+        if (extras.gol) return pagina("Extras fără mișcări", `<p data-extras-gol>Extrasul BT nu are nicio tranzacție în perioada lui, deci nu e nimic de urcat.</p><a class="btn" href="/financiar/extrase">Înapoi</a>`, "fără mișcări");
+        rows = EBT.caRanduri(extras);
       } else if (EBC.eBcr(file.data)) {
         // Extrasul BCR din George Business (CSV cu antet în engleză, lib/extras-bcr.js).
         extras = EBC.citeste(Buffer.from(file.data));
         if (extras.gol)
-          return send(ctx.res, 200, layout({ user: ctx.user, title: "Extras fără mișcări", active: "/banca", body: `<p data-extras-gol>Extrasul BCR „${esc(file.filename)}” nu are nicio tranzacție în perioada lui (are doar soldul disponibil), deci nu e nimic de importat. Fișierul nu spune nici contul, așa că nu apare în istoricul extraselor.</p><a class="btn" href="/banca">Înapoi</a>` }));
+          return pagina("Extras fără mișcări", `<p data-extras-gol>Extrasul BCR „${esc(file.filename)}” nu are nicio tranzacție în perioada lui (are doar soldul disponibil), deci nu e nimic de importat. Fișierul nu spune nici contul, așa că nu apare în istoricul extraselor.</p><a class="btn" href="/banca">Înapoi</a>`, "fără mișcări");
         rows = EBC.caRanduri(extras);
       } else rows = parseFisier(file.filename, file.data);
     } catch (e) {
-      return send(ctx.res, 200, layout({ user: ctx.user, title: "Eroare", active: "/banca", body: `<p>${esc(e.message)}</p><a class="btn" href="/banca">Înapoi</a>` }));
+      return pagina("Eroare", `<p>${esc(e.message)}</p><a class="btn" href="/banca">Înapoi</a>`, e.message);
     }
 
     // Recunoaștem coloanele: dată, descriere, apoi fie o coloană de sumă
@@ -500,18 +557,9 @@ function register(router) {
       }
     }
     if (randHeader === -1) {
-      return send(
-        ctx.res,
-        200,
-        layout({
-          user: ctx.user,
-          title: "Coloane nerecunoscute",
-          active: "/banca",
-          body: `<h1>N-am recunoscut formatul extrasului</h1><p>Primele rânduri:</p><pre style="background:var(--surface);padding:12px;border-radius:8px;overflow-x:auto">${esc(
+      return pagina("Coloane nerecunoscute", `<h1>N-am recunoscut formatul extrasului</h1><p>Primele rânduri:</p><pre style="background:var(--surface);padding:12px;border-radius:8px;overflow-x:auto">${esc(
             rows.slice(0, 6).map((r, i) => `${i + 1}: ${r.join(" | ")}`).join("\n")
-          )}</pre><p>Trimite-mi un extras exemplu și adaug formatul băncii tale.</p><a class="btn" href="/banca">Înapoi</a>`,
-        })
-      );
+          )}</pre><p>Trimite-mi un extras exemplu și adaug formatul băncii tale.</p><a class="btn" href="/banca">Înapoi</a>`, "format nerecunoscut");
     }
 
     const existente = new Set((await db.prepare("SELECT amprenta FROM tranzactii_banca").all()).map((r) => r.amprenta));
@@ -625,10 +673,10 @@ function register(router) {
     // Urcat din Financiar → Extrase: omul se întoarce acolo, pe luna extrasului.
     if (String((ctx.body || {}).inapoi || "") === "extrase") {
       const lunaExtras = String((extras ? extras.la : ultimaZi) || "").slice(0, 7);
-      return redirect(ctx.res, `/financiar/extrase?${lunaExtras ? "luna=" + lunaExtras + "&" : ""}importate=${importate}&sarite=${sarite}${driveNota}${despre}`);
+      return { spre: `/financiar/extrase?${lunaExtras ? "luna=" + lunaExtras + "&" : ""}importate=${importate}&sarite=${sarite}${driveNota}${despre}`, importate, sarite, propuse, driveNota, extras };
     }
-    redirect(ctx.res, `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${driveNota}${despre}`);
-  });
+    return { spre: `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${driveNota}${despre}`, importate, sarite, propuse, driveNota, extras };
+  }
 
   // ---- Confirmare / respingere --------------------------------------------
   async function confirmaTranzactia(t, userNume) {
