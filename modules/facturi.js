@@ -122,7 +122,11 @@ function pdfDinSmartbill(f) {
   const n = String(f.smartbill_numar || "").trim();
   if (s && n) return { serie: s, numar: n };
   if (String(f.sursa_import || "").trim() && String(f.serie || "").trim() && f.numar != null && String(f.numar).trim() !== "") {
-    return { serie: String(f.serie).trim(), numar: String(f.numar).trim() };
+    // Numărul cu zerourile lui din față (CSHMUPA0102): în ERP e ținut ca număr (102), iar SmartBill nu
+    // găsește factura „CSHMUPA 102". Zerourile se iau din documentul extern, dacă e chiar seria + numărul.
+    const serie = String(f.serie).trim();
+    const m = new RegExp("^" + serie.replace(/[^A-Za-z0-9]/g, "") + "[-\\s]*(0*" + String(f.numar).trim() + ")$", "i").exec(String(f.document_extern || "").trim().replace(/\s+/g, ""));
+    return { serie, numar: m ? m[1] : String(f.numar).trim() };
   }
   return null;
 }

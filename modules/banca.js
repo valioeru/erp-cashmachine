@@ -32,6 +32,7 @@ const EI = require("../lib/extrase-istoric");
 const EBC = require("../lib/extras-bcr");
 const EBT = require("../lib/extras-bt");
 const ERZ = require("../lib/extras-raiffeisen");
+const BIV = require("../lib/banca-invatate");
 const BN = require("../lib/banca-note");
 const { subnavFinanciar } = require("../lib/render");
 
@@ -104,8 +105,9 @@ function candidatiPentru(tranzactie, facturi) {
     const numeOk = f.cuvinte.length > 0 && f.cuvinte.some((w) => descNorm.includes(w));
     const docOk = (f.docNorm.length >= 4 && descFaraSpatii.includes(f.docNorm)) || (f.numarText.length >= 3 && descNorm.includes(f.numarText));
     // CUI-ul din extras e cel mai tare semn: e chiar partenerul facturii, nu o asemănare de nume.
-    const cuiOk = cuiTranz.length >= 4 && cuiTranz === f.cuiCifre;
-    if (sumaOk && (cuiOk || numeOk || docOk)) precise.push({ f, motiv: `sumă exactă + ${cuiOk ? "CUI-ul partenerului din extras" : numeOk ? "nume partener" : "număr document"}${cuiOk && docOk ? " + număr document" : ""}` });
+    const invOk = Number(tranzactie.partener_invatat) > 0 && Number(f.partener_id) === Number(tranzactie.partener_invatat);
+    const cuiOk = (cuiTranz.length >= 4 && cuiTranz === f.cuiCifre) || invOk;
+    if (sumaOk && (cuiOk || numeOk || docOk)) precise.push({ f, motiv: `sumă exactă + ${invOk ? "partener ținut minte dintr-o legare făcută de mână" : cuiOk ? "CUI-ul partenerului din extras" : numeOk ? "nume partener" : "număr document"}${cuiOk && docOk ? " + număr document" : ""}` });
     else if (sumaOk || (numeOk && docOk) || (cuiOk && docOk)) aproximative.push({ f, motiv: sumaOk ? "doar suma se potrivește" : "partener + document în descriere, sumă diferită" });
     else if (cuiOk) aproximative.push({ f, motiv: "același partener (CUI), altă sumă" });
   }
@@ -621,6 +623,7 @@ function register(router) {
       firmaExtras = f ? Number(f.id) : null;
     }
     const facturi = await facturiDeschise();
+    const hartaInvatate = await BIV.incarca();
 
     let importate = 0;
     let sarite = 0;
@@ -656,7 +659,8 @@ function register(router) {
       existente.add(amprenta);
 
       const xt = extras ? extras.tranzactii[r - randHeader - 1] : null;
-      const t = { data, suma, descriere, partener_nume: xt ? xt.partener : "", partener_cui: xt ? xt.cui : "" };
+      const t = { data, suma, descriere, partener_nume: xt ? xt.partener : "", partener_cui: xt ? xt.cui : "", partener_iban: xt ? xt.iban : "", firma_id: firmaExtras };
+      t.partener_invatat = BIV.partenerPentru(t, hartaInvatate, firmaExtras);
       const { precise } = candidatiPentru(t, facturi);
       let facturaId = null;
       let status = "nepotrivita";
@@ -756,7 +760,9 @@ function register(router) {
     const facturi = await facturiDeschise();
     const libere = await db.prepare("SELECT * FROM tranzactii_banca WHERE status = 'nepotrivita' ORDER BY data, id").all();
     let potrivite = 0;
+    const hartaInvatate = await BIV.incarca();
     for (const t of libere) {
+      t.partener_invatat = BIV.partenerPentru(t, hartaInvatate, t.firma_id);
       const { precise } = candidatiPentru(t, facturi);
       if (precise.length !== 1) continue;
       await db.prepare("UPDATE tranzactii_banca SET factura_id = ?, status = 'potrivita', potrivire_motiv = ? WHERE id = ?").run(precise[0].f.id, precise[0].motiv, t.id);
@@ -823,7 +829,7 @@ function register(router) {
     if (!t) return redirect(ctx.res, "/banca");
     const C = await BN.context();
     const p = BN.propune(t, C, await BN.facturaTranzactiei(t));
-    const r = await BN.scrie(t, { debit: ctx.body.cont_debit, credit: ctx.body.cont_credit, explicatie: ctx.body.explicatie, operatiune: p.operatiune, partener_id: p.partener_id, firma_id: p.firma_id }, ctx.user);
+    const r = await BN.scrie(t, { debit: ctx.body.cont_debit, credit: ctx.body.cont_credit, explicatie: ctx.body.explicatie, operatiune: p.operatiune, partener_id: p.partener_id, firma_id: p.firma_id, deOm: true }, ctx.user);
     if (!r.ok) return redirect(ctx.res, `/banca/${t.id}/nota?eroare=${encodeURIComponent(r.eroare)}`);
     redirect(ctx.res, "/banca?note=1");
   });
@@ -855,6 +861,7 @@ function register(router) {
     const t = await db.prepare("SELECT * FROM tranzactii_banca WHERE id = ?").get(ctx.params.id);
     if (!t) return redirect(ctx.res, "/banca");
     const facturi = await facturiDeschise();
+    t.partener_invatat = BIV.partenerPentru(t, await BIV.incarca(), t.firma_id);
     const { precise, aproximative } = candidatiPentru(t, facturi);
     const candidati = [...precise, ...aproximative].slice(0, 20);
     const directie = t.suma >= 0 ? "vanzare" : "achizitie";
@@ -899,6 +906,9 @@ function register(router) {
         .run(facturaId, ctx.params.id);
       const t = await db.prepare("SELECT * FROM tranzactii_banca WHERE id = ?").get(ctx.params.id);
       await confirmaTranzactia(t, ctx.user ? ctx.user.nume : "utilizator");
+      // Legătura făcută de mână se ține minte: același plătitor / beneficiar = același partener (lib/banca-invatate.js).
+      const fl = await db.prepare("SELECT partener_id FROM facturi WHERE id = ?").get(facturaId).catch(() => null);
+      if (t && fl) await require("../lib/banca-invatate").invataPartener(t, fl.partener_id, ctx.user);
     }
     redirect(ctx.res, "/banca");
   });

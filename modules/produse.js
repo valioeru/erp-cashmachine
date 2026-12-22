@@ -783,6 +783,29 @@ function register(router) {
       )
       .all(produs.id);
 
+    // Formula prețului (Vali, 22.12.2026: „la rețetă să fie și formula prin care a ajuns la prețul produsului").
+    const detReteta = componente.length ? await require("../lib/cost").detaliuReteta(produs.id).catch((e) => { console.error("[produse] formula rețetei:", e.message); return null; }) : null;
+    const costPeComp = new Map(((detReteta && [...detReteta.linii, ...detReteta.regie]) || []).map((l) => [Number(l.componenta_id), l]));
+    const nrF = (v, z) => Number(v || 0).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: z || 4 });
+    const formulaReteta = (() => {
+      if (!detReteta || !detReteta.linii.length) return "";
+      const baza = Number(produs.reteta_baza) > 1 ? Number(produs.reteta_baza) : 1;
+      const toate = [...detReteta.linii, ...detReteta.regie];
+      const total = detReteta.total + detReteta.totalRegie;
+      const peUnitate = total / baza;
+      const umP = produs.unitate_masura || "buc";
+      const pv = Number(produs.pret_vanzare) || 0;
+      const termeni = toate.map((l) => `${nrF(l.cantitate, 6)} × ${l.cost_unitar > 0 ? nrF(l.cost_unitar) : "<b style=\"color:var(--danger)\">?</b>"}`).join(" + ");
+      return `<div class="detail-box" data-formula-pret style="max-width:980px">
+        <strong>Cum se ajunge la costul produsului</strong>
+        <div style="font-size:13px;margin-top:6px">cost = cantitate × prețul fiecărei componente, adunate:</div>
+        <div style="font-family:ui-monospace,monospace;font-size:13px;margin:6px 0;overflow-wrap:anywhere">${termeni} = <b>${nrF(total)} lei</b>${baza > 1 ? ` pe ${nrF(baza, 0)} ${esc(umP)} → ${nrF(total)} ÷ ${nrF(baza, 0)} = <b>${nrF(peUnitate)} lei / ${esc(umP)}</b>` : ` / ${esc(umP)}`}</div>
+        ${detReteta.lipsa ? `<div style="font-size:13px;color:var(--danger)">${detReteta.lipsa} ${detReteta.lipsa === 1 ? "componentă n-are" : "componente n-au"} preț de intrare (semnul „?”): costul de mai sus e incomplet.</div>` : ""}
+        ${pv > 0 && peUnitate > 0 ? `<div style="font-size:13px;margin-top:4px">Preț de vânzare ${nrF(pv)} lei − cost ${nrF(peUnitate)} lei = ${nrF(pv - peUnitate)} lei pe ${esc(umP)}, adică marjă <b>${(((pv - peUnitate) / pv) * 100).toLocaleString("ro-RO", { maximumFractionDigits: 1 })}%</b> din preț (adaos ${(((pv - peUnitate) / peUnitate) * 100).toLocaleString("ro-RO", { maximumFractionDigits: 1 })}% peste cost).</div>` : pv > 0 ? "" : `<div style="font-size:13px;color:var(--text-muted);margin-top:4px">Produsul n-are încă preț de vânzare.</div>`}
+        <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Prețul fiecărei componente e cel din coloana „Preț componentă”, cu temeiul lui scris dedesubt. Detalii și modificări: <a href="/productie/retete/${produs.id}">pagina rețetei</a>.</div>
+      </div>`;
+    })();
+
     const toateProdusele = await db.prepare("SELECT id, denumire, COALESCE(NULLIF(TRIM(cod), ''), cod_generat) AS cod, COALESCE(e_generic, 0) AS e_generic, generic_id FROM produse WHERE id != ? AND activ = 1 AND fuzionat_in IS NULL ORDER BY denumire").all(produs.id);
     // Materia generică (Vali, 17.12.2026; lib/materie-generica.js).
     const MG = require("../lib/materie-generica");
@@ -910,7 +933,7 @@ function register(router) {
       <h2>Rețetă de fabricație (componente)</h2>
       <p style="color:var(--text-muted);font-size:13px">Din ce alte produse (materii prime / semifabricate) e format acest produs, și în ce cantitate.</p>
       ${table(
-        ["Componentă", "Cantitate necesară", "UM", ""],
+        ["Componentă", "Cantitate necesară", "UM", "Preț componentă", "Cost în produs", ""],
         componente.map((c) => [
           categoriiRetetei.has(Number(c.componenta_id))
             ? ((k) => `<span class="badge albastru" data-componenta-categorie>CATEGORIE</span> <strong>${esc(k.categorie)}</strong> <span style="color:var(--text-muted);font-size:12px">— materia se alege la producție: cea de pe stoc, sau care vrei dacă sunt mai multe</span>
@@ -918,9 +941,14 @@ function register(router) {
             : esc(c.denumire),
           ((v) => esc(v.text) + (v.egal ? ` <span style="font-size:12px;color:var(--text-muted)" data-egal-in-um>${esc(v.egal)}</span>` : ""))(require("../lib/reteta-unitate").arata(c, c.unitate_masura)),
           c.um_scrisa ? "" : esc(c.unitate_masura),
+          ((l) => !l ? "—" : l.cost_unitar > 0
+            ? `${nrF(l.cost_unitar)} lei / ${esc(l.um || c.unitate_masura || "")}<div style="font-size:11px;color:var(--text-muted);max-width:240px">${esc(String(l.temei || "").slice(0, 120))}</div>`
+            : `<span style="color:var(--danger)">fără preț</span>`)(costPeComp.get(Number(c.componenta_id))),
+          ((l) => (l && l.cost_unitar > 0 ? `<span data-cost-componenta>${nrF(l.cost)} lei</span>` : "—"))(costPeComp.get(Number(c.componenta_id))),
           `<form method="post" action="/produse/${produs.id}/reteta/${c.id}/sterge" class="inline-form" onsubmit="return confirm('Ștergi componenta din rețetă?')"><button type="submit" class="link-btn danger">Șterge</button></form>`,
         ])
       )}
+      ${formulaReteta}
       <h2>Flux tehnologic</h2>
       <p style="color:var(--text-muted);font-size:13px;max-width:760px">
         Prin ce utilaje trece produsul, în ce ordine. De aici își iau comenzile operațiile de pe
