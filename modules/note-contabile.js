@@ -293,7 +293,18 @@ function register(router) {
       const st = await CT.lunaInConta(firma, luna);
       const inLucru = lot && ["in_asteptare", "ruleaza"].includes(lot.stare);
       const s = p.sarite || {};
-      const stareLuna = !st
+      const blocataErp = st && Number(st.blocata) === 1;
+      const formaLuna = (redeschide, text, clasa, intrebare) => `<form method="post" action="${BAZA}/conta/inchide-luna" class="inline-form" style="margin:6px 0" data-inchide-luna onsubmit="return confirm('${intrebare}')">
+          <input type="hidden" name="firma" value="${firma}"><input type="hidden" name="luna" value="${luna}"><input type="hidden" name="inapoi" value="${esc(coada)}">${redeschide ? '<input type="hidden" name="redeschide" value="1">' : ""}
+          <button class="btn small ${clasa}" type="submit">${text}</button></form>`;
+      const blocInchidere = blocataErp
+        ? `<div data-luna-blocata style="margin:8px 0;padding:8px 10px;border-left:4px solid var(--danger);background:var(--bg-subtle,#f6f7f9)"><strong>Luna ${lunaRo(luna)} e ÎNCHISĂ din ERP</strong> de ${esc(st.blocata_de || "?")}, la ${esc(String(st.blocata_la || "").slice(0, 16))}. Notele ei nu se mai modifică, nu se mai validează și nu mai pleacă nimic în SmartBill Conta. O redeschide doar proprietarul, din contul lui.
+             ${CT.eProprietar(ctx.user) ? formaLuna(true, "Redeschide luna " + lunaRo(luna), "secondary", "Redeschizi luna? Notele ei se vor putea modifica și trimite din nou în Conta.") : ""}</div>`
+        : `<div data-luna-de-inchis style="margin:8px 0">${formaLuna(false, "Închide luna " + lunaRo(luna) + " în Conta", "secondary", "Închizi luna " + lunaRo(luna) + " pe " + numeFirma.replace(/'/g, "") + "? După închidere notele ei nu se mai modifică și nu mai pleacă nimic în Conta; o redeschide doar proprietarul.")}
+             <span class="mic">După închidere nimic din luna asta nu se mai modifică și nu mai pleacă în Conta.${st && st.deblocata_la ? ` Redeschisă ultima dată de ${esc(st.deblocata_de || "?")}, la ${esc(String(st.deblocata_la).slice(0, 16))}.` : ""}</span></div>`;
+      const stareLuna = blocataErp
+        ? '<span class="badge rosu">luna e ÎNCHISĂ din ERP — nu se scrie nimic în ea</span>'
+        : !st
         ? '<span class="badge gri">starea lunii în Conta: neverificată încă — se verifică înainte de prima notă</span>'
         : Number(st.deschisa)
           ? `<span class="badge verde">luna e deschisă în Conta</span> <span class="mic">(văzut la ${esc(String(st.vazuta_la || "").slice(0, 16))})</span>`
@@ -328,6 +339,7 @@ function register(router) {
           <label>Luna în care se varsă notele <select name="conta_luna" onchange="this.form.submit()">${luni.map((l) => `<option value="${l}"${l === luna ? " selected" : ""}>${lunaRo(l)}</option>`).join("")}</select></label>
           ${stareLuna}
         </form>
+        ${blocInchidere}
         ${
           p.eroare
             ? `<p class="badge rosu" style="white-space:normal">${esc(p.eroare)}</p>`
@@ -448,6 +460,15 @@ function register(router) {
   router.get(BAZA + "/conta/coada.json", async (ctx) => {
     if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
     json(ctx, 200, { loturi: await CT.coada((ctx.query || {}).lot) });
+  });
+  // Luna închisă / redeschisă din ERP (lib/conta-trimitere.js).
+  router.post(BAZA + "/conta/inchide-luna", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    if (!poate(ctx.user)) return redirect(ctx.res, "/");
+    const b = ctx.body || {};
+    const r = String(b.redeschide || "") === "1" ? await CT.redeschideLuna(b.firma, String(b.luna || ""), ctx.user) : await CT.inchideLuna(b.firma, String(b.luna || ""), ctx.user);
+    const lr = String(b.luna || "").split("-").reverse().join(".");
+    redirect(ctx.res, `${BAZA}?${inapoiBun(b.inapoi)}&conta=1&conta_luna=${encodeURIComponent(String(b.luna || ""))}&${r.ok ? "ok=" + encodeURIComponent(String(b.redeschide || "") === "1" ? `Luna ${lr} e din nou deschisă.` : `Luna ${lr} e închisă: notele ei nu se mai modifică și nu mai pleacă în Conta.`) : "eroare=" + encodeURIComponent(r.eroare)}`);
   });
   router.post(BAZA + "/conta/luna", async (ctx) => {
     if (!poate(ctx.user)) return json(ctx, 403, { eroare: "Fără acces." });
@@ -692,6 +713,7 @@ function register(router) {
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const b = ctx.body || {};
     const inapoi = inapoiBun(b.inapoi);
+    { const blocaj = await CT.blocajNota(0, b.firma_id, b.data); if (blocaj) return redirect(ctx.res, `${BAZA}?conta=1&eroare=${encodeURIComponent(blocaj)}`); }
     const suma = NC.suma(b.suma);
     if (!NC.eCont(b.cont_debit) || !NC.eCont(b.cont_credit) || !(suma > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(b.data || "")))
       return redirect(ctx.res, `${BAZA}/noua?${inapoi}&eroare=${encodeURIComponent("Completează data, cele două conturi (cifre, cu analitic după punct) și o sumă mai mare ca zero.")}`);
@@ -783,6 +805,7 @@ function register(router) {
 
   // Validarea și trimiterea unui singur rând din listă.
   router.post(BAZA + "/:id/valideaza", async (ctx) => {
+    { const blocaj = ctx.user ? await CT.blocajNota(ctx.params.id) : ""; if (blocaj) return redirect(ctx.res, `${BAZA}?conta=1&eroare=${encodeURIComponent(blocaj)}`); }
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const b = ctx.body || {};
     const ids = [...new Set(String(b.ids || ctx.params.id).split(/[^0-9]+/).filter(Boolean).map(Number))].slice(0, 2000);
@@ -801,17 +824,20 @@ function register(router) {
     redirect(ctx.res, `${BAZA}?${inapoiBun(b.inapoi)}&${cate ? "ok" : "eroare"}=${encodeURIComponent(cate ? `${cate === 1 ? "Nota a fost validată" : cate + " note au fost validate"}. De aici se poate trimite în Conta.` : "Nota nu se poate valida așa: n-are valoare sau are un cont de lămurit. Deschide „Modifică”, pune conturile și apasă „Salvează și validează”.")}`);
   });
   router.post(BAZA + "/:id/trimite", async (ctx) => {
+    { const blocaj = ctx.user ? await CT.blocajNota(ctx.params.id) : ""; if (blocaj) return redirect(ctx.res, `${BAZA}?conta=1&eroare=${encodeURIComponent(blocaj)}`); }
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const b = ctx.body || {};
     const r = await CT.trimiteUna(ctx.params.id, ctx.user);
     redirect(ctx.res, `${BAZA}?${inapoiBun(b.inapoi)}&${r.ok ? "ok" : "eroare"}=${encodeURIComponent(r.ok ? (r.deja ? "Nota e deja la rând pentru Conta." : `${r.note > 1 ? "Cele " + r.note + " note ale produsului sunt" : "Nota e"} la rând pentru SmartBill Conta. Starea devine „scrisă în Conta” doar după ce chiar e scrisă acolo; dacă nu se poate scrie, motivul apare sub stare.`) : "Nu s-a trimis: " + r.eroare)}`);
   });
   router.post(BAZA + "/:id/nu-e-in-conta", async (ctx) => {
+    { const blocaj = ctx.user ? await CT.blocajNota(ctx.params.id) : ""; if (blocaj) return redirect(ctx.res, `${BAZA}?conta=1&eroare=${encodeURIComponent(blocaj)}`); }
     if (!ctx.user || ctx.user.rol !== "admin") return json(ctx, 403, { eroare: "Doar administratorul." });
     json(ctx, 200, await CT.nuMaiEInConta(ctx.params.id, ctx.user));
   });
 
   router.post(BAZA + "/:id", async (ctx) => {
+    { const blocaj = ctx.user ? await CT.blocajNota(ctx.params.id) : ""; if (blocaj) return redirect(ctx.res, `${BAZA}?conta=1&eroare=${encodeURIComponent(blocaj)}`); }
     if (!ctx.user) return redirect(ctx.res, "/login");
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const b = ctx.body || {};
@@ -840,6 +866,7 @@ function register(router) {
   });
 
   router.post(BAZA + "/:id/propunere", async (ctx) => {
+    { const blocaj = ctx.user ? await CT.blocajNota(ctx.params.id) : ""; if (blocaj) return redirect(ctx.res, `${BAZA}?conta=1&eroare=${encodeURIComponent(blocaj)}`); }
     if (!ctx.user) return redirect(ctx.res, "/login");
     if (!poate(ctx.user)) return redirect(ctx.res, "/");
     const inapoi = inapoiBun((ctx.body || {}).inapoi);
