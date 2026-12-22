@@ -231,6 +231,17 @@ function iese(k, produs, cantitate, umI) {
   f = facturi(K2);
   egal("…și restul se facturează: 40 de folie + 10 de bandă, nimic de două ori", [f.length, Number(f[1].cant), Number(f[1].linii)], [2, 50, 2]);
 
+  // Marfa recepționată, încă nepusă pe raft, e tot marfă de depozit (22.12.2026).
+  {
+    const PX = Number(q("INSERT INTO produse (denumire, cod, unitate_masura, pret_vanzare) VALUES ('ICT Recepționat nepus', 'ICT-REC-NEPUS', 'rola', 5) RETURNING id")[0].id);
+    egal("produsul care n-a fost niciodată în depozit nu cere ieșire", (await IC.produseDinStoc([PX])).has(PX), false);
+    const RX = Number(q("INSERT INTO receptii (numar, sursa, stare) VALUES ('ICT-REC-X', 'furnizor', 'finalizata') RETURNING id")[0].id);
+    q(`INSERT INTO receptii_linii (receptie_id, produs_id, cantitate_asteptata, cantitate_primita, um, stare) VALUES (${RX}, ${PX}, 60, 60, 'rola', 'primita')`);
+    egal("…dar recepționat și încă nepus pe raft, cere: nu se mai facturează fără ieșire", (await IC.produseDinStoc([PX])).has(PX), true);
+    q(`DELETE FROM receptii WHERE id = ${RX}`);
+    q(`DELETE FROM produse WHERE id = ${PX}`);
+  }
+
   console.log("\n── Validarea ────────────────────────────────────────────────");
   q(`UPDATE comenzi SET status = 'in_stoc_depozit' WHERE id = ${K4}`);
   q(`INSERT INTO comenzi_linii (comanda_id, produs_id, cantitate, pret_unitar) VALUES (${K4}, ${FOLIE}, 20, 2)`);

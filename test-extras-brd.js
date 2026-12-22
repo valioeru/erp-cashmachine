@@ -250,7 +250,7 @@ function extrasul({ sumaA = "1.139,82", soldFinal = "5.739,31", titlu = "Extras 
   r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-altceva.pdf", data: Buffer.from("%PDF-1.4\nnimic\n%%EOF") }] } } });
   bine("un PDF fără pagini citibile e refuzat cu un mesaj", r.cod === 200 && /PDF/.test(r.corp) && Number(unul("SELECT COUNT(*) FROM tranzactii_banca WHERE fisier = 'eb-altceva.pdf'")) === 0, r.cod + " " + String(r.corp).replace(/<[^>]+>/g, " ").slice(-200));
   r = await cer("get", "/banca", FIN, { query: { importate: "4", propuse: "1", sarite: "2", extras: "Extras BRD EB FIRMA SRL" } });
-  bine("pagina Bancă primește PDF, spune cum și arată rezultatul importului", r.cod === 200 && r.corp.includes('accept=".csv,.xls,.xlsx,.pdf"') && r.corp.includes("data-pdf-brd") && r.corp.includes("data-mesaj-import") && r.corp.includes("Extras BRD EB FIRMA SRL"), r.cod);
+  bine("pagina Bancă primește PDF, spune cum și arată rezultatul importului", r.cod === 200 && r.corp.includes('accept=".csv,.xls,.xlsx,.pdf,.zip"') && r.corp.includes("data-pdf-brd") && r.corp.includes("data-mesaj-import") && r.corp.includes("Extras BRD EB FIRMA SRL"), r.cod);
 
   console.log("\n── Istoricul extraselor și Drive ───────────────────────────");
   const ist = q(`SELECT * FROM extrase_banca WHERE cont = '${IBAN}'`);
