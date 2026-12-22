@@ -612,6 +612,7 @@ function register(router) {
     const asociata = n.id && n.factura_id ? await NC.facturaCuRest(n.factura_id) : null;
     const cauta = String((ctx.query && ctx.query.cauta_factura) || "").trim();
     const candidate = n.id ? await NC.facturiDeAsociat({ partenerId: n.partener_id, cauta }) : [];
+    const gasite = n.id && cauta.length >= 2 ? await NC.facturiDeAsociat({ cauta, doarCautate: true }) : null;
     const campFactura = `
         <label class="field" data-camp-factura><span>Factura asociată</span>
           <input name="factura" list="facturi-de-asociat" value="${asociata ? esc(optF(asociata)) : ""}" placeholder="scrie numărul facturii sau numele partenerului și alege din listă" autocomplete="off">
@@ -658,7 +659,19 @@ function register(router) {
         ${["firma", "de", "la", "operatiune", "stare"].filter((k) => ctx.query && ctx.query[k]).map((k) => `<input type="hidden" name="${k}" value="${esc(ctx.query[k])}">`).join("")}
         <input name="cauta_factura" value="${esc(cauta)}" placeholder="caută o factură: număr sau partener" style="min-width:280px">
         <button class="btn secondary small" type="submit">Caută facturi</button>
-      </form>` : ""}
+      </form>
+      ${gasite ? `<div id="facturi-gasite" data-facturi-gasite style="margin-top:8px;max-width:980px;font-size:13px">
+        ${gasite.length
+          ? `<strong>${gasite.length === 1 ? "O factură găsită" : gasite.length + " facturi găsite"} pentru „${esc(cauta)}”</strong> — apasă „Alege” ca să o pui la „Factura asociată”, apoi salvează nota.
+             ${gasite.slice(0, 30).map((x) => `<div style="display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border,#e5e7eb)">
+               <button type="button" class="btn small secondary" data-alege-factura="${esc(optF(x))}">Alege</button>
+               <span style="flex:1">${esc(optF(x))}</span>
+               <a href="/facturi/${Number(x.id)}" target="_blank" rel="noopener">deschide factura</a></div>`).join("")}
+             <script>document.querySelectorAll("[data-alege-factura]").forEach(function (b) { b.addEventListener("click", function () {
+               var c = document.querySelector('input[name="factura"]'); if (!c) return; c.value = b.getAttribute("data-alege-factura"); c.scrollIntoView({ block: "center" }); c.focus(); c.style.outline = "2px solid var(--success,#15803d)"; }); });
+               var g = document.getElementById("facturi-gasite"); if (g) g.scrollIntoView({ block: "center" });</script>`
+          : `<strong>Nicio factură găsită pentru „${esc(cauta)}”.</strong> Încearcă doar numărul (ex. 3478) sau o parte din numele partenerului.`}
+      </div>` : ""}` : ""}
       </div>
       ${panou}
       </div>
