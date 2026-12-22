@@ -168,6 +168,21 @@ function curata() {
   egal("peste 300.000 lei nimic nu e „sigur”: nici un comision", [p.debit, p.credit, p.sigur], ["627", "5121.BRD", false]);
 
   console.log("\n── Pagina Bancă ────────────────────────────────────────────");
+  // Filtrele de cont și de zi / lună / an (22.12.2026).
+  {
+    const nrRand = (c) => (c.match(/data-cont-tranzactie/g) || []).length;
+    const luna = await cer("get", "/banca", FIN, { query: { status: "toate", luna: "2031-04" } });
+    const altaLuna = await cer("get", "/banca", FIN, { query: { status: "toate", luna: "2031-05" } });
+    const zi = await cer("get", "/banca", FIN, { query: { status: "toate", zi: "2031-05-17" } });
+    const an = await cer("get", "/banca", FIN, { query: { status: "toate", an: "2031" } });
+    bine("pagina are filtrele de cont, zi, lună și an", luna.cod === 200 && luna.corp.includes("data-filtru-cont") && luna.corp.includes('name="zi"') && luna.corp.includes('name="luna" value="2031-04"') && luna.corp.includes('name="an"'), luna.cod);
+    bine("luna aleasă arată tranzacțiile ei, altă lună și altă zi nu", nrRand(luna.corp) > 0 && nrRand(altaLuna.corp) === 0 && nrRand(zi.corp) === 0 && nrRand(an.corp) === nrRand(luna.corp), [nrRand(luna.corp), nrRand(altaLuna.corp), nrRand(zi.corp), nrRand(an.corp)]);
+    const peCont = await cer("get", "/banca", FIN, { query: { status: "toate", luna: "2031-04", cont: IBAN } });
+    const faraCont = await cer("get", "/banca", FIN, { query: { status: "toate", luna: "2031-04", cont: "-" } });
+    bine("filtrul de cont împarte lista: pe cont + fără cont = toate", nrRand(peCont.corp) + nrRand(faraCont.corp) === nrRand(luna.corp) && nrRand(peCont.corp) > 0, [nrRand(peCont.corp), nrRand(faraCont.corp), nrRand(luna.corp)]);
+    const strain = await cer("get", "/banca", FIN, { query: { status: "toate", luna: "2031-04", cont: "RO00NUEXISTA" } });
+    bine("un cont necunoscut nu filtrează nimic (și nu strică pagina)", strain.cod === 200 && nrRand(strain.corp) === nrRand(luna.corp));
+  }
   r = await cer("get", "/banca", FIN, { query: { status: "toate", perioada: "custom", de_la: "2031-04-01", pana_la: "2031-04-30" } });
   const rand = (id) => { const i = r.corp.indexOf(`data-genereaza-nota="${id}"`); return i < 0 ? "" : r.corp.slice(Math.max(0, i - 900), i + 200); };
   if (process.env.DBG) { const i = r.corp.indexOf(`data-genereaza-nota="${T.card}"`); console.log("DBG", i, r.corp.includes("data-nota-propusa"), JSON.stringify(rand(T.com).slice(0, 1100)), /\/banca\/\d+\/ignora/.test(r.corp)); }
