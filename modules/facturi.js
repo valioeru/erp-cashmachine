@@ -991,6 +991,26 @@ function register(router) {
                  <button class="btn small secondary" type="submit" data-muta-rand-buton style="justify-self:start">Mută rândul</button>
                </form></details>`
           : "") +
+        (await MR.tinte(factura).then((tt) => tt.length
+          ? `<details style="margin-top:8px" data-imparte-rand${ctx.query.imparte ? " open" : ""}><summary style="cursor:pointer;font-size:13px">O parte dintr-un rând e pe altă factură a clientului — împarte rândul (doar administratorul)</summary>
+               <form method="post" action="/facturi/${factura.id}/imparte-rand" style="display:grid;gap:8px;max-width:760px;margin-top:8px"
+                     onsubmit="return confirm('Împart rândul între cele două facturi? Stocul și comanda rămân cum sunt.')">
+                 <label class="field" style="margin:0"><span>Rândul</span><select name="linie_id" required><option value="">alege rândul…</option>${linii.map((l) => `<option value="${l.id}">${esc(String(l.denumire || "").slice(0, 110))} · ${esc(String(Number(l.cantitate)))} × ${esc(String(Number(l.pret_unitar)).replace(".", ","))}</option>`).join("")}</select></label>
+                 <label class="field" style="margin:0"><span>Câtă cantitate e pe cealaltă factură</span><input name="cantitate" required inputmode="decimal" maxlength="20" placeholder="ex. 3240"></label>
+                 <label class="field" style="margin:0"><span>La ce preț unitar e acolo (gol = același preț)</span><input name="pret" inputmode="decimal" maxlength="20" placeholder="ex. 18,65"></label>
+                 <label class="field" style="margin:0"><span>Pe factura</span><select name="tinta_id" required><option value="">alege factura…</option>${tt.map((t) => `<option value="${t.id}">${esc(t.nume)} · ${esc(String(t.data_emiterii || "").slice(0, 10))} · ${Number(t.net).toFixed(2)} lei fără TVA</option>`).join("")}</select></label>
+                 <label class="field" style="margin:0"><span>De ce (rămâne în istoric)</span><input name="motiv" required maxlength="300" placeholder="ex. în SmartBill 3.240 buc sunt pe CSHM3472"></label>
+                 <button class="btn small secondary" type="submit" data-imparte-rand-buton style="justify-self:start">Împarte rândul</button>
+               </form></details>`
+          : "").catch(() => "")) +
+        `<details style="margin-top:8px" data-retur-partial${ctx.query.retur ? " open" : ""}><summary style="cursor:pointer;font-size:13px">În SmartBill cantitatea e mai mică (retur) — micșorează și întoarce marfa în stoc (doar administratorul)</summary>
+           <form method="post" action="/facturi/${factura.id}/retur-partial" style="display:grid;gap:8px;max-width:760px;margin-top:8px"
+                 onsubmit="return confirm('Micșorez cantitatea facturii și întorc diferența în stoc, de pus pe raft?')">
+             <label class="field" style="margin:0"><span>Rândul</span><select name="linie_id" required><option value="">alege rândul…</option>${linii.filter((l) => l.produs_id).map((l) => `<option value="${l.id}">${esc(String(l.denumire || "").slice(0, 110))} · ${esc(String(Number(l.cantitate)))} × ${esc(String(Number(l.pret_unitar)).replace(".", ","))}</option>`).join("")}</select></label>
+             <label class="field" style="margin:0"><span>Cantitatea rămasă pe factură (cea din SmartBill)</span><input name="cantitate" required inputmode="decimal" maxlength="20" placeholder="ex. 60"></label>
+             <label class="field" style="margin:0"><span>De ce (rămâne în istoric)</span><input name="motiv" required maxlength="300" placeholder="ex. retur 40 buc, factura modificată în SmartBill"></label>
+             <button class="btn small secondary" type="submit" data-retur-partial-buton style="justify-self:start">Micșorează și întoarce în stoc</button>
+           </form></details>` +
         `<details style="margin-top:8px" data-schimba-client${ctx.query.client ? " open" : ""}><summary style="cursor:pointer;font-size:13px">În SmartBill factura e pe alt client — schimbă clientul (doar administratorul)</summary>
            <form method="post" action="/facturi/${factura.id}/client" style="display:grid;gap:8px;max-width:760px;margin-top:8px"
                  onsubmit="return confirm('Schimb clientul facturii? Sumele, rândurile, plățile și stocul rămân cum sunt.')">
@@ -1631,6 +1651,26 @@ function register(router) {
     const r = await require("../lib/factura-muta-rand").schimbaClientul({ facturaId: id, client: b.client, motiv: b.motiv, user: ctx.user });
     if (!r.ok) return redirect(ctx.res, `/facturi/${id}?client=1&mesaj=${encodeURIComponent(r.eroare)}`);
     redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(`Factura ${r.document} e acum pe ${r.nou} (era pe ${r.vechi}). Sumele, rândurile, plățile și stocul au rămas cum erau.${r.comanda ? " Comanda din care vine a rămas pe clientul ei." : ""}`)}`);
+  });
+
+  router.post("/facturi/:id/retur-partial", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const b = ctx.body || {};
+    const r = await require("../lib/factura-muta-rand").returPartial({ facturaId: id, linieId: b.linie_id, cantitate: b.cantitate, motiv: b.motiv, user: ctx.user });
+    if (r.ok) await recomputeStatus(id).catch(() => {});
+    redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(r.ok ? `Schimbat pe ${r.document}: ${r.ce}. Notele contabile deja validate nu se recalculează singure — verifică-le.` : r.eroare)}${r.ok ? "" : "&retur=1"}`);
+  });
+
+  router.post("/facturi/:id/imparte-rand", async (ctx) => {
+    if (!ctx.user) return redirect(ctx.res, "/login");
+    const id = parseInt(ctx.params.id, 10) || 0;
+    const b = ctx.body || {};
+    const r = await require("../lib/factura-muta-rand").imparte({ facturaId: id, linieId: b.linie_id, tintaId: b.tinta_id, cantitate: b.cantitate, pret: b.pret, motiv: b.motiv, user: ctx.user });
+    if (!r.ok) return redirect(ctx.res, `/facturi/${id}?imparte=1&mesaj=${encodeURIComponent(r.eroare)}`);
+    await recomputeStatus(id).catch(() => {});
+    await recomputeStatus(parseInt(b.tinta_id, 10) || 0).catch(() => {});
+    redirect(ctx.res, `/facturi/${id}?mesaj=${encodeURIComponent(`Din rând au trecut ${r.net.toFixed(2)} lei fără TVA pe ${r.tinta}; aici au rămas ${r.rest}.${r.comenzi.length ? " " + r.tinta + " e acum legată de aceeași comandă." : ""} Notele contabile deja validate nu se recalculează singure — verifică-le.`)}`);
   });
 
   router.post("/facturi/:id/muta-rand", async (ctx) => {
