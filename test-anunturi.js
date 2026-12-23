@@ -173,6 +173,8 @@ const aleMele = async (user) => { const r = await cer("get", "/anunturi/ale-mele
 (async () => {
   curata();
   q(`INSERT INTO utilizatori (id, nume, email, parola_hash, parola_salt, rol) VALUES (98811,'Financiar Test','f.an@test.ro','x','y','financiar'), (98812,'Gabriela Test','g.an@test.ro','x','y','vanzari'), (98813,'Coleg Test','c.an@test.ro','x','y','vanzari'), (98814,'Antest Depozit','d.an@test.ro','x','y','depozit'), (98815,'Antest Productie','p.an@test.ro','x','y','productie'), (98816,'Antest Admin','a.an@test.ro','x','y','admin')`);
+  // Oamenii testului nu sunt pe pontaj: altfel, după ora 13, reamintirea de pontaj (lib/pontaj.js) le-ar pune un anunț în plus.
+  q("UPDATE utilizatori SET fara_pontaj = 1 WHERE id BETWEEN 98811 AND 98819");
   q(`INSERT INTO parteneri (id, nume, cui, tip) VALUES (${P}, 'Antest Client SRL', 'RO988211', 'client')`);
 
   console.log("── Validarea lasă anunțul ───────────────────────────────────");
