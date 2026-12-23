@@ -54,6 +54,7 @@ require("./modules/sincronizare").register(router);
 require("./modules/taskuri").register(router);
 require("./modules/pontaj").register(router);
 require("./modules/top-vanzari").register(router);
+require("./modules/raport-furnizori").register(router);
 require("./modules/calendar").register(router);
 require("./modules/email").register(router);
 require("./modules/rapoarte").register(router);
