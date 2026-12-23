@@ -658,6 +658,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
           peste: [...et.querySelectorAll(".z")].filter((z) => z.scrollHeight > z.clientHeight + 1 || z.scrollWidth > z.clientWidth + 1).map((z) => z.className),
           afara: [...et.querySelectorAll(".z")].filter((z) => z.getBoundingClientRect().bottom > et.getBoundingClientRect().bottom - parseFloat(getComputedStyle(et).paddingBottom) + 1).map((z) => z.className),
           sus: [...et.querySelectorAll(".z")].map((z) => Math.round(z.getBoundingClientRect().top - et.getBoundingClientRect().top)),
+          denIn: (() => { const d = et.querySelector(".den"), c = et.querySelector(".cod"), z = d.parentElement.getBoundingClientRect(); const jos = d.getBoundingClientRect().bottom; return jos <= z.bottom + 0.5 && (!c || jos <= c.getBoundingClientRect().top + 0.5); })(),
           randuri: (() => { const d = et.querySelector(".den"); return d.getBoundingClientRect().height / parseFloat(getComputedStyle(d).lineHeight); })(),
           taiat: [".f-nume", ".f-adr", ".f-ct"].map((k) => et.querySelector(k)).filter((x) => x && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 1)).map((x) => x.className),
         }))
@@ -666,8 +667,7 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
       bine(`${fmt}: eticheta are exact mărimea ei, cu text lung sau scurt`, m.every((x) => Math.abs(x.h - h) <= 1), JSON.stringify(m.map((x) => x.h)));
       bine(`${fmt}: nicio zonă nu se revarsă, nici cu textele cele mai lungi`, m.every((x) => !x.peste.length), JSON.stringify(m.map((x) => x.peste)));
       bine(`${fmt}: toate zonele încap pe etichetă, cu marginea de jos`, m.every((x) => !x.afara.length), JSON.stringify(m.map((x) => x.afara)));
-      const maxRanduri = { "100x150": 4, "150x100": 3, "100x50": 2, "50x100": 7 }[fmt];
-      bine(`${fmt}: denumirea are cel mult ${maxRanduri} rânduri întregi (restul se taie cu „…”)`, m.every((x) => x.randuri <= maxRanduri + 0.05), JSON.stringify(m.map((x) => x.randuri)));
+      bine(`${fmt}: denumirea, pe câte rânduri are nevoie, rămâne în căsuța ei și nu calcă peste cod`, m.every((x) => x.denIn), JSON.stringify(m.map((x) => [x.denIn, Math.round(x.randuri)])));
       bine(`${fmt}: cu datele de acum, numele, adresa, telefonul și emailul încap întregi`, !m[3].taiat.length, JSON.stringify(m[3].taiat));
       bine(`${fmt}: zonele stau la aceeași înălțime pe toate etichetele`, m.every((x) => JSON.stringify(x.sus) === JSON.stringify(m[0].sus)), JSON.stringify(m.map((x) => x.sus)));
       // Lățimea, lotul întreg și codul de bare pe etichetă — mai ales la cele două grafici noi.
@@ -710,6 +710,17 @@ const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   }
 
   curata();
+  console.log("\n── Denumirea întreagă pe etichetă (23.12.2026) ──");
+  {
+    const lung = "Punga curier, LDPE COEX multilayer, 50 my, inchidere cu adeziv permanent, flaps 40mm, interior negru/ exterior alb, print 3 culori, SAMEDAY, dimensiuni 290x400+40 mm,reciclat CM";
+    const P = (f, d) => E.potrivireDenumire(d, f);
+    egal("numele scurt rămâne cu litera mare", [P("150x100", "Folie stretch 23 mic").marime, P("100x150", "Folie stretch 23 mic").marime], [20, 20]);
+    egal("numele lung: litera coboară și rândurile cresc cât ține căsuța", [P("150x100", lung), P("100x150", lung), P("100x50", lung), P("50x100", lung)], [{ marime: 9.5, randuri: 5 }, { marime: 9.5, randuri: 5 }, { marime: 6.5, randuri: 3 }, { marime: 6.5, randuri: 10 }]);
+    const html = E.eticheta({ denumire: lung, cod: "CM290", lot: "L1" }, null, "150x100", { nume: "X" }, {});
+    bine("eticheta poartă tot numele și rândurile îngăduite, nu trei fixe", html.includes(lung.replace("/", "/")) && /class="den" style="font-size:9\.5pt;-webkit-line-clamp:5;line-clamp:5"/.test(html), (/class="den"[^>]*/.exec(html) || [""])[0]);
+    bine("pe orice format, rândurile socotite încap în căsuță", ["100x150", "150x100", "100x50", "50x100"].every((f) => [lung, lung + " " + lung, "A"].every((d) => { const x = P(f, d); return x.marime >= 5 && x.randuri >= 1; })));
+  }
+
   console.log(esecuri ? `\n${esecuri} ESEC(URI)` : "\nToate verificările au trecut.");
   process.exit(esecuri ? 1 : 0);
 })().catch((e) => {
