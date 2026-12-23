@@ -3525,9 +3525,12 @@ function register(router) {
   // alte comenzi ale aceluiași client, cu marfă deja ieșită, intră pe aceeași
   // factură. Vezi lib/facturare-comenzi.js. Rutele vechi (`/factureaza`,
   // `/factureaza-partial`) rămân, pentru cine le cheamă direct.
-  const grupuriFacturare = async (comanda) => {
+  // faraIesire: facturăm și marfa care n-a ieșit încă din depozit (Vali,
+  // 23.12.2026). Doar comanda deschisă anume așa; celelalte comenzi ale
+  // clientului intră pe factură ca până acum, pe ce a ieșit din ele.
+  const grupuriFacturare = async (comanda, faraIesire) => {
     const FCm = require("../lib/facturare-comenzi");
-    const stareP = await require("../lib/iesit-comanda").stare(comanda.id);
+    const stareP = await require("../lib/iesit-comanda").stare(comanda.id, { faraIesire: Boolean(faraIesire) });
     if (!stareP) return null;
     const alte = stareP.cevaFacturabil ? await FCm.alteComenzi(comanda) : [];
     return [{ comanda, stare: stareP, principala: true }, ...alte.map((a) => ({ comanda: a.comanda, stare: a.stare, principala: false }))];
@@ -3551,11 +3554,17 @@ function register(router) {
   };
   const refuzFacturare = (ctx, comanda, stareP) => {
     const IC = require("../lib/iesit-comanda");
+    // Ieșirea din refuz (Vali, 23.12.2026): se poate factura și marfa nescoasă,
+    // cu prețul că rămâne blocată ferm pe comanda asta. Doar când chiar e ceva
+    // de scos — altfel n-ar avea ce factura nici așa.
+    const areDeScos = Boolean(stareP && stareP.deScos.length);
     return send(ctx.res, 200, layout({
       user: ctx.user, title: "Nimic de facturat", active: "/comenzi",
-      body: `<div data-refuz-iesire><p style="max-width:720px">${esc(stareP && stareP.deScos.length ? IC.refuz(stareP) : "Tot ce a ieșit din depozit pe comanda asta e deja facturat.")}</p>
+      body: `<div data-refuz-iesire><p style="max-width:720px">${esc(areDeScos ? IC.refuz(stareP) : "Tot ce a ieșit din depozit pe comanda asta e deja facturat.")}</p>
         <a class="btn secondary" href="/stocuri/ct-park/iesire?comanda_id=${comanda.id}">Scoate marfa din depozit</a>
-        <a class="btn secondary" href="/comenzi/${comanda.id}">Înapoi la comandă</a></div>`,
+        ${areDeScos ? `<a class="btn secondary" href="/comenzi/${comanda.id}/facturare?fara_iesire=1" data-factureaza-fara-iesire>Facturează marfa care n-a ieșit</a>` : ""}
+        <a class="btn secondary" href="/comenzi/${comanda.id}">Înapoi la comandă</a>
+        ${areDeScos ? `<p style="max-width:720px;color:var(--text-muted);font-size:13px;margin-top:10px" data-explica-fara-iesire>Dacă o facturezi fără s-o scoți, marfa rămâne pe raft dar <b>vândută</b>: nu mai intră în stocul liber al nimănui și se poate scoate doar pe comanda asta, când îi faci și avizul.</p>` : ""}</div>`,
     }));
   };
   // Anularea comenzii cu marfa ieșită din depozit și nelivrată: marfa revine
@@ -3601,7 +3610,8 @@ function register(router) {
     if (CMO.eMostre(comanda)) return refuzDeStoc(ctx, comanda, CMO.REFUZ, "Comanda e de mostre");
     if (comanda.factura_id) return dejaFacturata(ctx, comanda, false);
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
-    const grupuri = await grupuriFacturare(comanda);
+    const faraIesire = String(ctx.query.fara_iesire || "") === "1";
+    const grupuri = await grupuriFacturare(comanda, faraIesire);
     if (!grupuri || !(grupuri[0].stare.cevaFacturabil || grupuri[0].stare.cevaPosibil)) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
     // Pagina nu se ține minte în browser: la „Înapoi" după ce factura s-a făcut,
     // formularul vechi nu mai apare ca și cum s-ar mai putea schimba ceva.
@@ -3609,7 +3619,7 @@ function register(router) {
     return send(ctx.res, 200, layout({
       user: ctx.user, title: "Facturează comanda", active: "/comenzi",
       body: (ctx.query.eroare ? `<div class="flash flash-rosu" role="alert" style="background:#f8e5e3;border-color:#efc9c4;color:var(--danger)">${esc(String(ctx.query.eroare))}</div>` : "") +
-        require("../lib/facturare-comenzi").html({ esc, principala: comanda, grupuri, bani: (v, c) => pretIn(v, String(c.moneda || "RON").toUpperCase()), paleti: { tip: await require("../lib/paleti-factura").tipuri(), ales: ctx.query } }),
+        require("../lib/facturare-comenzi").html({ esc, principala: comanda, grupuri, faraIesire, bani: (v, c) => pretIn(v, String(c.moneda || "RON").toUpperCase()), paleti: { tip: await require("../lib/paleti-factura").tipuri(), ales: ctx.query } }),
     }));
   });
   router.post("/comenzi/:id/facturare", async (ctx) => {
@@ -3621,17 +3631,23 @@ function register(router) {
     if (comanda.factura_id) return dejaFacturata(ctx, comanda, true);
     if (comanda.status === "anulata" || comanda.status === "ciorna") return redirect(ctx.res, `/comenzi/${comanda.id}`);
     const FCm = require("../lib/facturare-comenzi");
-    const grupuri = await grupuriFacturare(comanda);
+    // Câmpul ascuns pus de ecranul deschis cu `?fara_iesire=1`: fără el,
+    // facturarea rămâne cum a fost, adică zid în fața mărfii nescoase.
+    const faraIesire = String((ctx.body && ctx.body.fara_iesire) || "") === "1";
+    const grupuri = await grupuriFacturare(comanda, faraIesire);
     if (!grupuri || !(grupuri[0].stare.cevaFacturabil || grupuri[0].stare.cevaPosibil)) return refuzFacturare(ctx, comanda, grupuri && grupuri[0].stare);
+    // Întoarcerea la ecran după o eroare păstrează alegerea, altfel omul ar fi
+    // trimis înapoi în refuz și ar crede că s-a stricat ceva.
+    const inapoiLaEcran = `/comenzi/${comanda.id}/facturare?${faraIesire ? "fara_iesire=1&" : ""}`;
     const alese = FCm.alege(grupuri, ctx.body || {});
-    if (!alese.length) return redirect(ctx.res, `/comenzi/${comanda.id}/facturare?eroare=${encodeURIComponent("N-am făcut nicio factură: toate cantitățile sunt 0.")}`);
+    if (!alese.length) return redirect(ctx.res, `${inapoiLaEcran}eroare=${encodeURIComponent("N-am făcut nicio factură: toate cantitățile sunt 0.")}`);
     // Paleții: îi recuperăm, îi facturăm (și de care) sau fără (Vali, 17.12.2026; lib/paleti-factura.js).
     const PFa = require("../lib/paleti-factura");
     const paleti = PFa.citeste(ctx.body || {});
     const eroarePaleti = PFa.eroare(paleti, paleti.mod === "facturam" ? await PFa.tipuri() : []);
     if (eroarePaleti) {
       const pastrate = Object.entries(ctx.body || {}).filter(([k, v]) => /^paleti_/.test(k) && String(v || "").trim()).map(([k, v]) => `&${k}=${encodeURIComponent(String(v).slice(0, 40))}`).join("");
-      return redirect(ctx.res, `/comenzi/${comanda.id}/facturare?eroare=${encodeURIComponent(eroarePaleti)}${pastrate}`);
+      return redirect(ctx.res, `${inapoiLaEcran}eroare=${encodeURIComponent(eroarePaleti)}${pastrate}`);
     }
     const azi = new Date().toISOString().slice(0, 10);
     const termen = TP.efectiv(comanda, { termen_plata_zile: await TP.alPartenerului(db, comanda.partener_id) });
