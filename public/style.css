@@ -27,8 +27,12 @@ body {
   padding: 0 24px;
   display: flex;
   align-items: center;
-  gap: 32px;
-  height: 56px;
+  /* Bara crește pe două rânduri când meniul nu încape (ecran mic, om cu multe
+     secțiuni): cu înălțime fixă, intrările care treceau pe rândul al doilea
+     rămâneau ascunse sub bară și omul nu mai ajungea la ele (23.12.2026). */
+  flex-wrap: wrap;
+  gap: 0 24px;
+  min-height: 56px;
   position: sticky;
   top: 0;
   z-index: 10;
@@ -36,7 +40,10 @@ body {
 
 .brand { font-weight: 700; color: var(--primary-dark); white-space: nowrap; }
 
-.nav { display: flex; gap: 4px; flex-wrap: wrap; overflow-x: auto; }
+/* Meniul vine DUPĂ sigla și butoanele omului: când nu încap toate pe un rând,
+   meniul coboară întreg pe rândul al doilea, pe toată lățimea, și nu mai e
+   strâns într-o coloană îngustă. */
+.nav { display: flex; gap: 0 4px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; order: 3; padding: 2px 0; }
 
 .navlink {
   padding: 8px 12px;
@@ -275,7 +282,7 @@ h2 { font-size: 17px; margin: 24px 0 10px; }
 .chart-values { color: var(--text-muted); white-space: nowrap; }
 
 /* Login + userbox (multi-utilizator) */
-.userbox { display: flex; align-items: center; gap: 12px; margin-left: auto; font-size: 13px; white-space: nowrap; }
+.userbox { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; margin-left: auto; order: 2; padding: 6px 0; font-size: 13px; white-space: nowrap; }
 .userbox-nume { color: var(--text); text-decoration: none; }
 .userbox-nume:hover { text-decoration: underline; }
 .userbox-rol { color: var(--text-muted); }

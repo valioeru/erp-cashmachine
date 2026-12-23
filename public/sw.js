@@ -31,8 +31,9 @@
 // style.css și uiți să ridici versiunea, cade testul, nu clientul.
 // v6, 02.12.2026: pictogramele aplicației sunt sigla neagră (lib/sigla.js);
 // fără versiune nouă, telefoanele ar fi rămas cu cele albastre din buzunar.
-const VERSIUNE = "erp-v6";
-// amprenta style.css: ad1b75da
+// v7, 23.12.2026: bara de sus crește pe două rânduri în loc să ascundă intrările de meniu.
+const VERSIUNE = "erp-v7";
+// amprenta style.css: c41db63b
 
 // Doar lucruri care nu se schimbă de la o oră la alta.
 const STATICE = ["/style.css", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/favicon-32.png"];
