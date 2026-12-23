@@ -1654,7 +1654,7 @@ function register(router) {
         ]),
         // Filtre ca în Excel pe fiecare coloană (Vali, 06.11.2026: „Filtre te
         // rog pe datele din capul de tabel"). Vezi lib/filtre-tabel.js.
-        { filtre: "comenzi" }
+        { filtre: "comenzi", cauta: true }
       )}
     `;
     send(ctx.res, 200, layout({ user: ctx.user, title: "Comenzi", active: "/comenzi", body }));
