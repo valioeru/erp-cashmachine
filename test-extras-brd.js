@@ -318,6 +318,34 @@ function extrasul({ sumaA = "1.139,82", soldFinal = "5.739,31", titlu = "Extras 
     bine("și în engleză, un extras care nu iese la ban nu se importă", /nu se verifică la ban/.test(e2), e2);
   }
 
+  console.log("\n── Antetul repetat pe pagini și dublurile (23.12.2026) ─────");
+  {
+    // Pagina a doua își repetă antetul, ca în extrasul adevărat: perioada și contul nu au ce căuta în tranzacția 3.
+    const pag = extrasul();
+    const antet2 = [{ x: 59, y: 740, s: "Extras de cont" }, { x: 61, y: 730, s: "De la data de" }, { x: 234, y: 730, s: "01.12.2031" }, { x: 61, y: 722, s: "Pana la data de" }, { x: 234, y: 722, s: "15.12.2031" }, { x: 59, y: 714, s: "Detinator cont" }, { x: 356, y: 714, s: "Numar cont" }, { x: 544, y: 714, s: "Valuta" }, { x: 59, y: 707, s: "EB FIRMA SRL" }, { x: 356, y: 707, s: IBAN }, { x: 549, y: 707, s: "RON" }];
+    const cuAntet = EB.citeste(pdfDin([pag[0], pag[1].concat(antet2)]));
+    const t3 = cuAntet.tranzactii.find((x) => x.nr === 3);
+    egal("antetul paginii următoare nu intră în ultima tranzacție a paginii", [t3.detalii, t3.partener, t3.iban], ["2I-Comision Tx.Instant BRD Office", "", ""]);
+
+    // O tranzacție urcată mai demult cu descrierea stricată și dublura ei curată: după o nouă urcare rămâne una singură, cu textul bun.
+    q("DELETE FROM tranzactii_banca WHERE cont = '" + IBAN + "'");
+    r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-dub.pdf", data: bun }] } } });
+    const inainte = q("SELECT id, descriere, amprenta FROM tranzactii_banca WHERE cont = '" + IBAN + "' ORDER BY id");
+    const com = inainte.find((x) => /Comision/.test(x.descriere));
+    q("UPDATE tranzactii_banca SET descriere = descriere || ' 01.12.2031 15.12.2031 — Numar cont', amprenta = 'stricata' WHERE id = " + com.id);
+    q("INSERT INTO tranzactii_banca (data, suma, descriere, referinta, status, fisier, amprenta, cont) SELECT data, suma, '" + com.descriere.replace(/'/g, "''") + "', referinta, 'nepotrivita', 'eb-dub2.pdf', '" + com.amprenta + "', cont FROM tranzactii_banca WHERE id = " + com.id);
+    egal("înainte: tranzacția e de două ori", inainte.length + 1, q("SELECT id FROM tranzactii_banca WHERE cont = '" + IBAN + "'").length);
+    r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-dub3.pdf", data: bun }] } } });
+    const dupa = q("SELECT id, descriere FROM tranzactii_banca WHERE cont = '" + IBAN + "' ORDER BY id");
+    bine("după o nouă urcare: nimic nou, dublura scoasă, descrierea îndreptată pe rândul vechi", /importate=0/.test(unde(r)) && dupa.length === inainte.length && dupa.some((x) => x.id === com.id && x.descriere === com.descriere) && /dubluri scoase/.test(decodeURIComponent(unde(r))) && /îndreptate/.test(decodeURIComponent(unde(r))), unde(r).slice(0, 300) + " " + dupa.length);
+    // Rândul pe care a lucrat cineva rămâne, oricare ar fi mai vechi.
+    q("INSERT INTO tranzactii_banca (data, suma, descriere, referinta, status, fisier, amprenta, cont) SELECT data, suma, descriere || ' x', referinta, 'ignorata', 'eb-dub4.pdf', 'alta', cont FROM tranzactii_banca WHERE id = " + com.id);
+    r = await cer("post", "/banca/import", FIN, { body: { __files: { fisier: [{ filename: "eb-dub5.pdf", data: bun }] } } });
+    const ram = q("SELECT id, status, descriere FROM tranzactii_banca WHERE cont = '" + IBAN + "' AND descriere LIKE '%Comision%'");
+    egal("din două rânduri la fel rămâne cel lucrat de om, cu textul bun", ram.map((x) => [x.status, x.descriere === com.descriere, x.id !== com.id]), [["ignorata", true, true]]);
+    q("DELETE FROM tranzactii_banca WHERE cont = '" + IBAN + "'");
+  }
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);
