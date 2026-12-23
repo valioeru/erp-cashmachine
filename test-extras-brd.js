@@ -300,6 +300,24 @@ function extrasul({ sumaA = "1.139,82", soldFinal = "5.739,31", titlu = "Extras 
   bine("extrasul BCR fără mișcări spune că nu e nimic de importat", r.cod === 200 && r.corp.includes("data-extras-gol"), r.cod);
   q("DELETE FROM tranzactii_banca WHERE fisier = 'eb-bcr.csv'");
 
+  console.log("\n── Extrasul BRD tipărit în engleză (Vali, 23.12.2026) ──────");
+  {
+    const EN = { "Extras de cont": "Statement", "De la data de": "Date from", "Pana la data de": "Date to", "Detinator cont": "Account Holder", "Numar cont": "Account Number", "Valuta": "Currency", "Sold initial": "Opening Balance", "Sold final": "Closing Balance", "Suma debite": "Total Debit", "Suma credite": "Total Credit", "Nr.": "No.", "Data inregistrarii": "Booking Date", "Data valutei": "Value Date", "Detalii": "Details", "Beneficiar / Platitor": "Beneficiary / Ordering Party", "Referinta client": "Customer Reference", "Referinta banca": "Bank Reference", "Suma": "Amount" };
+    const enPag = extrasul().map((pag) => pag.map((b) => {
+      if (b.s === "Valuta") return { x: 534, y: b.y, s: "Currency" }; // în engleză eticheta stă cu 15 puncte mai la stânga decât valoarea
+      if (/^Acest extras/.test(b.s)) return Object.assign({}, b, { s: "This statement is valid without signature" });
+      if (/^Tiparit in data/.test(b.s)) return Object.assign({}, b, { s: "Printed on 15.12.2031 at 06:25:03," });
+      if (/^Pagina /.test(b.s)) return Object.assign({}, b, { s: b.s.replace("Pagina", "Page") });
+      return EN[b.s] ? Object.assign({}, b, { s: EN[b.s] }) : b;
+    }));
+    const ro = EB.citeste(bun), en = EB.citeste(pdfDin(enPag));
+    egal("extrasul în engleză se citește la fel ca cel în română", [en.limba, en.titular, en.valuta, en.cont, en.de, en.la, en.sold_initial, en.sold_final, en.debite, en.credite, JSON.stringify(en.tranzactii)], ["en", ro.titular, "RON", ro.cont, ro.de, ro.la, ro.sold_initial, ro.sold_final, ro.debite, ro.credite, JSON.stringify(ro.tranzactii)]);
+    egal("cel în română rămâne recunoscut ca atare", ro.limba, "ro");
+    let e2 = "";
+    try { EB.citeste(pdfDin(enPag.map((pag) => pag.map((b) => (b.s === "1.139,82" ? Object.assign({}, b, { s: "1.139,81" }) : b))))); } catch (e) { e2 = e.message; }
+    bine("și în engleză, un extras care nu iese la ban nu se importă", /nu se verifică la ban/.test(e2), e2);
+  }
+
   curata();
   console.log(esecuri ? `\n${esecuri} eșecuri.` : "\nTot bine.");
   process.exit(esecuri ? 1 : 0);
