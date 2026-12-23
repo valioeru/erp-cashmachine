@@ -280,6 +280,23 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
 
+    // Pontajul necompletat închide ERP-ul (Vali, 23.12.2026: „între 17:00–18:00
+    // să fie obligatoriu să completeze, altfel să nu mai poată face nimic în
+    // ERP, inclusiv ziua următoare, până nu completează"). Rămân deschise doar
+    // pontajul, ieșirea și întrebarea de notificări a paginii.
+    if (!/^\/(pontaj|logout|anunturi\/ale-mele)(\/|$)/.test(curat)) {
+      const inchis = await require("./lib/pontaj").eBlocat(user).catch(() => false);
+      if (inchis) {
+        const vreaPagina = req.method === "GET" && /text\/html/.test(String(req.headers.accept || ""));
+        if (vreaPagina) {
+          res.writeHead(302, { Location: "/pontaj" });
+          return res.end();
+        }
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        return res.end("ERP-ul e închis până completezi pontajul. Deschide pagina Pontaj.");
+      }
+    }
+
     // Agentul de vânzări nu are dashboard general — pagina lui de start e CRM.
     // Redirectul trebuie să fie ÎNAINTE de verificarea de acces, altfel "/"
     // i-ar da 403 în loc să-l ducă unde trebuie.
