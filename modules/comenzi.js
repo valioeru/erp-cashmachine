@@ -539,6 +539,7 @@ function blocLinii(produse, linii, { vechi, peLinii } = {}) {
           </td>
           <td data-eticheta="Cantitate"><input type="number" step="any" inputmode="decimal" name="cantitate[]" value="${esc(l.cantitate || "")}"></td>
           <td data-eticheta="UM"><input class="um-linie" name="um[]" list="comenzi-unitati" style="width:84px" placeholder="UM"
+                     title="Unitatea vine din fișa produsului; se schimbă doar din Produse."${l.produs_id && (l.um || unitateaProdusului(l.produs_id)) ? ' readonly tabindex="-1" style="width:84px;background:var(--bg-subtle,#f2f4f7);color:var(--text-muted)"' : ""}
                      value="${esc(l.um || unitateaProdusului(l.produs_id))}"></td>
           <td data-eticheta="Preț unitar">${campPret(l)}</td>
           ${
@@ -993,7 +994,7 @@ function lineRowsScript(produse, familii, eAdmin, stocuri) {
           }
           rand.querySelector('input[name="produs_id[]"]').value = d.id;
           rand.querySelector('.cauta-produs').value = (d.cod ? d.cod + ' — ' : '') + d.denumire;
-          if (umInput && d.um && (d.umFix || !umInput.value)) umInput.value = d.um;
+          comenziUmDinProdus(umInput, d.um);
           trConfig.remove();
           comenziFurnizor(rand);
           var cant = rand.querySelector('input[name="cantitate[]"]');
@@ -1050,7 +1051,7 @@ function lineRowsScript(produse, familii, eAdmin, stocuri) {
           rand.querySelector('input[name="produs_id[]"]').value = d.id;
           cautare.value = d.denumire;
           comenziFurnizor(rand);
-          if (umInput && !umInput.value && d.um) umInput.value = d.um;
+          comenziUmDinProdus(umInput, d.um);
           var pretInput = rand.querySelector('input[name="pret_unitar[]"]');
           if (pretInput && !pretInput.value && Number(d.pret) > 0) comenziPunePret(pretInput, d.pret);
           cutie.hidden = true;
@@ -1058,6 +1059,17 @@ function lineRowsScript(produse, familii, eAdmin, stocuri) {
           if (cant && !cant.value) cant.focus();
         })
         .catch(function () { opreste('Nu am putut adăuga produsul. Verifică legătura și încearcă din nou.'); });
+    }
+
+    // Pune unitatea produsului pe linie și închide câmpul; fără unitate pe produs, câmpul rămâne de scris.
+    function comenziUmDinProdus(umInput, um) {
+      if (!umInput) return;
+      if (um) {
+        umInput.value = um; umInput.readOnly = true; umInput.tabIndex = -1;
+        umInput.style.background = 'var(--bg-subtle,#f2f4f7)'; umInput.style.color = 'var(--text-muted)';
+      } else {
+        umInput.readOnly = false; umInput.tabIndex = 0; umInput.style.background = ''; umInput.style.color = '';
+      }
     }
 
     function comenziAlege(btn) {
@@ -1070,11 +1082,11 @@ function lineRowsScript(produse, familii, eAdmin, stocuri) {
       rand.querySelector('.rezultate-produs').hidden = true;
       var pretInput = rand.querySelector('input[name="pret_unitar[]"]');
       if (pretInput && pret && !pretInput.value) comenziPunePret(pretInput, pret);
-      // Unitatea vine din nomenclator, dar rămâne schimbabilă: se comandă și
-      // altfel decât e trecut pe produs (bobina în kg, deși produsul stă în
-      // bucăți). Ce a scris omul nu se rescrie.
+      // Unitatea e cea din fișa produsului și nu se schimbă de aici (Vali,
+      // 23.12.2026): se schimbă doar din Produse. Produsul fără unitate în
+      // fișă lasă câmpul liber.
       var umInput = rand.querySelector('.um-linie');
-      if (umInput && !umInput.value && p && p[6]) umInput.value = p[6];
+      comenziUmDinProdus(umInput, p && p[6]);
       comenziFurnizor(rand);
       var cant = rand.querySelector('input[name="cantitate[]"]');
       if (cant && !cant.value) cant.focus();
@@ -1906,7 +1918,8 @@ function register(router) {
     // tastat omul: cu virgulă sau punct, rotunjit la 4 zecimale. „0,16" e
     // 0,16 lei — nu 16, cum ieșea din câmpul „number" pe un browser în engleză.
     let preturiCitite = preturi.map((p) => PC.pretDinCamp(p));
-    const unitati = asArray(ctx.body["um[]"]);
+    // Unitatea e a produsului, nu a formularului (lib/um-produs.js).
+    const unitati = await require("../lib/um-produs").peListe(produsIds, asArray(ctx.body["um[]"]));
     const alegeriFurnizor = asArray(ctx.body["furnizor_ales[]"]);
     // Ce vine prin HTTP nu se crede pe cuvânt: o monedă necunoscută ar ajunge
     // scrisă pe comandă și pe factura de după ea.
@@ -2992,7 +3005,11 @@ function register(router) {
     const cantitati = asArray(b["cantitate[]"]);
     const preturi = asArray(b["pret_unitar[]"]);
     const exacte = asArray(b["pret_exact[]"]);
-    const unitati = asArray(b["um[]"]);
+    // Unitatea e a produsului (lib/um-produs.js); liniile deja scrise pe comandă o păstrează pe a lor.
+    const umScrise = new Map(
+      (await db.prepare("SELECT produs_id, um FROM comenzi_linii WHERE comanda_id = ? AND COALESCE(um, '') <> ''").all(comanda.id).catch(() => [])).map((l) => [Number(l.produs_id), l.um])
+    );
+    const unitati = await require("../lib/um-produs").peListe(produsIds, asArray(b["um[]"]), umScrise);
     const alegeriFurnizor = asArray(b["furnizor_ales[]"]);
     const moneda = MONEDE.includes(String(b.moneda || "")) ? String(b.moneda) : "RON";
 

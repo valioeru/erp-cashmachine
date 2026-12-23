@@ -2446,6 +2446,11 @@ async function corecteazaMarfa(user, paletId, cerere) {
     }
     const umNou = String(s.um == null ? "" : s.um).trim();
     if (umNou !== "" && umNou.toLowerCase() !== textUm(l).toLowerCase()) {
+      // Marfa cu produs din nomenclator are unitatea produsului: de aici se poate doar aduce la ea.
+      const umProdus = String(l.produs_um || "").trim();
+      if (umProdus && umNou.toLowerCase() !== umProdus.toLowerCase()) {
+        return { eroare: `„${numeDe(l)}” e în ${umProdus}, cum scrie în fișa produsului. Unitatea de măsură se schimbă doar din Produse.` };
+      }
       if (textUm(l) && !admin) {
         return { eroare: `„${numeDe(l)}” e în ${textUm(l)}. Unitatea de măsură o schimbă doar administratorul; unde lipsește, o completează oricine face intrări.` };
       }
@@ -3994,7 +3999,7 @@ function register(router) {
                        <td class="ct-pa-acum">${nr(l.cantitate) > CPL.EPS ? cantLinie(l) : "fără cantitate"}</td>
                        <td>${camp("cant_" + l.id, "doar dacă e greșită")}</td>
                        <td>${
-                         eAdmin || !textUm(l)
+                         !String(l.produs_um || "").trim() && (eAdmin || !textUm(l))
                            ? `<input name="um_${l.id}" type="text" autocomplete="off" maxlength="12" placeholder="${esc(textUm(l) || "kg, buc…")}" style="max-width:96px">`
                            : umLinie(l)
                        }</td></tr>`
@@ -4304,7 +4309,7 @@ function register(router) {
     }
     if (v.nou) {
       const prod = prodNou;
-      const um = v.nou.um || (prod && prod.unitate_masura) || null;
+      const um = (prod && String(prod.unitate_masura || "").trim()) || v.nou.um || null; // a produsului întâi
       const ins = await db
         .prepare(
           `INSERT INTO ct_palet_linii (palet_id, produs_id, produs_text, cantitate, um, lot, pret_unitar, pret_sursa)
@@ -5964,7 +5969,10 @@ function register(router) {
         // UM-ul produsului ales din catalog, dacă omul n-a scris altul.
         document.addEventListener("change", function (ev) {
           if (ev.target.name !== "produs_id") return;
-          if (um && !um.value) um.value = ev.target.getAttribute("data-um") || "";
+          // Unitatea e cea din fișa produsului; se schimbă doar din Produse.
+          var umP = ev.target.getAttribute("data-um") || "";
+          if (um && umP) { um.value = umP; um.readOnly = true; um.style.background = "var(--bg-subtle,#f2f4f7)"; um.title = "Unitatea vine din fișa produsului; se schimbă doar din Produse."; }
+          else if (um) { um.readOnly = false; um.style.background = ""; }
           // Prețul produsului ales, dacă omul n-a scris unul al lui. E în lei:
           // se propune doar cât prețul se scrie în lei.
           if (pret && (!moneda || moneda.value === "RON") && (!pret.value || pret.getAttribute("data-propus") === "1")) {
@@ -6007,7 +6015,8 @@ function register(router) {
       ? await db.prepare("SELECT id, cod, denumire, unitate_masura FROM produse WHERE id = ?").get(nr(b.produs_id))
       : null;
     const numeMarfa = produs ? produs.denumire : String(b.produs_text || "").trim() || "marfă";
-    const um = String(b.um || (produs ? produs.unitate_masura : "") || "").trim();
+    // Unitatea e a produsului; cea scrisă rămâne doar la marfa fără produs sau la produsul fără unitate (lib/um-produs.js).
+    const um = String((produs ? produs.unitate_masura : "") || b.um || "").trim();
     const marfa = { ...b, produs_id: produs ? produs.id : "", um, categorie };
 
     // Fără denumire nu intră (Vali, 11.11.2026). Pagina o cere și ea; aici e

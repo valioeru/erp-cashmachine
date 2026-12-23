@@ -754,7 +754,7 @@ function register(router) {
                    <label class="field" style="margin:0"><span>Produs</span>
                      <select name="produs_id"><option value="">— scriu mai jos —</option>${produse.map((p) => `<option value="${p.id}">${esc(p.denumire)}</option>`).join("")}</select></label>
                    <label class="field" style="margin:0"><span>Cantitate anunțată</span><input type="number" step="any" name="cantitate" required></label>
-                   <label class="field" style="margin:0"><span>UM</span><input name="um" placeholder="buc"></label>
+                   <label class="field" style="margin:0"><span>UM (doar pentru marfa scrisă liber)</span><input name="um" placeholder="buc" title="La produsele din nomenclator unitatea vine din fișa produsului."></label>
                    <label class="field" style="margin:0"><span>Preț unitar (<span data-pv-um>lei</span>)</span><input type="text" inputmode="decimal" name="pret_unitar" data-pv-pret autocomplete="off"></label>
                  </div>
                  <label class="field"><span>…sau produs scris liber</span><input name="produs_text"></label>
@@ -802,7 +802,7 @@ function register(router) {
         `INSERT INTO receptii_linii (receptie_id, produs_id, produs_text, cantitate_asteptata, um, pret_unitar, stare, pret_nota)
          VALUES (?, ?, ?, ?, ?, ?, 'de_primit', ?)`
       )
-      .run(id, produsId, liber, cant, text(b.um, 20), scris == null ? null : PV.inLei(scris, valuta), scris == null ? null : PV.nota(scris, valuta) || null);
+      .run(id, produsId, liber, cant, (produsId && (await require("../lib/um-produs").aProdusului(produsId))) || text(b.um, 20), scris == null ? null : PV.inLei(scris, valuta), scris == null ? null : PV.nota(scris, valuta) || null);
     redirect(ctx.res, `/depozit/receptie/${id}`);
   });
 

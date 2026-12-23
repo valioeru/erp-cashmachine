@@ -854,9 +854,10 @@ function datalistProduse(produse, preturi) {
         var nota = rand.querySelector(".cf-nota");
         var sel = document.getElementById("cf-moneda");
         var moneda = sel ? sel.value : "";
-        if (!p) { if (ascuns) ascuns.value = ""; if (nota) nota.textContent = ""; return; }
+        if (!p) { if (ascuns) ascuns.value = ""; if (nota) nota.textContent = ""; if (um) { um.readOnly = false; um.tabIndex = 0; um.style.background = ""; um.style.color = ""; } return; }
         if (ascuns) ascuns.value = p[0];
-        if (um && !um.value) um.value = p[2];
+        // Unitatea e cea din fișa produsului; se schimbă doar din Produse.
+        if (um && p[2]) { um.value = p[2]; um.readOnly = true; um.tabIndex = -1; um.style.background = "var(--bg-subtle,#f2f4f7)"; um.style.color = "var(--text-muted)"; }
         if (p[4] !== null && p[4] !== undefined) {
           if (pret && !pret.value && (!p[5] || !moneda || p[5] === moneda)) pret.value = String(p[4]).replace(".", ",");
           if (nota) nota.textContent = "ultima dată " + String(p[4]).replace(".", ",") + " " + p[5] + " la " + p[6] + (p[7] ? " de la " + p[7] : "");
@@ -1037,7 +1038,7 @@ function randLinie(l, modificare) {
           <div class="cf-nota"></div>
         </td>
         <td><input class="cf-cant" name="cantitate[]" value="${esc(campNumar(x.cantitate, 3))}" inputmode="decimal" autocomplete="off"></td>
-        <td><input class="cf-um" name="um[]" value="${esc(x.um || "")}" list="cf-unitati" autocomplete="off"></td>
+        <td><input class="cf-um" name="um[]" value="${esc(x.um || "")}" list="cf-unitati" autocomplete="off" title="Unitatea vine din fișa produsului; se schimbă doar din Produse."${x.produs_id && x.um ? ' readonly tabindex="-1" style="background:var(--bg-subtle,#f2f4f7);color:var(--text-muted)"' : ""}></td>
         <td><input class="cf-pret" name="pret_unitar[]" value="${esc(campNumar(x.pret_unitar, 4))}" inputmode="decimal" autocomplete="off" placeholder="opțional"></td>
         ${
           modificare
@@ -1687,6 +1688,8 @@ function register(router) {
     const monede = await monedeDisponibile();
     const f = citesteFormular(b, monede);
     if (f.eroare) return redirect(ctx.res, "/procurement/comenzi/noua?eroare=" + f.eroare);
+    // Unitatea e a produsului, nu a formularului (lib/um-produs.js).
+    await require("../lib/um-produs").peLinii(f.linii);
     const { antet, linii } = f;
     await completeazaCursuri(antet);
     if (antet.termen_plata_zile === null) antet.termen_plata_zile = await TP.alPartenerului(db, antet.furnizor_id);
@@ -1949,6 +1952,8 @@ function register(router) {
       const mesaj = MESAJE_EROARE[f.eroare] + (f.linie ? ` (poziția „${f.linie}”)` : "");
       return paginaModificare(ctx, c, liniiVechi, { eroare: mesaj, valori: b });
     }
+    // Unitatea e a produsului (lib/um-produs.js); pozițiile deja scrise o păstrează pe a lor.
+    await require("../lib/um-produs").peLinii(f.linii, new Map(liniiVechi.map((l) => [Number(l.id), { produs_id: l.produs_id, um: l.um }])));
     const { antet, linii } = f;
 
     // Un ID de linie care nu e al comenzii ăsteia (formular vechi, pagină
