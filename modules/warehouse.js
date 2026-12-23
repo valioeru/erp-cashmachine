@@ -68,12 +68,15 @@ async function elibereazaExpirate() {
     .run(acum());
   // Comanda anulată își dă marfa înapoi; cea plecată la client sau livrată nu
   // mai are ce rezerva — marfa a ieșit de-adevăratelea (Vali, 02.12.2026).
+  // Rezervarea fermă „vândută" nu expiră niciodată (de-aia lipsește din prima
+  // interogare), dar se duce și ea în aceleași două capete de drum: comanda
+  // anulată dă marfa înapoi, comanda plecată la client a scos-o de-adevăratelea.
   await db
-    .prepare("UPDATE rezervari_stoc SET stare = 'eliberata' WHERE stare = 'activa' AND comanda_id IN (SELECT id FROM comenzi WHERE status = 'anulata')")
+    .prepare("UPDATE rezervari_stoc SET stare = 'eliberata' WHERE stare IN ('activa', 'vanduta') AND comanda_id IN (SELECT id FROM comenzi WHERE status = 'anulata')")
     .run()
     .catch(() => null);
   await db
-    .prepare("UPDATE rezervari_stoc SET stare = 'consumata' WHERE stare = 'activa' AND comanda_id IN (SELECT id FROM comenzi WHERE status IN ('in_livrare', 'livrata'))")
+    .prepare("UPDATE rezervari_stoc SET stare = 'consumata' WHERE stare IN ('activa', 'vanduta') AND comanda_id IN (SELECT id FROM comenzi WHERE status IN ('in_livrare', 'livrata'))")
     .run()
     .catch(() => null);
   return r && r.changes ? r.changes : 0;
@@ -147,8 +150,10 @@ const rezervatPentruAltii = (ra, produsId, partenerId) =>
 async function rezervatPeProduse(exceptComandaId) {
   const randuri = await db
     .prepare(
+      // „vândută" blochează la fel ca „activă" (lib/vandut-rezervat.js): marfa
+      // are factură emisă și nu mai e liberă pentru nimeni altcineva.
       `SELECT produs_id, comanda_id, COALESCE(SUM(cantitate), 0) AS cant
-       FROM rezervari_stoc WHERE stare = 'activa' GROUP BY produs_id, comanda_id`
+       FROM rezervari_stoc WHERE stare IN ('activa', 'vanduta') GROUP BY produs_id, comanda_id`
     )
     .all();
   const m = new Map();
@@ -181,7 +186,9 @@ async function potrivire(comandaId) {
   let acoperiteTot = true;
   let acoperitePartial = false;
   const rezervariProprii = await db
-    .prepare("SELECT linie_id, produs_id, cantitate, expira_la, creata_de FROM rezervari_stoc WHERE comanda_id = ? AND stare = 'activa'")
+    // Și cele ferme: comanda nu are voie să se blocheze singură pe marfa pe
+    // care tocmai a vândut-o.
+    .prepare("SELECT linie_id, produs_id, cantitate, expira_la, creata_de, stare FROM rezervari_stoc WHERE comanda_id = ? AND stare IN ('activa', 'vanduta')")
     .all(comandaId);
   const rezMap = new Map();
   for (const r of rezervariProprii) rezMap.set(Number(r.linie_id), r);
