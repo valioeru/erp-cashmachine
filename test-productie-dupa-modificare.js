@@ -219,6 +219,18 @@ const istoricProd = (id) => q(`SELECT ce, vechi, nou FROM comenzi_istoric WHERE 
   console.log("\n5. Ce nu se atinge");
   r = await cer("post", `/comenzi/${K3}/editare`, VALI, { body: formular("PDM-3", [[P1, 1300, 0.5]]) });
   egal("producția deja finalizată: cantitatea ei rămâne, iar istoricul spune că diferența trebuie cerută separat", [linie(K3, P1), cerere(K3), cp(C3)[0], /PDM-PR-3 e deja finalizată/.test((istoricProd(K3)[0] || [])[1] || ""), /rămâne 1\.000 buc; diferența de 300 buc trebuie cerută separat/.test((istoricProd(K3)[0] || [])[2] || "")], [1300, [1000], "1000", true, true]);
+  // Producția finalizată, cu recepția ei încă neatinsă în depozit: se schimbă și ea, și recepția (Vali, 23.12.2026).
+  q(`INSERT INTO receptii (id, numar, sursa, comanda_productie_id, comanda_id, stare, data) VALUES (9872301, 'PDM-REC-1', 'productie', ${C3}, ${K3}, 'asteptata', '2099-12-01')`);
+  q(`INSERT INTO receptii_linii (receptie_id, produs_id, produs_text, cantitate_asteptata, um, stare) VALUES (9872301, ${P1}, 'PDM Punga', 1000, 'buc', 'de_primit')`);
+  q(`UPDATE comenzi_productie SET receptie_id = 9872301, trimisa_depozit_la = '2099-12-01' WHERE id = ${C3}`);
+  r = await cer("post", `/comenzi/${K3}/editare`, VALI, { body: formular("PDM-3", [[P1, 1500, 0.5]]) });
+  const ultim = istoricProd(K3).pop() || [];
+  egal("producția finalizată care așteaptă să intre în depozit: comanda de producție, cererea și recepția iau cantitatea nouă", [linie(K3, P1), cerere(K3), cp(C3)[0], Number(q("SELECT cantitate_asteptata FROM receptii_linii WHERE receptie_id = 9872301")[0].cantitate_asteptata), /recepția PDM-REC-1, care așteaptă în depozit, are acum 1\.200 buc \(era 1\.000 buc\)/.test(ultim[2] || "")], [1500, [1200], "1200", 1200, true]);
+  q("UPDATE receptii_linii SET stare = 'primita', cantitate_primita = 1200 WHERE receptie_id = 9872301");
+  r = await cer("post", `/comenzi/${K3}/editare`, VALI, { body: formular("PDM-3", [[P1, 1600, 0.5]]) });
+  const ultim2 = istoricProd(K3).pop() || [];
+  egal("odată numărată în depozit, recepția și producția nu se mai schimbă singure, și se spune", [cp(C3)[0], Number(q("SELECT cantitate_asteptata FROM receptii_linii WHERE receptie_id = 9872301")[0].cantitate_asteptata), /deja primită sau numărată în depozit/.test(ultim2[2] || "")], ["1200", 1200, true]);
+  q("DELETE FROM receptii_linii WHERE receptie_id = 9872301"); q("DELETE FROM receptii WHERE id = 9872301");
   r = await cer("post", `/comenzi/${K4}/editare`, AGENT, { body: formular("PDM-4", [[P1, 800, 0.5]]) });
   egal("cererea încă neconfirmată de producție (fără comandă de producție) ia și ea cantitatea nouă", [/ok=modificat/.test(unde(r)), linie(K4, P1), cerere(K4), istoricProd(K4)], [true, 800, [800], [["Producție · PDM Punga", "cererea către producție: 1.000 buc", "800 buc"]]]);
 
