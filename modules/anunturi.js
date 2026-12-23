@@ -18,10 +18,13 @@ function register(router) {
     if (!ctx.user) return json(ctx.res, 401, { anunturi: [] });
     // Cu pop-up-urile oprite pagina nu mai primește nimic de arătat, doar
     // numărul de necitite pentru semnul din meniu.
+    // Pontajul zilei următoare: semnul roșu de lângă „Pontaj” și, de la 13:00, o notificare.
+    const pontaj = await require("../lib/pontaj").aminteste(ctx.user).catch(() => ({ lipsa: false }));
     const popup = await AN.vreaPopup(ctx.user.id);
     const r = popup ? await AN.nevazute(ctx.user.id) : [];
     json(ctx.res, 200, {
       popup,
+      pontaj_lipsa: Boolean(pontaj && pontaj.lipsa),
       necitite: await AN.cateNevazute(ctx.user.id),
       anunturi: r.map((a) => ({ id: Number(a.id), titlu: a.titlu, mesaj: a.mesaj || "", legatura: AN.legaturaBuna(a.legatura), eticheta_legatura: a.eticheta_legatura || "", creat_la: a.creat_la || "" })),
     });
