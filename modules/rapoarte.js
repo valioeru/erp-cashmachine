@@ -131,6 +131,7 @@ const CATEGORII = [
       { href: "/rapoarte/incasari?directie=achizitie&interval=sapt_viitoare", nume: "Plăți furnizori (pe zile)", desc: "Cât ai de plătit în fiecare zi din săptămâna/perioada aleasă, cu totaluri pe furnizor." },
       { href: "/rapoarte/vanzari", nume: "Vânzări vs. achiziții", desc: "Evoluția lunară a facturării și diferența dintre vânzări și achiziții." },
       { href: "/rapoarte/parteneri", nume: "Top clienți & furnizori", desc: "Cine aduce cei mai mulți bani și către cine pleacă cei mai mulți." },
+      { href: "/rapoarte/furnizori-volume", nume: "Furnizori: volum cumpărat și termen mediu de plată", desc: "Cât am cumpărat de la fiecare furnizor în 2025 și 2026 și la câte zile, în medie, l-am plătit — din SmartBill Conta, pe grup sau pe firmă." },
     ],
   },
   {
