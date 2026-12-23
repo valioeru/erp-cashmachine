@@ -165,6 +165,24 @@ function cerereNoua(termen) {
     bine("refuzul total e separat și rar", /Nu putem face deloc/.test(p.corp));
   }
 
+  console.log("\n── Producția trimite cererea la aprovizionare (23.12.2026) ──");
+  {
+    curata();
+    const a = cerereNoua(peste10);
+    let p = await cer("/productie/cereri");
+    bine("cererea încă neconfirmată are „Nu o producem noi → la aprovizionare”", p.corp.includes(`data-la-aprovizionare="${a.id}"`) && /Trimite la aprovizionare/.test(p.corp));
+    await cer("/productie/cereri/:id/la-aprovizionare", { metoda: "post", params: { id: String(a.id) }, body: { motiv: "se cumpara" } });
+    const m = q(`SELECT sursa, status, productie_id, raspuns, termen_cerut FROM aprovizionari WHERE id = ${a.id}`)[0];
+    bine("cererea trece la aprovizionare: de la terț, tot „cerută”, cu același termen și cu cine a trimis-o", m.sursa === "tert" && m.status === "ceruta" && !m.productie_id && m.termen_cerut === peste10 && /trimisă la aprovizionare de producție \(Vali\)/.test(m.raspuns) && /motiv: se cumpara/.test(m.raspuns), JSON.stringify(m));
+    p = await cer("/productie/cereri");
+    bine("și nu mai apare între cererile producției", !p.corp.includes(`/productie/cereri/${a.id}/confirma`));
+    bine("nicio comandă de producție n-a fost deschisă", q("SELECT id FROM comenzi_productie WHERE observatii LIKE '%Cerere din depozit%'").length === 0);
+    const b2 = cerereNoua(peste10);
+    await cer("/productie/cereri/:id/confirma", { metoda: "post", params: { id: String(b2.id) }, body: { termen: peste10 } });
+    const r2 = await cer("/productie/cereri/:id/la-aprovizionare", { metoda: "post", params: { id: String(b2.id) }, body: {} });
+    bine("cererea deja confirmată (cu comandă de producție) nu se mai trimite la aprovizionare", q(`SELECT sursa FROM aprovizionari WHERE id = ${b2.id}`)[0].sursa === "productie" && /deja confirmată/.test(unde(r2)), unde(r2));
+  }
+
   curata();
   console.log(esecuri ? "\n" + esecuri + " ESEC(URI)\n" : "\nToate trecute.\n");
   process.exit(esecuri ? 1 : 0);
