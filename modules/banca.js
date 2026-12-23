@@ -529,6 +529,7 @@ function register(router) {
     const zile = bune.map((r) => r.extras && r.extras.la).filter(Boolean).sort();
     const roZ = (d) => String(d || "").split("-").reverse().join(".");
     const text = `${bune.length} extrase ${banci} ${titulari} pe ${conturi.size} ${conturi.size === 1 ? "cont" : "conturi"}${zile.length ? ", până la " + roZ(zile[zile.length - 1]) : ""}, fiecare verificat la ban cu soldurile lui.` +
+      (sumaDe("corectate") ? ` ${sumaDe("corectate")} tranzacții urcate mai demult cu descrierea greșită au fost îndreptate.` : "") + (sumaDe("dubluriScoase") ? ` ${sumaDe("dubluriScoase")} dubluri scoase.` : "") +
       (rele.length ? ` NEURCATE (${rele.length}): ${rele.map((r) => `${r.fisier.replace(/[A-Z]{2}\d{2}[A-Z0-9]{10,30}/g, (m) => "…" + m.slice(-4))} — ${String(r.motiv || "necitit").slice(0, 160)}`).join("; ")}` : "");
     const drive = bune.some((r) => r.driveNota === "&drive=0") ? "&drive=0" : bune.some((r) => r.driveNota === "&drive=1") ? "&drive=1" : "";
     const luna = String(zile[zile.length - 1] || "").slice(0, 7);
@@ -614,6 +615,20 @@ function register(router) {
     }
 
     const existente = new Set((await db.prepare("SELECT amprenta FROM tranzactii_banca").all()).map((r) => r.amprenta));
+    // Extrasul BRD dă fiecărei tranzacții o referință (client/bancă). Aceeași tranzacție urcată a doua oară cu alt
+    // text (un extras mai vechi îi citise greșit descrierea) nu se mai pune încă o dată: se recunoaște după cont,
+    // zi, sumă și referință, i se îndreaptă textul, iar dublura neatinsă de nimeni se scoate (Vali, 23.12.2026: „fără duplicări").
+    const dupaRef = new Map();
+    const cheieRef = (data, suma, ref) => `${String(data).slice(0, 10)}|${Number(suma).toFixed(2)}|${String(ref || "").trim()}`;
+    if (extras && extras.banca === "BRD" && extras.cont) {
+      for (const x of await db.prepare("SELECT id, data, suma, referinta, amprenta, status, factura_id, potrivire_motiv FROM tranzactii_banca WHERE cont = ? ORDER BY id").all(extras.cont).catch(() => [])) {
+        if (!String(x.referinta || "").trim()) continue;
+        const k = cheieRef(x.data, x.suma, x.referinta);
+        if (!dupaRef.has(k)) dupaRef.set(k, []);
+        dupaRef.get(k).push(x);
+      }
+    }
+    let corectate = 0, dubluriScoase = 0;
     // Firma extrasului, după numele titularului („CASH MACHINE SRL" = „Cash Machine SRL").
     let firmaExtras = null;
     if (extras) {
@@ -652,6 +667,38 @@ function register(router) {
       randuriBune++;
 
       const amprenta = crypto.createHash("sha1").update(`${data}|${suma.toFixed(2)}|${normalizeazaText(descriere)}`).digest("hex");
+      const refRand = idx.referinta !== -1 ? String(row[idx.referinta] || "").trim() : "";
+      const aceleasi = refRand ? dupaRef.get(cheieRef(data, suma, refRand)) || [] : [];
+      if (aceleasi.length) {
+        const xr = extras.tranzactii[r - randHeader - 1] || {};
+        // Rămâne rândul pe care a lucrat cineva (notă validată, plată confirmată, ignorat); altfel cel mai vechi.
+        const atinse = [];
+        for (const x of aceleasi) {
+          const n = await db.prepare("SELECT 1 AS x FROM note_contabile WHERE sursa_tip = 'banca' AND sursa_id = ? AND stare <> 'propusa'").get(x.id).catch(() => null);
+          if (n || ["confirmata", "ignorata", "nota"].includes(String(x.status))) atinse.push(x);
+        }
+        const ramane = atinse[0] || aceleasi[0];
+        if (ramane.amprenta !== amprenta) {
+          await db.prepare("UPDATE tranzactii_banca SET descriere = ?, amprenta = ?, tip = ?, data_valuta = ?, partener_nume = ?, partener_cui = ?, partener_iban = ? WHERE id = ?")
+            .run(descriere, amprenta, xr.tip || null, xr.data_valuta || null, xr.partener || null, xr.cui || null, xr.iban || null, ramane.id);
+          ramane.amprenta = amprenta;
+          corectate++;
+        }
+        for (const x of aceleasi) {
+          if (x === ramane || atinse.includes(x)) continue; // două rânduri lucrate de oameni nu se ating: rămân de văzut
+          if (x.factura_id && !ramane.factura_id && String(ramane.status) === "nepotrivita") {
+            await db.prepare("UPDATE tranzactii_banca SET factura_id = ?, status = ?, potrivire_motiv = ? WHERE id = ?").run(x.factura_id, x.status, x.potrivire_motiv || null, ramane.id);
+            Object.assign(ramane, { factura_id: x.factura_id, status: x.status });
+          }
+          await db.prepare("DELETE FROM note_contabile WHERE sursa_tip = 'banca' AND sursa_id = ? AND stare = 'propusa'").run(x.id);
+          await db.prepare("DELETE FROM tranzactii_banca WHERE id = ?").run(x.id);
+          dubluriScoase++;
+        }
+        dupaRef.set(cheieRef(data, suma, refRand), [ramane].concat(atinse.filter((x) => x !== ramane)));
+        existente.add(amprenta);
+        sarite++;
+        continue;
+      }
       if (existente.has(amprenta)) {
         sarite++;
         continue;
@@ -722,13 +769,13 @@ function register(router) {
 
     const lei = (n) => Number(n).toLocaleString("ro-RO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const ro = (d) => String(d || "").split("-").reverse().join(".");
-    const despre = extras ? `&extras=${encodeURIComponent(`Extras ${extras.banca} ${extras.titular}, ${ro(extras.de)} – ${ro(extras.la)}: ${extras.tranzactii.length} tranzacții, sold final ${lei(extras.sold_final)} ${extras.valuta}, verificat la ban cu totalurile din extras.`)}` : "";
+    const despre = extras ? `&extras=${encodeURIComponent(`Extras ${extras.banca} ${extras.titular}, ${ro(extras.de)} – ${ro(extras.la)}: ${extras.tranzactii.length} tranzacții, sold final ${lei(extras.sold_final)} ${extras.valuta}, verificat la ban cu totalurile din extras.${corectate ? ` ${corectate} tranzacții urcate mai demult cu descrierea greșită au fost îndreptate.` : ""}${dubluriScoase ? ` ${dubluriScoase} dubluri scoase.` : ""}`)}` : "";
     // Urcat din Financiar → Extrase: omul se întoarce acolo, pe luna extrasului.
     if (String((ctx.body || {}).inapoi || "") === "extrase") {
       const lunaExtras = String((extras ? extras.la : ultimaZi) || "").slice(0, 7);
-      return { spre: `/financiar/extrase?${lunaExtras ? "luna=" + lunaExtras + "&" : ""}importate=${importate}&sarite=${sarite}${driveNota}${despre}`, importate, sarite, propuse, driveNota, extras };
+      return { spre: `/financiar/extrase?${lunaExtras ? "luna=" + lunaExtras + "&" : ""}importate=${importate}&sarite=${sarite}${driveNota}${despre}`, importate, sarite, propuse, driveNota, extras, corectate, dubluriScoase };
     }
-    return { spre: `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${driveNota}${despre}`, importate, sarite, propuse, driveNota, extras };
+    return { spre: `/banca?importate=${importate}&propuse=${propuse}&sarite=${sarite}${driveNota}${despre}`, importate, sarite, propuse, driveNota, extras, corectate, dubluriScoase };
   }
 
   // ---- Confirmare / respingere --------------------------------------------
