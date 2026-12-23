@@ -287,7 +287,7 @@ function register(router) {
       <div class="detail-box">
         <h2 style="margin-top:0">Încarcă extrasul de cont</h2>
         <p style="font-size:13px;color:var(--text-muted)">Export CSV din internet banking (BT, BCR, ING, BRD, Raiffeisen…). Coloanele (dată, descriere, debit/credit sau sumă) sunt recunoscute automat. Tranzacțiile deja importate sunt sărite (amprentă pe dată+sumă+descriere), deci poți încărca extrase suprapuse fără grijă.</p>
-        <p style="font-size:13px;color:var(--text-muted)" data-pdf-brd><strong>BRD:</strong> urcă direct PDF-ul „Extras de cont” din BRD@ffice. Se citesc toate tranzacțiile și se verifică la ban cu soldurile și totalurile din extras; dacă nu se potrivesc, nu se importă nimic.</p>
+        <p style="font-size:13px;color:var(--text-muted)" data-pdf-brd><strong>BRD:</strong> urcă direct PDF-ul „Extras de cont” din BRD@ffice (merge și cel tipărit în engleză, „Statement”). Se citesc toate tranzacțiile și se verifică la ban cu soldurile și totalurile din extras; dacă nu se potrivesc, nu se importă nimic.</p>
         <p style="font-size:13px;color:var(--text-muted)" data-csv-bcr><strong>BCR:</strong> urcă CSV-ul extrasului din George Business, câte un fișier pe cont (RON, EUR, USD). Se citesc contul, perioada, partenerul și codul lui fiscal și se verifică soldul de început + încasări − plăți = soldul final.</p>
         <form method="post" action="/banca/import" enctype="multipart/form-data" class="filtre">
           <input type="file" name="fisier" accept=".csv,.xls,.xlsx,.pdf,.zip" multiple required>
