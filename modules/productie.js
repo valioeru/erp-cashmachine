@@ -1031,6 +1031,14 @@ function register(router) {
                  <button class="btn small" type="submit">Trimit alt termen</button>
                </form>
              </details>
+             <details style="margin-top:6px" data-la-aprovizionare="${a.id}">
+               <summary style="cursor:pointer;font-size:13px">Nu o producem noi → la aprovizionare</summary>
+               <form method="post" action="/productie/cereri/${a.id}/la-aprovizionare" style="margin-top:8px;display:grid;gap:6px;max-width:260px">
+                 <label class="field" style="margin:0"><span style="font-size:12px">De ce (opțional)</span>
+                   <input name="motiv" placeholder="ex. nu e produsul nostru, se cumpără" maxlength="200"></label>
+                 <button class="btn small secondary" type="submit">Trimite la aprovizionare</button>
+               </form>
+             </details>
              <form method="post" action="/productie/cereri/${a.id}/refuza" class="inline-form" style="margin-top:6px">
                <button class="link-btn danger" type="submit" style="font-size:12px">Nu putem face deloc</button>
              </form>`
@@ -1086,6 +1094,8 @@ function register(router) {
         Ce cere depozitul de la producție, cu termenul pe care agentul l-a promis clientului. Dacă termenul se poate ține,
         confirmă-l — comanda de producție se deschide automat. Dacă nu, apasă „Nu pot în termen" și scrie când poți:
         comanda de producție se deschide tot, dar cu data ta, iar depozitul vede negru pe alb cu câte zile s-a mutat.
+        Ce nu se produce la noi (sau nu se poate produce acum) se trimite cu „Nu o producem noi → la aprovizionare":
+        cererea trece la Depozit · Aprovizionare, ca marfă de cumpărat de la un furnizor, cu același termen și legată de aceeași comandă.
         „Nu putem face deloc" e altceva și se folosește rar — acolo comanda de vânzare rămâne în listă fără nimic în
         spate și trebuie să se ocupe cineva de ea.
       </p>
@@ -1213,6 +1223,25 @@ function register(router) {
       { produs, cantitate: String(a.cantitate), um: umCerere, completate: [] },
     ]);
     redirect(ctx.res, `/productie/${ins.lastInsertRowid}`);
+  });
+
+  // Producția nu face produsul ăsta: cererea merge la aprovizionare, ca marfă de cumpărat (Vali, 23.12.2026:
+  // „comenzile din fulfillment pentru produse care nu sunt în stoc merg toate spre producție, doar că unele trebuie
+  // la aprovizionare, nu le producem noi — producția să le poată direcționa direct la aprovizionare").
+  // Doar cât e încă „cerută": odată confirmată are comandă de producție în spate.
+  router.post("/productie/cereri/:id/la-aprovizionare", async (ctx) => {
+    if (!ctx.user || !["admin", "productie", "depozit"].includes(ctx.user.rol)) return redirect(ctx.res, "/productie/cereri");
+    const id = parseInt(ctx.params.id, 10);
+    const a = await db.prepare("SELECT * FROM aprovizionari WHERE id = ?").get(id);
+    if (!a || a.sursa !== "productie") return redirect(ctx.res, "/productie/cereri");
+    if (a.status !== "ceruta" || a.productie_id)
+      return redirect(ctx.res, "/productie/cereri?eroare=" + encodeURIComponent("Cererea e deja confirmată și are comandă de producție: nu se mai trimite la aprovizionare de aici."));
+    const motiv = String((ctx.body && ctx.body.motiv) || "").trim().slice(0, 200);
+    const nota = `trimisă la aprovizionare de producție (${ctx.user.nume}): nu se produce la noi${motiv ? " — motiv: " + motiv : ""}`;
+    await db.prepare("UPDATE aprovizionari SET sursa = 'tert', furnizor_id = NULL, productie_id = NULL, termen_confirmat = NULL, raspuns = ? WHERE id = ? AND sursa = 'productie' AND status = 'ceruta'").run(nota, id);
+    const mutata = await db.prepare("SELECT * FROM aprovizionari WHERE id = ?").get(id).catch(() => null);
+    await require("../lib/anunturi").despreAprovizionare(mutata, ctx.user, { ce: "producția a trimis cererea la aprovizionare: produsul nu se face la noi", detaliu: motiv, legatura: "/depozit/aprovizionare" });
+    redirect(ctx.res, "/productie/cereri");
   });
 
   router.post("/productie/cereri/:id/refuza", async (ctx) => {
