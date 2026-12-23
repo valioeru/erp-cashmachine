@@ -187,7 +187,12 @@ function celule(r, ctx, inapoi, poateRez, vedeTot, preturi, ultime, fostPeStoc) 
         .map((p) =>
           mic(
             `${esc(p.client)}: ${cu(p.cantitate, r.um)}${
-              p.comenzi.length ? " — " + p.comenzi.map((c) => linkDoc(user, `/comenzi/${c.comanda_id}`, c.numar) + (c.rezervat_pana ? ` <span data-rezervat-comanda style="color:var(--warn,#b5760b)">(rezervat până la ${esc(require("../lib/rezervare-comanda").panaLaText(c.rezervat_pana))})</span>` : "")).join(", ") : ""
+              // „vândută" (factură emisă, marfa stă până pleacă pe comanda ei)
+              // se scrie altfel decât „rezervat până la…": rezervarea fermă nu
+              // expiră și nu se desface din buton (lib/vandut-rezervat.js).
+              p.comenzi.length ? " — " + p.comenzi.map((c) => linkDoc(user, `/comenzi/${c.comanda_id}`, c.numar) + (c.vanduta
+                ? ` <span data-vanduta-comanda style="color:var(--danger,#b91c1c);font-weight:600">(vândută)</span>`
+                : c.rezervat_pana ? ` <span data-rezervat-comanda style="color:var(--warn,#b5760b)">(rezervat până la ${esc(require("../lib/rezervare-comanda").panaLaText(c.rezervat_pana))})</span>` : "")).join(", ") : ""
             }${p.facutPentru ? ` — făcut pentru el${p.productii.length ? " (producția " + p.productii.map(esc).join(", ") + ")" : ""}` : ""}`
           )
         )
