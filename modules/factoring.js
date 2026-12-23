@@ -102,7 +102,97 @@ async function clientulEInFactoring(partenerId) {
   return Boolean(await notaPentruPartener(partenerId));
 }
 
+// ---- registrul de alocări de la BRD Factoring (lib/factoring-alocari.js) ----
+const FA = require("../lib/factoring-alocari");
+const { parseXLS } = require("../lib/xls-biff");
+const CALE_ALOCARI = "/financiar/factoring/alocari";
+const roZi = (d) => String(d || "").slice(0, 10).split("-").reverse().join(".");
+
+function tabelRezultat(rezultate) {
+  return rezultate
+    .map((r) =>
+      r.eroare
+        ? `<p class="flash eroare" data-registru-necitit>${esc(r.fisier)} — ${esc(r.eroare)}</p>`
+        : `<div class="detail-box" data-registru="${esc(r.fisier)}" data-aplicate="${r.aplicate}" data-deja="${r.deja}" data-de-verificat="${r.de_verificat}" data-plati="${r.plati}" data-note="${r.note}">
+             <strong>${esc(r.fisier)}</strong> — cont de factoring ${esc(r.cont)}: ${r.total} rânduri, ${r.aplicate} ${r.uscat ? "de aplicat" : "aplicate"}, ${r.deja} urcate deja, ${r.de_verificat} de verificat${
+               r.uscat ? "" : `; ${r.plati} plăți puse, ${r.note} note făcute${r.legate && r.legate.legate != null ? `; legate de extras: ${r.legate.legate}, în așteptarea extrasului: ${r.legate.in_asteptare}` : ""}`
+             }
+             ${table(
+               ["Ziua", "Debitor", "Nr. factură", "Factura din ERP", "Sumă alocată", "Referință", "Ce se întâmplă"],
+               r.randuri.map((x) => [
+                 esc(roZi(x.data)), esc(x.debitor), esc(x.nr_fact), x.factura_id ? `<a href="/facturi/${x.factura_id}">${esc(x.factura)}</a> · ${esc(x.client || "")}` : "—", money(x.suma), esc(x.ref),
+                 `<span data-rand-stare>${esc(x.stare)}</span>${x.motiv ? ` — ${esc(x.motiv)}` : ""}`,
+               ])
+             )}
+           </div>`
+    )
+    .join("");
+}
+
+async function paginaAlocari(ctx, { rezultate, uscat } = {}) {
+  const randuri = await FA.lista({ limita: 400 });
+  const STARI = { aplicata: '<span class="badge verde">aplicată</span>', de_verificat: '<span class="badge rosu">de verificat</span>' };
+  const deVazut = randuri.filter((a) => a.stare === "de_verificat").length;
+  const faraExtras = randuri.filter((a) => a.stare === "aplicata" && !a.tranzactie_id).length;
+  const body = `
+    ${subnavFinanciar("/financiar/factoring", ctx.user)}
+    <h1>Factoring BRD — registrul de alocări</h1>
+    <p style="max-width:900px;color:var(--text-muted)">Când un client cesionat plătește, banii intră la bancă, iar BRD trimite seara „BRD_RegistruAlocari”: ce facturi a stins fiecare încasare.
+      Registrul urcat aici stinge facturile în ERP (o plată „factoring BRD” pe ziua încasării), face nota contabilă a încasării și leagă încasarea de rândul „INCASARE …” din extrasul BRD, când extrasul e urcat.
+      Același registru urcat de două ori nu se aplică de două ori. Comisioanele și dobânda oprite de bancă nu se notează de aici: BRD le facturează o dată pe lună.</p>
+    <p><a href="/financiar/factoring">← Clienții din factoring</a></p>
+    ${rezultate ? `<h2>${uscat ? "Probă: ce s-ar întâmpla (nu s-a scris nimic)" : "Rezultatul urcării"}</h2>${tabelRezultat(rezultate)}` : ""}
+    <form method="post" action="${CALE_ALOCARI}" enctype="multipart/form-data" class="form" style="max-width:640px" data-form-alocari>
+      <label class="field"><span>Registrul de alocări (.xls, unul sau mai multe)</span><input type="file" name="fisier" accept=".xls" multiple required></label>
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" name="uscat" value="1"> doar probă: arată ce s-ar întâmpla, fără să scrie</label>
+      <div class="form-actions"><button class="btn" type="submit">Urcă registrul</button></div>
+    </form>
+    <h2>Alocările urcate</h2>
+    <p style="font-size:13px;color:var(--text-muted)" data-sumar-alocari data-de-verificat="${deVazut}" data-fara-extras="${faraExtras}">${randuri.length} rânduri (cele mai noi 400) · ${deVazut} de verificat · ${faraExtras} aplicate, dar nelegate încă de extrasul BRD.</p>
+    ${table(
+      ["Ziua încasării", "Cont", "Debitor", "Factura", "Sumă", "Referință", "Stare", "Nota", "Rândul din extras"],
+      randuri.map((a) => [
+        esc(roZi(a.data_doc)), esc(a.cont === "001" ? "cu regres" : a.cont === "002" ? "fără regres" : a.cont || ""), esc(a.debitor),
+        a.factura_id ? `<a href="/facturi/${a.factura_id}">${esc(FA.numeFactura(a))}</a>` : `nr. ${esc(a.nr_fact)} (${money(a.valoare_factura)})`,
+        money(a.suma), esc(a.ref), `${STARI[a.stare] || esc(a.stare)}${a.motiv ? `<div style="font-size:12px;color:var(--text-muted)">${esc(a.motiv)}</div>` : ""}`,
+        a.nota_id ? `${esc(a.cont_debit || "")} = ${esc(a.cont_credit || "")}<div style="font-size:12px;color:var(--text-muted)">${esc(a.nota_stare || "")}</div>` : "—",
+        a.tranzactie_id ? `${esc(roZi(a.tr_data))} · ${money(a.tr_suma)}<div style="font-size:12px;color:var(--text-muted)">${esc(String(a.tr_descriere || "").slice(0, 60))}</div>` : '<span style="color:var(--text-muted)">extrasul nu e urcat încă sau rândul n-a fost găsit</span>',
+      ])
+    )}`;
+  return layout({ user: ctx.user, title: "Factoring BRD — registrul de alocări", active: "/financiar", body });
+}
+
 function register(router) {
+  router.get(CALE_ALOCARI, async (ctx) => {
+    if (!poateVedea(ctx.user)) return redirect(ctx.res, "/");
+    // La fiecare deschidere se mai încearcă o dată legarea de extras: poate a fost urcat între timp.
+    await FA.leagaExtras().catch(() => null);
+    send(ctx.res, 200, await paginaAlocari(ctx));
+  });
+  router.get(CALE_ALOCARI + ".json", async (ctx) => {
+    if (!poateVedea(ctx.user)) return send(ctx.res, 403, JSON.stringify({ eroare: "fără drept" }), "application/json; charset=utf-8");
+    const legate = await FA.leagaExtras().catch((e) => ({ eroare: e.message }));
+    const r = await FA.lista({ limita: 1000 });
+    send(ctx.res, 200, JSON.stringify({ legate, total: r.length, de_verificat: r.filter((a) => a.stare === "de_verificat").map((a) => ({ data: a.data_doc, debitor: a.debitor, nr_fact: a.nr_fact, suma: a.suma, motiv: a.motiv })), fara_extras: r.filter((a) => a.stare === "aplicata" && !a.tranzactie_id).map((a) => ({ data: a.data_doc, debitor: a.debitor, nr_fact: a.nr_fact, suma: a.suma })) }), "application/json; charset=utf-8");
+  });
+  router.post(CALE_ALOCARI, async (ctx) => {
+    if (!poateVedea(ctx.user)) return redirect(ctx.res, "/");
+    const files = (ctx.body.__files && ctx.body.__files.fisier) || [];
+    const uscat = String(ctx.body.uscat || "") === "1";
+    const rezultate = [];
+    for (const f of [].concat(files)) {
+      if (!f || !f.data || !f.data.length) continue;
+      try {
+        const reg = FA.citeste(parseXLS(Buffer.from(f.data)), f.filename);
+        rezultate.push(Object.assign(await FA.aplica(reg, { user: ctx.user, uscat }), { uscat }));
+      } catch (e) {
+        rezultate.push({ fisier: f.filename, eroare: e.message });
+      }
+    }
+    if (!rezultate.length) return redirect(ctx.res, CALE_ALOCARI);
+    send(ctx.res, 200, await paginaAlocari(ctx, { rezultate, uscat }));
+  });
+
   router.get("/financiar/factoring", async (ctx) => {
     if (!poateVedea(ctx.user)) return redirect(ctx.res, "/");
 
@@ -173,6 +263,7 @@ function register(router) {
       ${subnavFinanciar("/financiar/factoring", ctx.user)}
       ${mesaj ? `<div class="flash">${esc(mesaj)}</div>` : ""}
       ${eroare ? `<div class="flash warn">${esc(eroare)}</div>` : ""}
+      <p><a class="btn small" href="${CALE_ALOCARI}" data-spre-alocari>Registrul de alocări BRD: încasările care sting facturi →</a></p>
 
       <div class="detail-box">
         <p style="margin-top:0;max-width:900px">

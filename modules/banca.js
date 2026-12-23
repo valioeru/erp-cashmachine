@@ -517,6 +517,8 @@ function register(router) {
     const unul = deUrcat.length === 1;
     const rezultate = [];
     for (const f of deUrcat) rezultate.push(Object.assign(await importaUnFisier(ctx, f), { fisier: f.filename }));
+    // Încasările din registrul de alocări BRD Factoring își caută rândul în extrasul abia urcat (lib/factoring-alocari.js).
+    await require("../lib/factoring-alocari").leagaExtras().catch((e) => console.error("[banca] legarea alocărilor de factoring:", e.message));
     if (unul && rezultate[0].pagina) return send(ctx.res, 200, layout(Object.assign({ user: ctx.user, active: "/banca" }, rezultate[0].pagina)));
     if (unul) return redirect(ctx.res, rezultate[0].spre);
     // Mai multe extrase: un singur rezumat, cu ce n-a intrat spus pe nume.
