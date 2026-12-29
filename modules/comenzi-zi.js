@@ -1532,7 +1532,7 @@ function randFacturare(zileleP, p, opt) {
     : `De facturat la zi ${dataRo(p.deLa)} – ${dataRo(panaLaReal)}`;
   const badge = p.inchisa
     ? '<span class="badge">închisă</span>'
-    : `<span class="badge rosu">în curs, se facturează ${dataRo(p.facturare)}</span>`;
+    : `<span class="badge rosu">în curs, se facturează ${dataRo(p.facturare)} sau oricând, cu suma la zi</span>`;
   return [
     `<strong>${esc(et)}</strong> ${badge}${opt && opt.stari ? FP.celula(p, opt.stari.get(p.deLa), { poate: opt.poateFace, azi: opt.azi }) : ""}`,
     ...coloaneBani(t).map((c) => `<strong>${c}</strong>`),
@@ -1985,7 +1985,7 @@ function register(router) {
   router.get(`${CALE}/facturare`, async (ctx) => {
     if (!poateUrca(ctx.user)) return redirect(ctx.res, CALE);
     const p = perioadaCeruta(ctx);
-    if (!p) return inapoiLaRaport(ctx, "Perioada asta nu se facturează de aici încă: butoanele apar din ajunul închiderii ei (14 ale lunii, respectiv penultima zi).");
+    if (!p) return inapoiLaRaport(ctx, "Perioada asta nu se facturează de aici: n-a început încă sau e dinainte de decembrie 2026.");
     const r = await FP.raport(p.deLa, p.panaLa);
     let st = await FP.stare(p.deLa);
     if (st) st = await FP.cautaRaspuns(st);
@@ -2021,21 +2021,22 @@ function register(router) {
       (!f || f.status === "ciorna") && (rest.total > 0.005 || f)
         ? `<form method="post" action="${CALE}/facturare/factura" class="inline-form" data-genereaza-factura
                onsubmit="return confirm('${
-                 f ? "Refac ciorna cu ce e la zi? Modificările făcute de mână pe ea se pierd." : st && st.raspuns_la ? "Generez factura ciornă a perioadei?" : "Nu am văzut încă un răspuns la raport. Generez oricum factura ciornă?"
+                 f ? "Refac ciorna cu ce e la zi? Modificările făcute de mână pe ea se pierd." : !p.inchisa ? "Perioada nu s-a încheiat. Fac factura ciornă cu ce e în raport până azi? Ce se mai adună intră pe factura următoare." : st && st.raspuns_la ? "Generez factura ciornă a perioadei?" : "Nu am văzut încă un răspuns la raport. Generez oricum factura ciornă?"
                }')">
              <input type="hidden" name="de_la" value="${p.deLa}">
-             <button class="btn${st && st.raspuns_la && !f ? "" : " secondary"}" type="submit">${f ? "Refă ciorna cu ce e la zi" : "Generează factura"}</button>
+             <button class="btn${st && st.raspuns_la && !f ? "" : " secondary"}" type="submit">${f ? "Refă ciorna cu ce e la zi" : !p.inchisa ? "Facturează azi, cu suma la zi (" + FP.lei(rest.total) + " lei)" : "Generează factura"}</button>
            </form>`
         : f && f.status !== "ciorna" && rest.total > 0.005
         ? `<form method="post" action="${CALE}/facturare/factura" class="inline-form" data-genereaza-factura onsubmit="return confirm('Fac o factură ciornă pentru restul de ${FP.lei(rest.total)} lei din raport?')">
              <input type="hidden" name="de_la" value="${p.deLa}">
-             <button class="btn" type="submit" data-factura-rest>Factură pentru restul din raport (${FP.lei(rest.total)} lei)</button>
+             <button class="btn" type="submit" data-factura-rest>${p.inchisa ? "Factură pentru restul din raport" : "Facturează ce s-a mai adunat până azi"} (${FP.lei(rest.total)} lei)</button>
            </form>`
         : "";
     const body = `
       <div class="toolbar"><a href="${CALE}" class="btn secondary small">← Comenzi ${esc(CLIENT)}</a></div>
       ${q.mesaj ? `<div class="flash" role="status">${esc(String(q.mesaj))}</div>` : ""}
-      <p style="max-width:780px;color:var(--text-muted)">Perioada ${esc(dataRo(p.deLa))} – ${esc(dataRo(p.panaLa))}, cu facturarea pe ${esc(dataRo(p.facturare))}. Sumele sunt fără TVA, cu prețul fiecărei zile.</p>
+      <p style="max-width:780px;color:var(--text-muted)">Perioada ${esc(dataRo(p.deLa))} – ${esc(dataRo(p.panaLa))}, cu facturarea pe ${esc(dataRo(p.facturare))}. Sumele sunt fără TVA, cu prețul fiecărei zile.
+        ${p.inchisa ? "" : "Se poate factura și azi: factura ia ce e în raport până acum, iar ce se mai adună în zilele următoare intră pe factura următoare a perioadei, fără să se dubleze nimic."}</p>
       <ol style="max-width:860px;line-height:1.8" data-pasi-facturare>${pasi.join("")}</ol>
       ${cuGrija.length ? `<div class="flash" style="background:#fbf0da;border-color:#e6d0a0;color:var(--warn)" data-de-stiut>${cuGrija.map(esc).join("<br>")}</div>` : ""}
       <div class="form-actions" style="margin:10px 0 18px">${butonFactura}</div>
