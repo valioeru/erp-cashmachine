@@ -167,12 +167,15 @@ function puneZi(data, linii, cuComanda) {
 
   console.log("\nCând se poate factura:");
   const P = { deLa: "2098-06-01", panaLa: "2098-06-15", facturare: "2098-06-13" }; // 15.06.2098 e duminică → vineri 13
-  egal("înainte de ajun nu", FP.seFactureaza(P, "2098-06-11"), false);
-  egal("din ajunul facturării da", FP.seFactureaza(P, "2098-06-12"), true);
+  // Vali, 29.12.2026: se facturează în orice zi a perioadei, cu suma la zi; înainte doar din ajunul închiderii.
+  egal("înainte să înceapă perioada nu", FP.seFactureaza(P, "2098-05-31"), false);
+  egal("din prima zi a perioadei da", FP.seFactureaza(P, "2098-06-01"), true);
+  egal("la mijlocul ei da", FP.seFactureaza(P, "2098-06-05"), true);
+  egal("în ajunul facturării da", FP.seFactureaza(P, "2098-06-12"), true);
   egal("și cu întârziere", FP.seFactureaza(P, "2098-07-20"), true);
   egal("perioadele de dinainte de decembrie 2026 nu", FP.seFactureaza({ deLa: "2026-11-16", panaLa: "2026-11-30", facturare: "2026-11-30" }, "2026-12-15"), false);
   egal("14 decembrie 2026 da", FP.seFactureaza({ deLa: "2026-12-01", panaLa: "2026-12-15", facturare: "2026-12-15" }, "2026-12-14"), true);
-  egal("13 decembrie 2026 nu", FP.seFactureaza({ deLa: "2026-12-01", panaLa: "2026-12-15", facturare: "2026-12-15" }, "2026-12-13"), false);
+  egal("3 decembrie 2026 da", FP.seFactureaza({ deLa: "2026-12-01", panaLa: "2026-12-15", facturare: "2026-12-15" }, "2026-12-03"), true);
 
   console.log("\nRaportul de consum:");
   const r = await FP.raport("2098-06-01", "2098-06-15");
@@ -186,7 +189,10 @@ function puneZi(data, linii, cuComanda) {
   console.log("\nÎn raportul Sameday:");
   CZ.__test.azi = "2098-06-10";
   let pg = (await cer("get", C0, GABI, { query: { luna: "2098-06" } })).corp;
-  bine("înainte de 14: fără butoane de facturare", !pg.includes("data-facturare-perioada"));
+  bine("la mijlocul perioadei: butoanele sunt deja, cu „Facturează azi, cu suma la zi”", pg.includes('data-facturare-perioada="2098-06-01"') && /Facturează azi, cu suma la zi/.test(pg) && /sau oricând, cu suma la zi/.test(pg));
+  CZ.__test.azi = "2098-05-30";
+  bine("înainte să înceapă perioada: fără butoane", !(await cer("get", C0, GABI, { query: { luna: "2098-06" } })).corp.includes("data-facturare-perioada"));
+  CZ.__test.azi = "2098-06-10";
   CZ.__test.azi = "2098-06-13";
   pg = (await cer("get", C0, GABI, { query: { luna: "2098-06" } })).corp;
   bine("în fereastră: Raport de consum, Trimite pe email, Generează factura", pg.includes('data-facturare-perioada="2098-06-01"') && pg.includes("data-raport-consum") && pg.includes("data-trimite-raport") && pg.includes("data-spre-factura"), pg.slice(pg.indexOf("De facturat"), pg.indexOf("De facturat") + 300));
@@ -295,9 +301,11 @@ function puneZi(data, linii, cuComanda) {
   ex(`UPDATE facturi_linii SET pret_unitar = 3, produs_id = ${P2}, denumire = 'TSTFP Cutie medie' WHERE factura_id = ${fid2} AND denumire = 'Alt cod'`);
   rp = await cer("get", C0 + "/facturare", GABI, { query: { de_la: "2098-06-01" } });
   bine("pagina spune cât s-a facturat și are butonul pentru rest", rp.corp.includes("data-factura-rest") && /187,50 lei/.test(rp.corp) && /s-au facturat 90,00 lei/.test(rp.corp), rp.cod);
+  pg = (await cer("get", C0, GABI, { query: { luna: "2098-06" } })).corp;
+  bine("rândul perioadei din raport: după o factură emisă, „Facturează restul” cu suma adunată de atunci", pg.includes("data-spre-factura-rest") && /Facturează restul \(187,50 lei\)/.test(pg) && /facturat până acum 90,00 lei/.test(pg), (pg.match(/data-facturare-perioada[\s\S]{0,900}/) || [""])[0].replace(/\s+/g, " ").slice(0, 400));
   rp = await cer("post", C0 + "/facturare/factura", GABI, { body: { de_la: "2098-06-01" } });
   const fid3 = Number(unul("SELECT MAX(id) FROM facturi WHERE partener_id = ?", [PART]));
-  egal("factura pentru rest: doar diferența, ciornă, cu trimitere la prima", [fid3 !== fid2, unul("SELECT status FROM facturi WHERE id = ?", [fid3]), q("SELECT produs_id, cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ? ORDER BY produs_id", [fid3]).map((l) => [Number(l.produs_id), Number(l.cantitate), Number(l.pret_unitar)]), /diferența față de factura FCT-990001/.test(unul("SELECT observatii FROM facturi WHERE id = ?", [fid3]))], [true, "ciorna", [[P1, 1000, 0.1], [P2, 25, 3.5]], true]);
+  egal("factura pentru rest: doar diferența, ciornă, cu trimitere la prima", [fid3 !== fid2, unul("SELECT status FROM facturi WHERE id = ?", [fid3]), q("SELECT produs_id, cantitate, pret_unitar FROM facturi_linii WHERE factura_id = ? ORDER BY produs_id", [fid3]).map((l) => [Number(l.produs_id), Number(l.cantitate), Number(l.pret_unitar)]), /fără ce e deja pe factura FCT-990001/.test(unul("SELECT observatii FROM facturi WHERE id = ?", [fid3]))], [true, "ciorna", [[P1, 1000, 0.1], [P2, 25, 3.5]], true]);
   egal("după ea nu mai rămâne nimic de facturat", (await FP.restDeFacturat("2098-06-01", "2098-06-15")).total, 0);
   // Validarea facturii din raport nu cere ieșirea din depozit pe comenzile zilnice.
   bine("factura din raport poartă perioada ei", unul("SELECT din_raport_consum FROM facturi WHERE id = ?", [fid3]) === "2098-06-01");
