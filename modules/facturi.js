@@ -758,6 +758,27 @@ function register(router) {
   // vadă achizițiile, n-are treabă cu importul.
   const poateActualiza = (u) => u && ["admin", "financiar"].includes(u.rol);
 
+  // PDF-ul unei facturi direct din SmartBill, după serie și număr, FĂRĂ să fie adusă în ERP
+  // (Vali, 01.01.2027: „intră în SmartBill și vezi ce facturi lipsesc; doar arată-mi, nu aduce
+  // momentan nimic"). Doar citire, doar administratorul; nu scrie nimic în bază.
+  router.get("/facturi/smartbill-pdf", async (ctx) => {
+    if (!ctx.user || ctx.user.rol !== "admin") return redirect(ctx.res, "/facturi");
+    const serie = String(ctx.query.serie || "").trim().slice(0, 20);
+    const numar = String(ctx.query.numar || "").trim().slice(0, 12);
+    if (!/^[A-Za-z]{2,12}$/.test(serie) || !/^\d{1,8}$/.test(numar)) {
+      ctx.res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      return ctx.res.end("Scrie seria (litere) și numărul (cifre).");
+    }
+    try {
+      const buf = await smartbill.descarcaPdf(serie, numar);
+      ctx.res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": buf.length, "Cache-Control": "no-store", "Content-Disposition": `inline; filename="${serie}${numar}.pdf"` });
+      ctx.res.end(buf);
+    } catch (e) {
+      ctx.res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      ctx.res.end(String((e && e.message) || "SmartBill n-a dat factura.").slice(0, 300));
+    }
+  });
+
   router.get("/facturi/actualizare", async (ctx) => {
     if (!ctx.user) return redirect(ctx.res, "/login");
     if (!poateActualiza(ctx.user)) return redirect(ctx.res, "/facturi");
